@@ -17,7 +17,7 @@ void main() {
   const club = 'English Spot Club';
   const sanctionId = 'club-sanction';
   const sectionId = 'open-a';
-  const reportIds = {'sweepstakes': 2, 'breed-details': 4};
+  const reportIds = {'sweepstakes': 2, 'breed-details': 4, 'json-export': 3};
   const prompt = 'Generate and send English Spot Club reports?';
   var savedNumber = 'ES-OLD';
   var hasReports = false;
@@ -119,7 +119,7 @@ void main() {
                   'id': report.key,
                   'generation': report.value,
                   'is_current': true,
-                  'artifact_status': polls == 1 && report.key == 'sweepstakes'
+                  'artifact_status': polls == 1 && report.key == 'json-export'
                       ? 'queued'
                       : 'generated',
                 },
@@ -197,7 +197,7 @@ void main() {
     await save('ES-SECOND');
     expect(savedNumber, 'ES-SECOND');
     expect(find.text(prompt), findsOneWidget);
-    expect(find.text('2 PDFs for Open A'), findsOneWidget);
+    expect(find.text('3 report files for Open A'), findsOneWidget);
     expect(find.text('Send to $recipient'), findsOneWidget);
     expect(preparations, 0);
     await tester.tap(find.text('Save Only'));
@@ -209,7 +209,7 @@ void main() {
     await save('ES-THIRD');
     await tester.tap(find.text('Generate & Send'));
     await tester.pump(const Duration(milliseconds: 200));
-    expect(find.text('Generating reports (1 of 2 ready)…'), findsOneWidget);
+    expect(find.text('Generating reports (2 of 3 ready)…'), findsOneWidget);
     expect(sends, 0);
     await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();

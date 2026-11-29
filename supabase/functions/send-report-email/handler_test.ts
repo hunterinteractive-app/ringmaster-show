@@ -39,6 +39,7 @@ async function run(options: {
   allowed?: boolean;
   sanctionNumber?: string;
   sanctionGeneration?: number;
+  includeJson?: boolean;
 } = {}) {
   const savedFetch = globalThis.fetch;
   const env = {
@@ -53,6 +54,7 @@ async function run(options: {
   );
   for (const [key, value] of Object.entries(env)) Deno.env.set(key, value);
   const providerCalls: { body: any; key: string | null }[] = [];
+  const artifactIds = options.includeJson ? ["a", "b", "export"] : ["a", "b"];
   const inserted: any[] = [];
   let downloads = 0;
   let historyLookups = 0;
@@ -84,14 +86,22 @@ async function run(options: {
     if (url.pathname.endsWith("/show_report_artifacts")) {
       if (options.sanctionGeneration !== undefined) {
         assert(
-          url.searchParams.get("id") === "in.(a,b)",
+          url.searchParams.get("id") === `in.(${artifactIds.join(",")})`,
           "must not expand the club bundle",
         );
-        return json(["a", "b"].map((id) => ({
+        return json(artifactIds.map((id) => ({
           ...artifact(id),
           report_name: id === "a"
             ? "sweepstakes_report"
+            : id === "export"
+            ? "sweepstakes_json_export"
             : "breed_results_detail_report",
+          ...(id === "export"
+            ? {
+              file_name: "sweepstakes.json",
+              storage_path: "sweepstakes.json",
+            }
+            : {}),
           generation: options.sanctionGeneration,
           is_current: true,
           metadata: {
@@ -122,7 +132,9 @@ async function run(options: {
       }
       historyLookups++;
       assert(url.searchParams.get("show_id") === "eq.show");
-      assert(url.searchParams.get("artifact_id") === "in.(a,b)");
+      assert(
+        url.searchParams.get("artifact_id") === `in.(${artifactIds.join(",")})`,
+      );
       assert(url.searchParams.get("sent_at") === "not.is.null");
       assert(
         !url.searchParams.has("subject"),
@@ -145,7 +157,9 @@ async function run(options: {
     }
     if (url.pathname.includes("/storage/v1/object/")) {
       downloads++;
-      return new Response("test attachment");
+      return url.pathname.endsWith("/sweepstakes.json")
+        ? new Response('{"sanction_number":"ES-NEW"}')
+        : new Response("test attachment");
     }
     throw new Error(`Unexpected fixture route: ${req.method} ${url.pathname}`);
   }) as typeof fetch;
@@ -159,7 +173,7 @@ async function run(options: {
         },
         body: JSON.stringify({
           show_id: "show",
-          artifact_ids: ["a", "b"],
+          artifact_ids: artifactIds,
           to: "reader@example.test",
           ...options.body,
         }),
@@ -254,6 +268,25 @@ Deno.test("sanction correction rejects stale numbers, versions, and destination 
     const result = await run(invalid);
     assert(result.status === 409 && result.providerCalls.length === 0);
   }
+});
+Deno.test("a sanction correction delivers the JSON companion with both PDFs", async () => {
+  const result = await run({
+    sanctionGeneration: 2,
+    includeJson: true,
+    body: { sanction_generations: { a: 2, b: 2, export: 2 } },
+  });
+  assert(result.status === 200 && result.providerCalls.length === 1);
+  const attachments = result.providerCalls[0].body.attachments;
+  assert(attachments.length === 3);
+  const json = attachments.find((file: { filename: string }) =>
+    file.filename === "sweepstakes.json"
+  );
+  assert(json && JSON.parse(atob(json.content)).sanction_number === "ES-NEW");
+  assert(
+    result.inserted.some((row) =>
+      row.artifact_id === "export" && row.artifact_generation === 2
+    ),
+  );
 });
 Deno.test("an unrelated report or new recipient is not suppressed", async () => {
   const result = await run({

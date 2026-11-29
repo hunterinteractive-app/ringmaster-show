@@ -68,7 +68,7 @@ class _SanctionClubReportPromptState extends State<_SanctionClubReportPrompt> {
               const Text('Your sanction numbers are saved.'),
               const SizedBox(height: 12),
               Text(
-                '${option.reportCount} PDFs for ${option.sections.join(', ')}',
+                '${option.reportCount} report files for ${option.sections.join(', ')}',
               ),
               const SizedBox(height: 4),
               Text('Send to ${option.recipient}'),
