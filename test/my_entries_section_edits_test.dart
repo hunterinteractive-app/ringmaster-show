@@ -16,6 +16,7 @@ void main() {
     (tester) async {
       const owner = 'aaaaaaaa-0000-4000-8000-000000000001';
       Map<String, dynamic>? saved;
+      var entryWindowClosed = false;
       final entries = <Map<String, dynamic>>[
         for (final section in ['b', 'a'])
           {
@@ -105,7 +106,15 @@ void main() {
               'name': 'Holiday Show',
               'start_date': '2099-12-01',
               'entry_open_at': '2020-01-01',
-              'entry_close_at': '2099-11-30',
+              'entry_close_at': entryWindowClosed ? '2020-01-02' : '2099-11-30',
+              if (entryWindowClosed)
+                'entry_change_cutoffs': {
+                  'class_name': '2020-01-02',
+                  'breed': '2020-01-02',
+                  'variety': '2020-01-02',
+                  'sex': '2020-01-02',
+                  'tattoo': '2099-11-30',
+                },
               'is_locked': false,
             };
             data = req.headers['Accept'] == 'application/vnd.pgrst.object+json'
@@ -228,11 +237,24 @@ void main() {
       await tester.tap(scratch);
       await render();
       await tester.tap(find.text('Scratch 1 section'));
+      entryWindowClosed = true;
       await render();
       expect(saved?['p_is_scratched'], true);
       expect(saved?['p_section_ids'], ['a']);
       expect(entries.last['status'], 'scratched');
       expect(entries.first['status'], 'submitted');
+      final lateEdit = find.text('Edit Entry');
+      expect(lateEdit, findsOneWidget);
+      expect(find.text('Add Fur/Wool'), findsNothing);
+      await tester.ensureVisible(lateEdit);
+      await tester.tap(lateEdit);
+      await render();
+      expect(find.byType(DropdownButtonFormField<String>), findsNothing);
+      await tester.enterText(find.byType(TextField), 'AFTERCLOSE');
+      await tester.tap(find.text('Save'));
+      await render();
+      expect(saved?['p_changes'], {'tattoo': 'AFTERCLOSE'});
+      expect(saved?['p_section_ids'], ['b']);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(minutes: 5));

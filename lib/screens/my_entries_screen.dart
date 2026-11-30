@@ -25,6 +25,7 @@ import '../theme/app_theme.dart';
 import '../utils/date_time_utils.dart';
 import '../utils/entry_class_name.dart';
 import '../widgets/edit_entry_dialog.dart';
+import '../utils/entry_change_deadlines.dart';
 import '../widgets/exhibitor_navigation.dart';
 import '../widgets/meat_pen_tattoos.dart';
 import '../utils/species_sex.dart';
@@ -268,7 +269,7 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
         final shows = await supabase
             .from('shows')
             .select(
-              'id,name,start_date,entry_open_at,entry_close_at,is_locked,'
+              'id,name,start_date,entry_open_at,entry_close_at,is_locked,finalized_at,entry_change_cutoffs,'
               'superintendent_judge_order_published,'
               'superintendent_judge_order_published_at',
             )
@@ -608,13 +609,19 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
 
   Future<void> _editEntry(Map<String, dynamic> entry) async {
     final showId = entry['show_id']?.toString() ?? '';
-    if (showId.isEmpty) return;
+    final show = _showsById[showId];
+    if (showId.isEmpty ||
+        AppSession.supportReadOnly ||
+        show?['is_locked'] == true ||
+        show?['finalized_at'] != null) {
+      return;
+    }
 
-    if (_deadlinePassedForShow(showId)) {
-      setState(
-        () => _msg =
-            'Entry deadline passed. Editing is locked. You can still scratch entries.',
-      );
+    final canMove = !_deadlinePassedForShow(showId);
+    final hasChangeDeadlines = show?['entry_change_cutoffs'] != null;
+    final openFields = openEntryChangeFields(show, entry, DateTime.now());
+    if (openFields.isEmpty && (hasMeatPenId(entry) || !canMove)) {
+      setState(() => _msg = 'The change deadlines for this entry have passed.');
       return;
     }
 
@@ -625,14 +632,20 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
     }
 
     final currentAnimalId = (entry['animal_id'] ?? '').toString();
-    var animals = await _loadMyAnimals(currentAnimalId: currentAnimalId);
-    final exhibitors = await _loadMyExhibitors();
+    var animals = canMove
+        ? await _loadMyAnimals(currentAnimalId: currentAnimalId)
+        : <Map<String, dynamic>>[];
+    final exhibitors = canMove
+        ? await _loadMyExhibitors()
+        : <Map<String, dynamic>>[];
 
     List<Map<String, dynamic>> breeds;
     try {
       final rows = await supabase
           .from('breeds')
-          .select('id,name,species,class_system,has_prejunior,local_show_id')
+          .select(
+            'id,name,species,class_system,has_prejunior,local_show_id,is_active',
+          )
           .or('local_show_id.is.null,local_show_id.eq.$showId');
       final overrides = await supabase
           .from('show_breeds')
@@ -710,6 +723,9 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
         exhibitors: exhibitors,
         sections: showSections,
         sectionLabel: _sectionLabel,
+        entrySnapshot: hasChangeDeadlines ? entry : null,
+        openFields: openFields,
+        canMove: canMove,
         onAddNewAnimal: () async {
           await Navigator.push(
             context,
@@ -723,10 +739,10 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
       ),
     );
 
-    if (result == null) return;
+    if (!mounted || result == null) return;
 
     final newClass = canonicalEntryClassName(result.className);
-    if (newClass.isEmpty) {
+    if (newClass.isEmpty && !hasChangeDeadlines) {
       setState(() => _msg = 'Class is required.');
       return;
     }
@@ -740,6 +756,45 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
     final newExhibitorId = result.exhibitorId.trim();
     if (newExhibitorId.isEmpty) {
       setState(() => _msg = 'Exhibitor is required.');
+      return;
+    }
+
+    final classificationChanges = <String, dynamic>{
+      ...result.classificationChanges,
+      if (result.tattoo !=
+              (entry['tattoo'] ?? '').toString().trim().toUpperCase() &&
+          (!hasChangeDeadlines ||
+              openFields.contains(EntryChangeField.earNumber)))
+        'tattoo': result.tattoo,
+      if (newClass.isNotEmpty &&
+          newClass != canonicalEntryClassName(entry['class_name']) &&
+          (!hasChangeDeadlines ||
+              openFields.contains(EntryChangeField.entryClass)))
+        'class_name': newClass,
+    };
+    if (result.chooseSections ||
+        (result.animalId == currentAnimalId &&
+            newSectionId == entry['section_id'] &&
+            newExhibitorId == entry['exhibitor_id'])) {
+      if (classificationChanges.isEmpty) return;
+      try {
+        final sections = result.chooseSections
+            ? await chooseEntrySections(
+                context,
+                entry: entry,
+                action: 'Apply edits',
+              )
+            : <String>[newSectionId];
+        if (sections == null) return;
+        await EntrySectionService.apply(
+          entry,
+          sections,
+          changes: classificationChanges,
+        );
+        if (mounted) await _load();
+      } catch (e) {
+        if (mounted) setState(() => _msg = 'Edit failed: $e');
+      }
       return;
     }
 
@@ -761,29 +816,21 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
       return;
     }
 
-    final selectedExhibitor = exhibitors
-        .where((e) => (e['id'] ?? '').toString() == newExhibitorId)
-        .toList();
-    if (selectedExhibitor.isEmpty) {
-      setState(
-        () => _msg = 'Selected exhibitor was not found on your account.',
-      );
-      return;
-    }
-
     // Youth eligibility is enforced when entries are created. This screen does
     // not select exhibitors.is_youth because that column does not exist in the
     // current exhibitors table.
 
-    final picked = animals
-        .where((a) => (a['id'] ?? '').toString() == result.animalId)
-        .toList();
-    if (picked.isEmpty) {
+    final swapping = result.animalId != currentAnimalId;
+    final a = swapping
+        ? animals
+              .where((a) => (a['id'] ?? '').toString() == result.animalId)
+              .firstOrNull
+        : entry;
+    if (a == null) {
       setState(() => _msg = 'Selected animal not found.');
       return;
     }
 
-    final a = picked.first;
     final rawSpecies = (a['species'] ?? '').toString().trim().toLowerCase();
     final species = (rawSpecies == 'rabbit' || rawSpecies == 'cavy')
         ? rawSpecies
@@ -795,50 +842,30 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
     }
 
     try {
-      if (result.chooseSections ||
-          (a['id'] == entry['animal_id'] &&
-              newSectionId == entry['section_id'] &&
-              newExhibitorId == entry['exhibitor_id'])) {
-        if (!mounted) return;
-        final sections = result.chooseSections
-            ? await chooseEntrySections(
-                context,
-                entry: entry,
-                action: 'Apply edits',
-              )
-            : <String>[newSectionId];
-        if (sections == null) return;
-        await EntrySectionService.apply(
-          entry,
-          sections,
-          changes: {
-            if (result.tattoo != entry['tattoo']) 'tattoo': result.tattoo,
-            if (newClass != canonicalEntryClassName(entry['class_name']))
-              'class_name': newClass,
-          },
-        );
-      } else {
-        await supabase
-            .from('entries')
-            .update({
-              if (a['id'] != entry['animal_id']) ...{
-                'animal_id': a['id'],
-                'species': species,
+      await supabase
+          .from('entries')
+          .update({
+            if (swapping) ...{
+              'animal_id': a['id'],
+              'species': species,
+              if (!hasChangeDeadlines) ...{
                 'breed': a['breed'],
                 'variety': a['variety'],
                 'sex': a['sex'],
               },
+            },
+            ...classificationChanges,
+            if (!hasChangeDeadlines) ...{
               'tattoo': result.tattoo,
               'class_name': newClass,
-              'section_id': newSectionId,
-              'exhibitor_id': newExhibitorId,
-            })
-            .eq('id', entry['id']);
-      }
-
-      await _load();
+            },
+            'section_id': newSectionId,
+            'exhibitor_id': newExhibitorId,
+          })
+          .eq('id', entry['id']);
+      if (mounted) await _load();
     } catch (e) {
-      setState(() => _msg = 'Edit failed: $e');
+      if (mounted) setState(() => _msg = 'Edit failed: $e');
     }
   }
 
@@ -1424,11 +1451,13 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
                     onJudgeOrder: _openJudgeOrder,
                     judgeOrderPublished: _judgeOrderPublishedForShow(showId),
                     deadlinePassed: _deadlinePassedForShow(showId),
+                    show: _showsById[showId],
                     sectionsById: _sectionsById,
                     closeAt: _parseTs(_showsById[showId]?['entry_close_at']),
                     readOnly:
                         AppSession.supportReadOnly ||
-                        _showsById[showId]?['is_locked'] == true,
+                        _showsById[showId]?['is_locked'] == true ||
+                        _showsById[showId]?['finalized_at'] != null,
                     exhibitorBuckets: grouped[showId] ?? const {},
                     exhibitorLabel: _exhibitorLabelById,
                     sectionLabel: _sectionLabel,
@@ -1542,6 +1571,7 @@ class _ShowExpansionCard extends StatelessWidget {
   final String showId;
   final Map<String, Map<String, dynamic>> sectionsById;
   final bool deadlinePassed;
+  final Map<String, dynamic>? show;
   final DateTime? closeAt;
   final bool readOnly;
   final Map<String, List<Map<String, dynamic>>> exhibitorBuckets;
@@ -1572,6 +1602,7 @@ class _ShowExpansionCard extends StatelessWidget {
     required this.onJudgeOrder,
     required this.judgeOrderPublished,
     required this.deadlinePassed,
+    required this.show,
     required this.sectionsById,
     required this.closeAt,
     required this.readOnly,
@@ -1856,10 +1887,14 @@ class _ShowExpansionCard extends StatelessWidget {
     final rawStatus = (entry['status'] ?? '').toString().trim();
     final status = rawStatus.isEmpty ? 'entered' : rawStatus;
     final scratched = status.toLowerCase() == 'scratched';
-    final canEdit = !readOnly && !deadlinePassed && !scratched;
+    final meatPen = hasMeatPenId(entry);
+    final canEdit =
+        !readOnly &&
+        !scratched &&
+        ((!deadlinePassed && !meatPen) ||
+            openEntryChangeFields(show, entry, DateTime.now()).isNotEmpty);
     final canScratch = !readOnly && !scratched;
     final canRestore = !readOnly && scratched && !deadlinePassed;
-    final meatPen = hasMeatPenId(entry);
     final animal = _entryAnimalLabel(entry);
     final fur = entry['is_fur'] == true;
     final species = entry['species'];
@@ -1929,6 +1964,7 @@ class _ShowExpansionCard extends StatelessWidget {
                   ),
                 ),
               if (canEdit &&
+                  !deadlinePassed &&
                   entriesOpened &&
                   !fur &&
                   (species ?? '').toString().toLowerCase() == 'rabbit' &&
@@ -1953,12 +1989,14 @@ class _ShowExpansionCard extends StatelessWidget {
             ],
           ),
         ],
-        if (readOnly || (deadlinePassed && !scratched)) ...[
+        if (readOnly || (!canEdit && !scratched)) ...[
           const SizedBox(height: AppSpacing.sm),
           Text(
             readOnly
                 ? 'Editing is disabled while viewing in support mode.'
-                : 'Editing is locked because the entry deadline has passed.',
+                : show?['entry_change_cutoffs'] == null
+                ? 'Editing is locked because the entry deadline has passed.'
+                : 'The change deadlines for this entry have passed.',
             style: const TextStyle(
               color: AppColors.muted,
               fontStyle: FontStyle.italic,

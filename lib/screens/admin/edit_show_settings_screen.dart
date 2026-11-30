@@ -33,6 +33,8 @@ import 'show_comparison_dialog.dart';
 import 'show_overview_charts.dart';
 import '../../widgets/rm_timezone_notice_banner.dart';
 import '../../widgets/rm_widgets.dart';
+import '../../widgets/entry_change_deadline_fields.dart';
+import '../../utils/entry_change_deadlines.dart';
 import '../../widgets/show_layout_scope.dart';
 import '../../widgets/show_navigation_cards.dart';
 import '../../widgets/show_section_tabs.dart';
@@ -275,6 +277,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
   bool get _isReadOnly => _isLocked || _isFinalized;
 
   String _timezone = 'America/Indiana/Indianapolis';
+  Map<EntryChangeField, DateTime> _entryChangeDates = {};
   String _showNameForTitle = 'Show';
   String _finalAwardMode = 'four_six_bis';
   bool _canConfigureBestOpposite = false;
@@ -715,7 +718,8 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       final show = await supabase
           .from('shows')
           .select(
-            'id,name,location_name,start_date,end_date,timezone,is_published,is_national_show,national_show_section_id,entry_open_at,entry_close_at,final_award_mode,club_id,club_name,is_locked,locked_at,finalized_at',
+            'id,name,location_name,start_date,end_date,timezone,is_published,is_national_show,national_show_section_id,entry_open_at,entry_close_at,final_award_mode,club_id,club_name,is_locked,locked_at,finalized_at,'
+            '${EntryChangeField.values.map((field) => field.dateColumn).join(',')}',
           )
           .eq('id', widget.showId)
           .single();
@@ -755,6 +759,12 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
 
       _entryOpenAt = _parseTs(show['entry_open_at']?.toString());
       _entryCloseAt = _parseTs(show['entry_close_at']?.toString());
+      _entryChangeDates = {
+        for (final field in EntryChangeField.values)
+          if (_parseDateOnly(show[field.dateColumn]?.toString())
+              case final date?)
+            field: date,
+      };
 
       _canConfigureBestOpposite =
           await FinalAwardAccessService.canConfigureBestOpposite(widget.showId);
@@ -966,6 +976,11 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     'national_show_section_id': _isNationalShow ? _nationalShowSectionId : null,
     'entry_open_at': _entryOpenAt?.toUtc().toIso8601String(),
     'entry_close_at': _entryCloseAt?.toUtc().toIso8601String(),
+    for (final field in EntryChangeField.values)
+      field.dateColumn: _entryChangeDates[field]
+          ?.toIso8601String()
+          .split('T')
+          .first,
     'final_award_mode': _finalAwardMode,
     'club_id': _selectedClubId,
     'club_name': _selectedClubName,
@@ -1823,13 +1838,14 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     required String title,
     String? subtitle,
     required List<Widget> children,
+    Color backgroundColor = Colors.white,
   }) {
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: backgroundColor,
         borderRadius: BorderRadius.circular(18),
         boxShadow: [
           BoxShadow(color: Colors.black.withValues(alpha: .05), blurRadius: 12),
@@ -2757,6 +2773,28 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                               Text(
                                 'Timezone: $_timezone',
                                 style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        if (showingSetupSection(_ShowSetupSection.dates) &&
+                            canManageShowSettings)
+                          _buildSectionCard(
+                            title: 'Change Deadlines',
+                            backgroundColor: AppColors.surface,
+                            subtitle:
+                                'Exhibitors can edit submitted entries through the selected date in the show’s timezone. Picking a date also updates every field below it. Unset fields use entry close.',
+                            children: [
+                              EntryChangeDeadlineFields(
+                                dates: _entryChangeDates,
+                                initialDate:
+                                    _entryCloseAt?.toLocal() ??
+                                    _startDate ??
+                                    DateTime.now(),
+                                onChanged: (_saving || _isReadOnly)
+                                    ? null
+                                    : (dates) => setState(
+                                        () => _entryChangeDates = dates,
+                                      ),
                               ),
                             ],
                           ),

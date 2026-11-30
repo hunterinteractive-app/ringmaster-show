@@ -17,6 +17,7 @@ import 'package:ringmaster_show/screens/show_addon_registrations_screen.dart';
 import 'package:ringmaster_show/screens/show_list_screen.dart';
 import 'package:ringmaster_show/services/support_impersonation_session.dart';
 import 'package:ringmaster_show/theme/app_theme.dart';
+import 'package:ringmaster_show/utils/entry_change_deadlines.dart';
 import 'package:ringmaster_show/widgets/exhibitor_navigation.dart';
 import 'package:ringmaster_show/widgets/ringmaster_page_shell.dart';
 import 'package:ringmaster_show/widgets/rm_widgets.dart';
@@ -1037,6 +1038,7 @@ void main() {
       await openSetupCard('Dates & Deadlines');
       expect(find.text('Show Date'), findsOneWidget);
       expect(find.text('Entry Window'), findsOneWidget);
+      expect(find.text('Change Deadlines'), findsOneWidget);
       expect(find.text('Basic Show Info'), findsNothing);
       final clearClose = find.widgetWithText(TextButton, 'Clear').last;
       await tester.ensureVisible(clearClose);
@@ -1044,6 +1046,21 @@ void main() {
       await tester.tap(clearClose.hitTestable());
       await _render(tester);
       expect(find.text('Entry close: (not set)'), findsOneWidget);
+      final earDate = find.byKey(const ValueKey(EntryChangeField.earNumber));
+      await tester.ensureVisible(earDate);
+      await _render(tester);
+      await tester.tap(earDate.hitTestable());
+      await _render(tester);
+      final picker = tester.element(find.byType(DatePickerDialog));
+      await tester.tap(
+        find.byTooltip(
+          MaterialLocalizations.of(picker).inputDateModeButtonLabel,
+        ),
+      );
+      await _render(tester);
+      await tester.enterText(find.byType(TextFormField), '02/03/2030');
+      await tester.tap(find.widgetWithText(TextButton, 'OK'));
+      await _render(tester);
       await tester.binding.handlePopRoute();
       await _render(tester);
       expect(setupCard('Breed Settings'), findsOneWidget);
@@ -1051,6 +1068,7 @@ void main() {
       expect(find.text('Published'), findsOneWidget);
       expect(find.text('Final award format'), findsWidgets);
       expect(find.text('Entry Window'), findsNothing);
+      expect(find.text('Change Deadlines'), findsNothing);
       expect(saveButton.hitTestable(), findsOneWidget);
       await tester.tap(find.widgetWithText(TextButton, 'Setup'));
       await _render(tester);
@@ -1091,6 +1109,8 @@ void main() {
       expect(saveButton, findsNothing);
       expect(showUpdates, hasLength(2));
       expect(showUpdates.last['entry_close_at'], isNull);
+      expect(showUpdates.last['entry_change_tattoo_through'], '2030-02-03');
+      expect(showUpdates.last['entry_change_breed_through'], isNull);
       await backToSetup();
       await openSetupCard('Publication & Awards');
       final published = find.widgetWithText(SwitchListTile, 'Published');
