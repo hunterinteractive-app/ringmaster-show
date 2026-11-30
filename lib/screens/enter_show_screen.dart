@@ -2594,8 +2594,8 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
       builder: (context, snap) {
         return RingMasterPageShell(
           showId: widget.showId,
-          title: widget.showName,
-          subtitle: 'Enter Show',
+          title: updated ? 'Enter Show' : widget.showName,
+          subtitle: updated ? widget.showName : 'Enter Show',
           showBackButton: true,
           useScrollView: false,
           actions: [

@@ -20,6 +20,7 @@ import 'cart_screen.dart';
 import 'exhibitor_past_reports_screen.dart';
 import 'package:ringmaster_show/screens/admin/entries_by_breed_section_table.dart';
 import '../services/app_session.dart';
+import '../services/show_addon_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/date_time_utils.dart';
 import '../utils/entry_class_name.dart';
@@ -31,6 +32,7 @@ import '../widgets/rm_widgets.dart';
 import '../widgets/stripe_payment_confirmation_dialog.dart';
 import '../widgets/submitted_balance_payment.dart';
 import '../widgets/show_layout_scope.dart';
+import '../widgets/show_section_tabs.dart';
 
 SupabaseClient get supabase => ringMasterClient;
 
@@ -55,17 +57,29 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
   final Set<String> _expandedShowIds = {};
   late bool _showPastReports = widget.showPastReports;
   Future<List<_DraftEntryCart>>? _draftCarts;
-  String? _draftOwner;
+  Future<Map<String, String>>? _addOnShows;
+  String? _currentEntriesOwner;
+  bool? _updatedLayout;
+  int _loadGeneration = 0;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final owner = ShowLayoutScope.isUpdated(context)
-        ? AppSession.householdOwnerUserId
-        : null;
-    if (owner != _draftOwner) {
-      _draftOwner = owner;
+    final updated = ShowLayoutScope.isUpdated(context);
+    final owner = updated ? AppSession.householdOwnerUserId : null;
+    if (owner != _currentEntriesOwner) {
+      _currentEntriesOwner = owner;
       _draftCarts = null;
+      _addOnShows = null;
+    }
+    if (_updatedLayout != updated) {
+      final starting = _updatedLayout == null;
+      _updatedLayout = updated;
+      if (starting && Uri.base.fragment.contains('stripe=success')) {
+        _handleStripeSuccessReturn();
+      } else {
+        _load();
+      }
     }
   }
 
@@ -93,8 +107,27 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
   }
 
   Future<List<_DraftEntryCart>>? get _draftFuture {
-    final owner = _draftOwner;
+    final owner = _currentEntriesOwner;
     return owner == null ? null : (_draftCarts ??= _loadDraftCarts(owner));
+  }
+
+  Future<Map<String, String>> _loadAddOnShows(String owner) async {
+    try {
+      final rows = await ShowAddonService().registrations(ownerId: owner);
+      return {
+        for (final row in rows)
+          if (row['show_id'] case final String id when id.isNotEmpty)
+            id: (row['show_name'] as String?) ?? 'Show',
+      };
+    } on PostgrestException catch (e) {
+      if (e.code == 'PGRST202') return const {};
+      rethrow;
+    }
+  }
+
+  Future<Map<String, String>>? get _addOnShowsFuture {
+    final owner = _currentEntriesOwner;
+    return owner == null ? null : (_addOnShows ??= _loadAddOnShows(owner));
   }
 
   Future<void> _resumeCheckout(_DraftEntryCart cart) async {
@@ -108,13 +141,21 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
       ),
     );
     if (!mounted) return;
+    _addOnShows = null;
     _reloadDraftCarts();
     await _load();
   }
 
-  void _openAddOns() {
+  void _openAddOns({String? showId, String? showName}) {
     Navigator.of(context).push<void>(
-      MaterialPageRoute(builder: (_) => const ShowAddonRegistrationsScreen()),
+      MaterialPageRoute(
+        builder: (_) => showId == null
+            ? const ShowAddonRegistrationsScreen()
+            : ShowAddonRegistrationsScreen.forExhibitor(
+                showId: showId,
+                showName: showName ?? 'Show',
+              ),
+      ),
     );
   }
 
@@ -147,20 +188,10 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
     });
   }
 
-  @override
-  void initState() {
-    super.initState();
-    final hasStripeSuccessReturn = Uri.base.fragment.contains('stripe=success');
-
-    if (hasStripeSuccessReturn) {
-      _handleStripeSuccessReturn();
-    } else {
-      _load();
-    }
-  }
-
   Future<void> _load() async {
+    final generation = ++_loadGeneration;
     final userId = AppSession.householdOwnerUserId;
+    final updated = _updatedLayout == true;
     if (userId == null) {
       setState(() {
         _loading = false;
@@ -186,7 +217,8 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
           .toSet();
 
       final selectColumns =
-          'id,show_id,exhibitor_id,animal_id,species,tattoo,meat_pen_id,meat_pen_tattoos,breed,variety,sex,'
+          'id,show_id,exhibitor_id,animal_id,'
+          '${updated ? 'animal_name,' : ''}species,tattoo,meat_pen_id,meat_pen_tattoos,breed,variety,sex,'
           'class_name,status,is_fur,section_id,created_at,exhibitor_user_id';
 
       final rowsById = <String, Map<String, dynamic>>{};
@@ -216,18 +248,22 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
         }
       }
 
-      _entries = rowsById.values.toList()
+      var entries = rowsById.values.toList()
         ..sort(
           (a, b) => (a['created_at'] ?? '').toString().compareTo(
             (b['created_at'] ?? '').toString(),
           ),
         );
+      if (updated) await _fillMissingAnimalNames(userId, entries);
 
-      final showIds = _entries
+      final showIds = entries
           .map((e) => (e['show_id'] ?? '').toString())
           .where((s) => s.isNotEmpty)
           .toSet();
 
+      final showsById = <String, Map<String, dynamic>>{};
+      final sectionsById = <String, Map<String, dynamic>>{};
+      final exhibitorsById = <String, Map<String, dynamic>>{};
       if (showIds.isNotEmpty) {
         final shows = await supabase
             .from('shows')
@@ -238,40 +274,36 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
             )
             .inFilter('id', showIds.toList());
 
-        _showsById
-          ..clear()
-          ..addAll({
-            for (final s in (shows as List).cast<Map<String, dynamic>>())
-              s['id'].toString(): s,
-          });
+        showsById.addAll({
+          for (final s in (shows as List).cast<Map<String, dynamic>>())
+            s['id'].toString(): s,
+        });
 
         final sections = await supabase
             .from('show_sections')
             .select('id,show_id,display_name,kind,letter,sort_order')
             .inFilter('show_id', showIds.toList());
 
-        _sectionsById
-          ..clear()
-          ..addAll({
-            for (final s in (sections as List).cast<Map<String, dynamic>>())
-              s['id'].toString(): s,
-          });
+        sectionsById.addAll({
+          for (final s in (sections as List).cast<Map<String, dynamic>>())
+            s['id'].toString(): s,
+        });
       }
 
-      _entries = await withReportCatalogOrder(
+      entries = await withReportCatalogOrder(
         supabase,
         '',
-        _entries,
+        entries,
         additionalShowIds: showIds,
       );
-      for (final entry in _entries) {
-        final section = _sectionsById[entry['section_id']];
+      for (final entry in entries) {
+        final section = sectionsById[entry['section_id']];
         entry['section_kind'] = section?['kind'];
         entry['section_letter'] = section?['letter'];
         entry['section_sort_order'] = section?['sort_order'];
       }
 
-      final exhibitorIds = _entries
+      final exhibitorIds = entries
           .map((e) => (e['exhibitor_id'] ?? '').toString())
           .where((s) => s.isNotEmpty)
           .toSet();
@@ -282,22 +314,72 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
             .select('id,showing_name,display_name')
             .inFilter('id', exhibitorIds.toList());
 
-        _exhibitorsById
-          ..clear()
-          ..addAll({
-            for (final e in (exRows as List).cast<Map<String, dynamic>>())
-              e['id'].toString(): e,
-          });
+        exhibitorsById.addAll({
+          for (final e in (exRows as List).cast<Map<String, dynamic>>())
+            e['id'].toString(): e,
+        });
       }
 
-      if (!mounted) return;
-      setState(() => _loading = false);
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _entries = entries;
+        _showsById
+          ..clear()
+          ..addAll(showsById);
+        _sectionsById
+          ..clear()
+          ..addAll(sectionsById);
+        _exhibitorsById
+          ..clear()
+          ..addAll(exhibitorsById);
+        _loading = false;
+      });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _loading = false;
         _msg = 'Load failed: $e';
       });
+    }
+  }
+
+  Future<void> _fillMissingAnimalNames(
+    String owner,
+    List<Map<String, dynamic>> entries,
+  ) async {
+    final missing = [
+      for (final entry in entries)
+        if (!hasMeatPenId(entry) &&
+            (entry['animal_name'] as String?)?.trim().isNotEmpty != true &&
+            entry['animal_id'] is String)
+          entry,
+    ];
+    if (missing.isEmpty) return;
+
+    final ids = missing.map((entry) => entry['animal_id'] as String).toSet();
+    final names = <String, String>{};
+    try {
+      for (var offset = 0; offset < ids.length; offset += 100) {
+        final animals = await supabase
+            .from('animals')
+            .select('id,name')
+            .eq('owner_user_id', owner)
+            .inFilter('id', ids.skip(offset).take(100).toList())
+            .isFilter('deleted_at', null);
+        for (final animal in animals) {
+          if (animal['name'] case final String name
+              when name.trim().isNotEmpty) {
+            names[animal['id'] as String] = name;
+          }
+        }
+      }
+    } on PostgrestException {
+      // A missing saved animal name should not hide the entry.
+    }
+    for (final entry in missing) {
+      if (names[entry['animal_id']] case final name?) {
+        entry['animal_name'] = name;
+      }
     }
   }
 
@@ -1139,7 +1221,8 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
       subtitle: 'My Entries',
       showBackButton: true,
       useScrollView: false,
-      bottomNavigationBar: updated
+      bodyPadding: updated ? EdgeInsets.zero : const EdgeInsets.all(16),
+      headerNavigation: updated
           ? const ExhibitorNavigation(current: ExhibitorDestination.entries)
           : null,
       actions: [
@@ -1172,43 +1255,35 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
       body: updated
           ? Column(
               children: [
-                RMCard(
-                  child: Wrap(
-                    spacing: AppSpacing.sm,
-                    runSpacing: AppSpacing.sm,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('Current'),
-                        selected: !_showPastReports,
-                        onSelected: (_) =>
-                            setState(() => _showPastReports = false),
-                      ),
-                      ChoiceChip(
-                        label: const Text('Past Reports'),
-                        selected: _showPastReports,
-                        onSelected: (_) =>
-                            setState(() => _showPastReports = true),
-                      ),
-                      TextButton(
-                        onPressed: _openAddOns,
-                        child: const Text('Contests & Add-Ons'),
-                      ),
-                    ],
-                  ),
+                Divider(
+                  height: 1,
+                  color: AppColors.headerForeground.withValues(alpha: .16),
+                ),
+                ShowSectionTabs(
+                  labels: const {false: 'Current', true: 'Past Reports'},
+                  selected: _showPastReports,
+                  onSelected: (showPastReports) =>
+                      setState(() => _showPastReports = showPastReports),
                 ),
                 Expanded(
                   child: _showPastReports
                       ? const ExhibitorPastReportsScreen(embedded: true)
                       : FutureBuilder<List<_DraftEntryCart>>(
+                          key: ValueKey(_currentEntriesOwner),
                           future: _draftFuture,
-                          builder: (context, draft) => _buildCurrentEntries(
-                            context,
-                            visibleShowIds,
-                            grouped,
-                            updated: true,
-                            draft: draft,
-                          ),
+                          builder: (context, draft) =>
+                              FutureBuilder<Map<String, String>>(
+                                future: _addOnShowsFuture,
+                                builder: (context, addOns) =>
+                                    _buildCurrentEntries(
+                                      context,
+                                      visibleShowIds,
+                                      grouped,
+                                      updated: true,
+                                      draft: draft,
+                                      addOns: addOns,
+                                    ),
+                              ),
                         ),
                 ),
               ],
@@ -1223,19 +1298,28 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
     Map<String, Map<String, List<Map<String, dynamic>>>> grouped, {
     bool updated = false,
     AsyncSnapshot<List<_DraftEntryCart>>? draft,
+    AsyncSnapshot<Map<String, String>>? addOns,
   }) {
     final carts = draft?.data ?? const <_DraftEntryCart>[];
     final cartsByShow = <String, List<_DraftEntryCart>>{};
     for (final cart in carts) {
       cartsByShow.putIfAbsent(cart.showId, () => []).add(cart);
     }
-    final showIds = {...visibleShowIds, ...cartsByShow.keys};
+    final addOnShows = addOns?.data ?? const <String, String>{};
+    final showIds = {
+      ...visibleShowIds,
+      ...cartsByShow.keys,
+      ...addOnShows.keys,
+    };
     final loadingDrafts = draft?.connectionState == ConnectionState.waiting;
+    final loadingAddOns = addOns?.connectionState == ConnectionState.waiting;
     return _loading
         ? const Center(child: CircularProgressIndicator())
         : showIds.isEmpty &&
               !loadingDrafts &&
+              !loadingAddOns &&
               draft?.hasError != true &&
+              addOns?.hasError != true &&
               (!updated || _msg == null)
         ? const RMEmptyState(
             title: 'No recent entries',
@@ -1287,7 +1371,8 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
                     ),
                   ),
                 ),
-              if (loadingDrafts && carts.isEmpty)
+              if ((loadingDrafts && carts.isEmpty) ||
+                  (loadingAddOns && showIds.isEmpty))
                 const LinearProgressIndicator(),
               if (draft?.hasError == true)
                 RMCard(
@@ -1299,18 +1384,41 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
                     ),
                   ),
                 ),
+              if (addOns?.hasError == true)
+                RMCard(
+                  child: ListTile(
+                    title: const Text('Could not load contests and add-ons.'),
+                    trailing: TextButton(
+                      onPressed: () => setState(() => _addOnShows = null),
+                      child: const Text('Retry'),
+                    ),
+                  ),
+                ),
               for (final showId in showIds) ...[
                 if (cartsByShow[showId] case final drafts?)
-                  for (final cart in drafts)
+                  for (final (index, cart) in drafts.indexed)
                     Padding(
                       padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-                      child: _buildDraftCard(cart),
+                      child: _buildDraftCard(
+                        cart,
+                        showAddOns:
+                            updated &&
+                            index == 0 &&
+                            !visibleShowIds.contains(showId),
+                      ),
                     ),
                 if (visibleShowIds.contains(showId))
                   _ShowExpansionCard(
+                    key: ValueKey(showId),
                     title: _showTitle(showId),
                     showId: showId,
                     updated: updated,
+                    onOpenAddOns: updated
+                        ? () => _openAddOns(
+                            showId: showId,
+                            showName: _showTitle(showId),
+                          )
+                        : null,
                     onBreedCounts: _openBreedCounts,
                     onDownloadEntries: _downloadEntriesForShow,
                     onJudgeOrder: _openJudgeOrder,
@@ -1343,6 +1451,22 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
                         }
                       });
                     },
+                  )
+                else if (!cartsByShow.containsKey(showId))
+                  RMCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        RMSectionHeader(title: addOnShows[showId]!),
+                        const SizedBox(height: AppSpacing.sm),
+                        _contestsAndAddOnsButton(
+                          () => _openAddOns(
+                            showId: showId,
+                            showName: addOnShows[showId],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 const SizedBox(height: AppSpacing.md),
               ],
@@ -1350,30 +1474,53 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
           );
   }
 
-  Widget _buildDraftCard(_DraftEntryCart cart) => RMCard(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          cart.showName,
-          style: const TextStyle(fontWeight: FontWeight.w700),
+  Widget _buildDraftCard(_DraftEntryCart cart, {required bool showAddOns}) =>
+      RMCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              cart.showName,
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+            if (cart.showDate != null)
+              Text(
+                MaterialLocalizations.of(
+                  context,
+                ).formatMediumDate(cart.showDate!),
+              ),
+            const Text('Draft cart · Awaiting submission'),
+            const SizedBox(height: AppSpacing.sm),
+            FilledButton.icon(
+              onPressed: AppSession.supportReadOnly
+                  ? null
+                  : () => _resumeCheckout(cart),
+              icon: const Icon(Icons.shopping_cart_checkout),
+              label: const Text('Resume checkout'),
+            ),
+            if (showAddOns) ...[
+              const SizedBox(height: AppSpacing.sm),
+              _contestsAndAddOnsButton(
+                () => _openAddOns(showId: cart.showId, showName: cart.showName),
+              ),
+            ],
+          ],
         ),
-        if (cart.showDate != null)
-          Text(
-            MaterialLocalizations.of(context).formatMediumDate(cart.showDate!),
-          ),
-        const Text('Draft cart · Awaiting submission'),
-        const SizedBox(height: AppSpacing.sm),
-        FilledButton.icon(
-          onPressed: AppSession.supportReadOnly
-              ? null
-              : () => _resumeCheckout(cart),
-          icon: const Icon(Icons.shopping_cart_checkout),
-          label: const Text('Resume checkout'),
-        ),
-      ],
-    ),
-  );
+      );
+}
+
+Widget _contestsAndAddOnsButton(VoidCallback onPressed) => OutlinedButton.icon(
+  onPressed: onPressed,
+  icon: const Icon(Icons.confirmation_number_outlined),
+  label: const Text('Contests & Add-Ons'),
+);
+
+String _entryAnimalLabel(Map<String, dynamic> entry) {
+  final name = (entry['animal_name'] as String?)?.trim() ?? '';
+  final tattoo = (entry['tattoo'] as String?)?.trim() ?? '';
+  if (name.isEmpty) return tattoo.isEmpty ? '(No tattoo)' : tattoo;
+  if (tattoo.isEmpty || name.toLowerCase() == tattoo.toLowerCase()) return name;
+  return '$name • $tattoo';
 }
 
 class _DraftEntryCart {
@@ -1414,8 +1561,10 @@ class _ShowExpansionCard extends StatelessWidget {
   onJudgeOrder;
   final bool judgeOrderPublished;
   final bool updated;
+  final VoidCallback? onOpenAddOns;
 
   const _ShowExpansionCard({
+    super.key,
     required this.title,
     required this.showId,
     required this.onBreedCounts,
@@ -1437,6 +1586,7 @@ class _ShowExpansionCard extends StatelessWidget {
     required this.initiallyExpanded,
     required this.onExpandedChanged,
     required this.updated,
+    this.onOpenAddOns,
   });
 
   @override
@@ -1517,6 +1667,8 @@ class _ShowExpansionCard extends StatelessWidget {
               spacing: AppSpacing.sm,
               runSpacing: AppSpacing.sm,
               children: [
+                if (onOpenAddOns case final open?)
+                  _contestsAndAddOnsButton(open),
                 OutlinedButton.icon(
                   onPressed: () => onBreedCounts(context, showId, title),
                   icon: const Icon(Icons.bar_chart),
@@ -1583,308 +1735,11 @@ class _ShowExpansionCard extends StatelessWidget {
                               style: Theme.of(context).textTheme.titleSmall,
                             ),
                             const SizedBox(height: AppSpacing.sm),
-                            ...groupedEntries.map(
-                              (entries) => Padding(
-                                padding: const EdgeInsets.only(
-                                  bottom: AppSpacing.md,
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '${entries.first['tattoo'] ?? 'Animal'} • ${entries.first['breed'] ?? ''}',
-                                      key: ValueKey(
-                                        'animal-group-${entryAnimalKey(entries.first)}',
-                                      ),
-                                      style: Theme.of(
-                                        context,
-                                      ).textTheme.titleSmall,
-                                    ),
-                                    const SizedBox(height: AppSpacing.sm),
-                                    ...entries.map((e) {
-                                      final section = sectionLabel(
-                                        e['section_id'],
-                                      );
-                                      final tattoo = (e['tattoo'] ?? '')
-                                          .toString()
-                                          .trim();
-                                      final rawStatus = (e['status'] ?? '')
-                                          .toString()
-                                          .trim();
-                                      final normalizedStatus = rawStatus.isEmpty
-                                          ? 'entered'
-                                          : rawStatus;
-                                      final scratched =
-                                          normalizedStatus.toLowerCase() ==
-                                          'scratched';
-
-                                      final canEdit =
-                                          !readOnly &&
-                                          !deadlinePassed &&
-                                          !scratched;
-                                      final canScratch =
-                                          !readOnly && !scratched;
-                                      final canRestore =
-                                          !readOnly &&
-                                          scratched &&
-                                          !deadlinePassed;
-
-                                      return Padding(
-                                        padding: const EdgeInsets.only(
-                                          bottom: AppSpacing.sm,
-                                        ),
-                                        child: AppTheme.surfaceTextScope(
-                                          context,
-                                          child: Material(
-                                            color: AppColors.surface,
-                                            borderRadius: BorderRadius.circular(
-                                              AppRadius.sm,
-                                            ),
-                                            child: InkWell(
-                                              borderRadius:
-                                                  BorderRadius.circular(
-                                                    AppRadius.sm,
-                                                  ),
-                                              onTap: canEdit
-                                                  ? () => onEdit(e)
-                                                  : null,
-                                              child: Container(
-                                                decoration: BoxDecoration(
-                                                  color: Colors.transparent,
-                                                  borderRadius:
-                                                      BorderRadius.circular(
-                                                        AppRadius.sm,
-                                                      ),
-                                                  border: Border.all(
-                                                    color: canEdit
-                                                        ? AppColors
-                                                              .secondaryButton
-                                                              .withValues(
-                                                                alpha: 0.35,
-                                                              )
-                                                        : Colors.grey.shade300,
-                                                  ),
-                                                ),
-                                                child: Padding(
-                                                  padding:
-                                                      const EdgeInsets.fromLTRB(
-                                                        12,
-                                                        8,
-                                                        8,
-                                                        8,
-                                                      ),
-                                                  child: Column(
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment
-                                                            .start,
-                                                    children: [
-                                                      Row(
-                                                        crossAxisAlignment:
-                                                            CrossAxisAlignment
-                                                                .start,
-                                                        children: [
-                                                          Expanded(
-                                                            child: Column(
-                                                              crossAxisAlignment:
-                                                                  CrossAxisAlignment
-                                                                      .start,
-                                                              children: [
-                                                                Text(
-                                                                  hasMeatPenId(
-                                                                        e,
-                                                                      )
-                                                                      ? 'Pen ID: ${e['meat_pen_id']}\n${meatPenTattooSummary(e)}'
-                                                                      : tattoo
-                                                                            .isEmpty
-                                                                      ? '(No tattoo)'
-                                                                      : tattoo,
-                                                                  style: TextStyle(
-                                                                    color:
-                                                                        AppColors
-                                                                            .text,
-                                                                    fontWeight:
-                                                                        FontWeight
-                                                                            .w600,
-                                                                    decoration:
-                                                                        scratched
-                                                                        ? TextDecoration
-                                                                              .lineThrough
-                                                                        : null,
-                                                                  ),
-                                                                ),
-                                                                const SizedBox(
-                                                                  height: 6,
-                                                                ),
-                                                                Text(
-                                                                  '${e['is_fur'] == true ? 'Fur/Wool' : 'Class entry'} • ${e['variety'] ?? ''} • ${displayClassNameForSpecies(species: e['species'], className: e['class_name'])} • ${displaySexForSpecies(species: e['species'], sex: e['sex'], className: e['class_name'])}\nStatus: $normalizedStatus\nSection: $section',
-                                                                  style: const TextStyle(
-                                                                    color: AppColors
-                                                                        .muted,
-                                                                  ),
-                                                                ),
-                                                              ],
-                                                            ),
-                                                          ),
-                                                          if (readOnly)
-                                                            const Tooltip(
-                                                              message:
-                                                                  'Actions are disabled while viewing in support mode',
-                                                              child: Padding(
-                                                                padding:
-                                                                    EdgeInsets.only(
-                                                                      left: 8,
-                                                                    ),
-                                                                child: Icon(
-                                                                  Icons
-                                                                      .lock_outline,
-                                                                  color: Colors
-                                                                      .grey,
-                                                                ),
-                                                              ),
-                                                            ),
-                                                        ],
-                                                      ),
-                                                      if (!readOnly &&
-                                                          (canEdit ||
-                                                              canScratch ||
-                                                              canRestore)) ...[
-                                                        const SizedBox(
-                                                          height: 8,
-                                                        ),
-                                                        Wrap(
-                                                          spacing: 8,
-                                                          runSpacing: 8,
-                                                          children: [
-                                                            if (canEdit)
-                                                              FilledButton.icon(
-                                                                onPressed: () =>
-                                                                    onEdit(e),
-                                                                icon:
-                                                                    const Icon(
-                                                                      Icons
-                                                                          .edit,
-                                                                      size: 18,
-                                                                    ),
-                                                                label: Text(
-                                                                  hasMeatPenId(
-                                                                        e,
-                                                                      )
-                                                                      ? meatPenTattooAction(
-                                                                          e,
-                                                                        )
-                                                                      : 'Edit Entry',
-                                                                ),
-                                                              ),
-                                                            if (canEdit &&
-                                                                entriesOpened &&
-                                                                e['is_fur'] !=
-                                                                    true &&
-                                                                (e['species'] ??
-                                                                            '')
-                                                                        .toString()
-                                                                        .toLowerCase() ==
-                                                                    'rabbit' &&
-                                                                !hasMeatPenId(
-                                                                  e,
-                                                                ))
-                                                              OutlinedButton.icon(
-                                                                onPressed: () =>
-                                                                    onAddFurWool(
-                                                                      e,
-                                                                    ),
-                                                                icon:
-                                                                    const Icon(
-                                                                      Icons.add,
-                                                                      size: 18,
-                                                                    ),
-                                                                label: const Text(
-                                                                  'Add Fur/Wool',
-                                                                ),
-                                                              ),
-                                                            if (canScratch)
-                                                              OutlinedButton.icon(
-                                                                onPressed: () =>
-                                                                    onScratch(
-                                                                      e,
-                                                                    ),
-                                                                icon: const Icon(
-                                                                  Icons
-                                                                      .remove_circle_outline,
-                                                                  size: 18,
-                                                                ),
-                                                                label:
-                                                                    const Text(
-                                                                      'Scratch',
-                                                                    ),
-                                                              ),
-                                                            if (canRestore)
-                                                              OutlinedButton.icon(
-                                                                onPressed: () =>
-                                                                    onRestore(
-                                                                      e,
-                                                                    ),
-                                                                icon:
-                                                                    const Icon(
-                                                                      Icons
-                                                                          .undo,
-                                                                      size: 18,
-                                                                    ),
-                                                                label:
-                                                                    const Text(
-                                                                      'Restore',
-                                                                    ),
-                                                              ),
-                                                          ],
-                                                        ),
-                                                      ] else if (readOnly) ...[
-                                                        const SizedBox(
-                                                          height: 8,
-                                                        ),
-                                                        Text(
-                                                          'Editing is disabled while viewing in support mode.',
-                                                          style: Theme.of(context)
-                                                              .textTheme
-                                                              .bodySmall
-                                                              ?.copyWith(
-                                                                color: AppColors
-                                                                    .muted,
-                                                                fontStyle:
-                                                                    FontStyle
-                                                                        .italic,
-                                                              ),
-                                                        ),
-                                                      ] else if (deadlinePassed &&
-                                                          !scratched) ...[
-                                                        const SizedBox(
-                                                          height: 8,
-                                                        ),
-                                                        Text(
-                                                          'Editing is locked because the entry deadline has passed.',
-                                                          style: Theme.of(context)
-                                                              .textTheme
-                                                              .bodySmall
-                                                              ?.copyWith(
-                                                                color: AppColors
-                                                                    .muted,
-                                                                fontStyle:
-                                                                    FontStyle
-                                                                        .italic,
-                                                              ),
-                                                        ),
-                                                      ],
-                                                    ],
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      );
-                                    }),
-                                  ],
-                                ),
-                              ),
-                            ),
+                            for (final entries in groupedEntries)
+                              if (updated)
+                                _animalCard(context, entries)
+                              else
+                                _classicAnimalGroup(context, entries),
                           ],
                         ),
                       ),
@@ -1895,6 +1750,263 @@ class _ShowExpansionCard extends StatelessWidget {
               const SizedBox(height: AppSpacing.md),
             ],
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _classicAnimalGroup(
+    BuildContext context,
+    List<Map<String, dynamic>> entries,
+  ) {
+    final animal = entries.first;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${animal['tattoo'] ?? 'Animal'} • ${animal['breed'] ?? ''}',
+            key: ValueKey('animal-group-${entryAnimalKey(animal)}'),
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          for (final entry in entries) _entryDetails(context, entry),
+        ],
+      ),
+    );
+  }
+
+  Widget _animalCard(BuildContext context, List<Map<String, dynamic>> entries) {
+    final first = entries.first;
+    final animalLabel = _entryAnimalLabel(first);
+    final heading = hasMeatPenId(first)
+        ? 'Pen ID: ${first['meat_pen_id']}'
+        : animalLabel;
+    final breed = (first['breed'] ?? '').toString().trim();
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+      child: RMCard(
+        padding: EdgeInsets.zero,
+        child: ExpansionTile(
+          key: PageStorageKey(entryAnimalKey(first)),
+          tilePadding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.xs,
+          ),
+          expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+          title: Text(
+            heading,
+            style: Theme.of(context).textTheme.titleSmall?.copyWith(
+              color: AppColors.text,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          subtitle: Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.xs),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (breed.isNotEmpty)
+                  Text(breed, style: const TextStyle(color: AppColors.muted)),
+                Text(
+                  _sectionSummary(entries),
+                  style: const TextStyle(color: AppColors.muted),
+                ),
+              ],
+            ),
+          ),
+          children: [
+            for (final entry in entries)
+              _entryDetails(context, entry, animalLabel: animalLabel),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _sectionSummary(List<Map<String, dynamic>> entries) {
+    final sections = <String>{
+      for (final entry in entries)
+        if (!const {
+          'scratched',
+          'removed',
+          'cancelled',
+          'canceled',
+          'withdrawn',
+        }.contains(entry['status']?.toString().trim().toLowerCase()))
+          _sectionName(entry),
+    };
+    return sections.isEmpty
+        ? 'No active sections'
+        : 'Section: ${sections.join(', ')}';
+  }
+
+  String _sectionName(Map<String, dynamic> entry) {
+    final id = entry['section_id'] as String?;
+    return sectionsById.containsKey(id) ? sectionLabel(id) : 'Unknown section';
+  }
+
+  Widget _entryDetails(
+    BuildContext context,
+    Map<String, dynamic> entry, {
+    String? animalLabel,
+  }) {
+    final rawStatus = (entry['status'] ?? '').toString().trim();
+    final status = rawStatus.isEmpty ? 'entered' : rawStatus;
+    final scratched = status.toLowerCase() == 'scratched';
+    final canEdit = !readOnly && !deadlinePassed && !scratched;
+    final canScratch = !readOnly && !scratched;
+    final canRestore = !readOnly && scratched && !deadlinePassed;
+    final meatPen = hasMeatPenId(entry);
+    final animal = _entryAnimalLabel(entry);
+    final fur = entry['is_fur'] == true;
+    final species = entry['species'];
+    final className = entry['class_name'];
+
+    final tattoo = (entry['tattoo'] ?? '').toString().trim();
+    final heading = updated
+        ? _sectionName(entry)
+        : meatPen
+        ? 'Pen ID: ${entry['meat_pen_id']}\n${meatPenTattooSummary(entry)}'
+        : tattoo.isEmpty
+        ? '(No tattoo)'
+        : tattoo;
+    final details = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Text(
+                heading,
+                style: TextStyle(
+                  color: AppColors.text,
+                  fontWeight: updated ? FontWeight.w700 : FontWeight.w600,
+                  decoration: scratched ? TextDecoration.lineThrough : null,
+                ),
+              ),
+            ),
+            if (!updated && readOnly)
+              const Tooltip(
+                message: 'Actions are disabled while viewing in support mode',
+                child: Padding(
+                  padding: EdgeInsets.only(left: 8),
+                  child: Icon(Icons.lock_outline, color: Colors.grey),
+                ),
+              ),
+          ],
+        ),
+        SizedBox(height: updated ? AppSpacing.xs : 6),
+        Text(
+          [
+            if (updated && meatPen)
+              meatPenTattooSummary(entry)
+            else if (updated && animal != animalLabel)
+              animal,
+            '${fur ? 'Fur/Wool' : 'Class entry'} • ${entry['variety'] ?? ''} • '
+                '${displayClassNameForSpecies(species: species, className: className)} • '
+                '${displaySexForSpecies(species: species, sex: entry['sex'], className: className)}',
+            'Status: $status',
+            if (!updated) 'Section: ${sectionLabel(entry['section_id'])}',
+          ].join('\n'),
+          style: const TextStyle(color: AppColors.muted),
+        ),
+        if (canEdit || canScratch || canRestore) ...[
+          const SizedBox(height: AppSpacing.sm),
+          Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
+            children: [
+              if (canEdit)
+                FilledButton.icon(
+                  onPressed: () => onEdit(entry),
+                  icon: const Icon(Icons.edit, size: 18),
+                  label: Text(
+                    meatPen ? meatPenTattooAction(entry) : 'Edit Entry',
+                  ),
+                ),
+              if (canEdit &&
+                  entriesOpened &&
+                  !fur &&
+                  (species ?? '').toString().toLowerCase() == 'rabbit' &&
+                  !meatPen)
+                OutlinedButton.icon(
+                  onPressed: () => onAddFurWool(entry),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('Add Fur/Wool'),
+                ),
+              if (canScratch)
+                OutlinedButton.icon(
+                  onPressed: () => onScratch(entry),
+                  icon: const Icon(Icons.remove_circle_outline, size: 18),
+                  label: const Text('Scratch'),
+                ),
+              if (canRestore)
+                OutlinedButton.icon(
+                  onPressed: () => onRestore(entry),
+                  icon: const Icon(Icons.undo, size: 18),
+                  label: const Text('Restore'),
+                ),
+            ],
+          ),
+        ],
+        if (readOnly || (deadlinePassed && !scratched)) ...[
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            readOnly
+                ? 'Editing is disabled while viewing in support mode.'
+                : 'Editing is locked because the entry deadline has passed.',
+            style: const TextStyle(
+              color: AppColors.muted,
+              fontStyle: FontStyle.italic,
+            ),
+          ),
+        ],
+      ],
+    );
+    final onTap = canEdit ? () => onEdit(entry) : null;
+    if (updated) {
+      return InkWell(
+        onTap: onTap,
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(
+              top: BorderSide(color: AppColors.muted.withValues(alpha: .22)),
+            ),
+          ),
+          padding: const EdgeInsets.all(AppSpacing.md),
+          child: details,
+        ),
+      );
+    }
+
+    final radius = BorderRadius.circular(AppRadius.sm);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+      child: AppTheme.surfaceTextScope(
+        context,
+        child: Material(
+          color: AppColors.surface,
+          borderRadius: radius,
+          child: InkWell(
+            borderRadius: radius,
+            onTap: onTap,
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: radius,
+                border: Border.all(
+                  color: canEdit
+                      ? AppColors.secondaryButton.withValues(alpha: .35)
+                      : Colors.grey.shade300,
+                ),
+              ),
+              padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+              child: details,
+            ),
+          ),
         ),
       ),
     );

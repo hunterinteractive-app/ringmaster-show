@@ -16,9 +16,19 @@ class ShowAddonRegistrationsScreen extends StatefulWidget {
     this.showName,
     this.kind,
     this.service,
-  });
+  }) : _exhibitorView = false;
+
+  const ShowAddonRegistrationsScreen.forExhibitor({
+    super.key,
+    required String this.showId,
+    required String this.showName,
+  }) : kind = null,
+       service = null,
+       _exhibitorView = true;
+
   final String? showId, showName, kind;
   final ShowAddonService? service;
+  final bool _exhibitorView;
   @override
   State<ShowAddonRegistrationsScreen> createState() =>
       _ShowAddonRegistrationsScreenState();
@@ -31,7 +41,8 @@ class _ShowAddonRegistrationsScreenState
   String? _error, _contest, _division, _category, _session;
   String _search = '', _tab = 'Registrations', _currency = 'usd';
   List<Map<String, dynamic>> _rows = [], _offerings = [];
-  bool get _manage => widget.showId != null && widget.kind == 'contest';
+  bool get _household => widget._exhibitorView || widget.showId == null;
+  bool get _manage => !_household && widget.kind == 'contest';
   @override
   void initState() {
     super.initState();
@@ -45,8 +56,8 @@ class _ShowAddonRegistrationsScreenState
     });
     try {
       final rows = await _service.registrations(
-        showId: widget.showId,
-        ownerId: widget.showId == null ? AppSession.householdOwnerUserId : null,
+        showId: _household ? null : widget.showId,
+        ownerId: _household ? AppSession.householdOwnerUserId : null,
       );
       final catalog = _manage
           ? await _service.catalog(widget.showId!, admin: true)
@@ -54,7 +65,11 @@ class _ShowAddonRegistrationsScreenState
       if (mounted) {
         setState(() {
           _rows = rows
-              .where((r) => widget.kind == null || r['kind'] == widget.kind)
+              .where(
+                (r) =>
+                    (!widget._exhibitorView || r['show_id'] == widget.showId) &&
+                    (widget.kind == null || r['kind'] == widget.kind),
+              )
               .toList();
           _currency = '${catalog?['currency'] ?? 'usd'}';
           _offerings = (catalog?['items'] as List? ?? [])

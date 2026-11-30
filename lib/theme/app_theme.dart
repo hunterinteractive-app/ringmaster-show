@@ -63,6 +63,31 @@ class AppSpacing {
 }
 
 class AppTheme {
+  static const workspaceHeaderDivider = Border(
+    bottom: BorderSide(color: AppColors.pageBackgroundDeep, width: 2),
+  );
+
+  static final workspaceCardShape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(AppRadius.lg),
+    side: BorderSide(color: AppColors.header.withValues(alpha: .6)),
+  );
+
+  static ThemeData workspaceTheme(ThemeData base) {
+    return base.copyWith(
+      appBarTheme: base.appBarTheme.copyWith(
+        surfaceTintColor: Colors.transparent,
+        shape: workspaceHeaderDivider,
+      ),
+      cardTheme: base.cardTheme.copyWith(shape: workspaceCardShape),
+      textTheme: base.textTheme.copyWith(
+        titleLarge: base.textTheme.titleLarge?.copyWith(
+          fontSize: 20,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
+
   /// Gives keyboard-focused popup menu rows a clear, high-contrast surface.
   static ThemeData menuFocusTheme(ThemeData base) {
     return base.copyWith(

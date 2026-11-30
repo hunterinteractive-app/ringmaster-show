@@ -655,7 +655,7 @@ class _AdminShowsScreenState extends State<AdminShowsScreen> {
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpacing.md),
       child: RMCard(
-        onTap: updated ? null : () => _openEditShow(showId),
+        onTap: () => _openEditShow(showId),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

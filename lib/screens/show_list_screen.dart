@@ -1640,6 +1640,18 @@ class _ShowListScreenState extends State<ShowListScreen> {
       future: _bundleFuture,
       builder: (context, snap) {
         final bundle = snap.data;
+        final staffAccessError = _adminAccessError;
+        final staffAccessBanner = staffAccessError == null
+            ? null
+            : MaterialBanner(
+                content: Text(staffAccessError),
+                actions: [
+                  TextButton(
+                    onPressed: _loadAdminAccess,
+                    child: const Text('Retry staff access'),
+                  ),
+                ],
+              );
 
         return Scaffold(
           appBar: _ResponsiveShowAppBar(
@@ -1714,30 +1726,9 @@ class _ShowListScreenState extends State<ShowListScreen> {
             demoMode: widget.demoMode,
             updated: updated,
           ),
-          bottomNavigationBar: !updated && _adminAccessError == null
-              ? null
-              : Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (_adminAccessError != null)
-                      SafeArea(
-                        bottom: !updated,
-                        child: MaterialBanner(
-                          content: Text(_adminAccessError!),
-                          actions: [
-                            TextButton(
-                              onPressed: _loadAdminAccess,
-                              child: const Text('Retry staff access'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    if (updated)
-                      const ExhibitorNavigation(
-                        current: ExhibitorDestination.shows,
-                      ),
-                  ],
-                ),
+          bottomNavigationBar: !updated && staffAccessBanner != null
+              ? SafeArea(child: staffAccessBanner)
+              : null,
           body: Container(
             decoration: const BoxDecoration(gradient: AppGradients.page),
             child: Theme(
@@ -2348,6 +2339,16 @@ class _ShowListScreenState extends State<ShowListScreen> {
 
                   return Column(
                     children: [
+                      if (updated) ...[
+                        const ExhibitorNavigation(
+                          current: ExhibitorDestination.shows,
+                        ),
+                        if (staffAccessBanner != null)
+                          AppTheme.surfaceTextScope(
+                            context,
+                            child: staffAccessBanner,
+                          ),
+                      ],
                       if (demoBanner != null) demoBanner,
                       if (!widget.demoMode) const ConventionSaleBanner(),
                       if (impersonatedUser != null)

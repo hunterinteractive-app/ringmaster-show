@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../theme/app_theme.dart';
+import 'show_layout_scope.dart';
 
 class RMPagePadding extends StatelessWidget {
   final Widget child;
@@ -66,16 +67,23 @@ class RMCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final content = Theme(
-      data: AppTheme.surfaceTheme(Theme.of(context)),
-      child: DefaultTextStyle.merge(
-        style: const TextStyle(color: AppColors.text),
-        child: IconTheme(
-          data: const IconThemeData(color: AppColors.text),
-          child: Padding(padding: padding, child: child),
-        ),
-      ),
+    final content = AppTheme.surfaceTextScope(
+      context,
+      child: Padding(padding: padding, child: child),
     );
+
+    if (ShowLayoutScope.isUpdated(context)) {
+      final shape = AppTheme.workspaceCardShape;
+      return Material(
+        type: MaterialType.card,
+        color: AppColors.surface,
+        shape: shape,
+        clipBehavior: Clip.antiAlias,
+        child: onTap == null
+            ? content
+            : InkWell(customBorder: shape, onTap: onTap, child: content),
+      );
+    }
 
     return Container(
       decoration: BoxDecoration(

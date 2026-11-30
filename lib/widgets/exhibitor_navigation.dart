@@ -3,9 +3,17 @@ import 'package:flutter/material.dart';
 import '../screens/my_animals_screen.dart';
 import '../screens/my_entries_screen.dart';
 import '../screens/show_list_screen.dart';
-import '../theme/app_theme.dart';
+import 'show_section_tabs.dart';
 
-enum ExhibitorDestination { shows, entries, animals }
+enum ExhibitorDestination {
+  shows('Shows'),
+  entries('My Entries'),
+  animals('My Animals');
+
+  const ExhibitorDestination(this.label);
+
+  final String label;
+}
 
 class ExhibitorNavigation extends StatelessWidget {
   const ExhibitorNavigation({super.key, required this.current});
@@ -44,21 +52,12 @@ class ExhibitorNavigation extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => NavigationBar(
-    height: 64,
-    backgroundColor: AppColors.surface,
-    indicatorColor: AppColors.primaryButton,
-    labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-    selectedIndex: current.index,
-    onDestinationSelected: (index) =>
-        _select(context, ExhibitorDestination.values[index]),
-    destinations: const [
-      NavigationDestination(icon: Icon(Icons.event_outlined), label: 'Shows'),
-      NavigationDestination(
-        icon: Icon(Icons.receipt_long_outlined),
-        label: 'My Entries',
-      ),
-      NavigationDestination(icon: Icon(Icons.pets), label: 'My Animals'),
-    ],
+  Widget build(BuildContext context) => ShowSectionTabs(
+    labels: {
+      for (final destination in ExhibitorDestination.values)
+        destination: destination.label,
+    },
+    selected: current,
+    onSelected: (destination) => _select(context, destination),
   );
 }

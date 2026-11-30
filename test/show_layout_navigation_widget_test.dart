@@ -8,21 +8,32 @@ import 'package:http/testing.dart';
 import 'package:ringmaster_show/config/legal_config.dart';
 import 'package:ringmaster_show/config/show_layout_rollout.dart';
 import 'package:ringmaster_show/screens/account_settings_screen.dart';
+import 'package:ringmaster_show/screens/admin/admin_shows_screen.dart';
 import 'package:ringmaster_show/screens/admin/edit_show_settings_screen.dart';
+import 'package:ringmaster_show/screens/admin/show_checkin_dashboard_screen.dart';
+import 'package:ringmaster_show/screens/admin/show_overview_charts.dart';
 import 'package:ringmaster_show/screens/cart_screen.dart';
+import 'package:ringmaster_show/screens/show_addon_registrations_screen.dart';
 import 'package:ringmaster_show/screens/show_list_screen.dart';
 import 'package:ringmaster_show/services/support_impersonation_session.dart';
 import 'package:ringmaster_show/theme/app_theme.dart';
+import 'package:ringmaster_show/widgets/exhibitor_navigation.dart';
+import 'package:ringmaster_show/widgets/ringmaster_page_shell.dart';
+import 'package:ringmaster_show/widgets/rm_widgets.dart';
 import 'package:ringmaster_show/widgets/show_layout_scope.dart';
+import 'package:ringmaster_show/widgets/show_navigation_cards.dart';
+import 'package:ringmaster_show/widgets/show_section_tabs.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 const superAdmin = 'aaaaaaaa-0000-4000-8000-000000000001';
 const secretary = 'aaaaaaaa-0000-4000-8000-000000000002';
 const showId = 'bbbbbbbb-0000-4000-8000-000000000001';
+const secondShowId = 'bbbbbbbb-0000-4000-8000-000000000002';
 const cartId = 'cccccccc-0000-4000-8000-000000000001';
 const exhibitorId = 'dddddddd-0000-4000-8000-000000000001';
 const showName = 'Meadowbrook Spring Rabbit Show';
+const secondShowName = 'Clover Valley Spring Rabbit Show';
 
 Future<void> _signIn(String actor) async {
   final expires = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600;
@@ -81,7 +92,39 @@ Future<void> _close(WidgetTester tester) async {
 
 void main() {
   late Map<String, dynamic> show;
+  late Map<String, dynamic> secondShow;
   final requests = <Uri>[];
+  final addOnRequests = <Map<String, dynamic>>[];
+  final financeRequests = <String>[];
+  final savedComparisons = <String, List<String>>{};
+  final showUpdates = <Map<String, dynamic>>[];
+  var failShowUpdate = false;
+  const pastShows = [
+    {
+      'show_id': 'spring-2025',
+      'show_name': 'Meadowbrook Spring Classic',
+      'show_date': '2025-04-05',
+      'match_type': 'similar_name',
+      'active_entries': 112,
+      'exhibitors': 38,
+    },
+    {
+      'show_id': 'weekend-2024',
+      'show_name': 'Spring Weekend',
+      'show_date': '2024-04-06',
+      'match_type': 'weekend',
+      'active_entries': 93,
+      'exhibitors': 24,
+    },
+    {
+      'show_id': 'fall-2025',
+      'show_name': 'Meadowbrook Fall Invitational',
+      'show_date': '2025-10-11',
+      'match_type': 'manual',
+      'active_entries': 55,
+      'exhibitors': 18,
+    },
+  ];
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
     final now = DateTime.now();
@@ -90,12 +133,16 @@ void main() {
       'name': showName,
       'location_name': 'Lebanon, IN',
       'start_date': now.toIso8601String().substring(0, 10),
+      'end_date': now.toIso8601String().substring(0, 10),
+      'club_id': 'fixture-club',
+      'club_name': 'Oak Club',
       'is_published': true,
       'entry_open_at': now.subtract(const Duration(days: 4)).toIso8601String(),
       'entry_close_at': now.add(const Duration(days: 1)).toIso8601String(),
       'timezone': 'America/Indiana/Indianapolis',
       'is_locked': false,
     };
+    secondShow = {...show, 'id': secondShowId, 'name': secondShowName};
     await Supabase.initialize(
       url: 'http://fixture.invalid',
       anonKey: 'fixture-key',
@@ -109,6 +156,56 @@ void main() {
         final path = request.url.path.split('/').last;
         final query = request.url.queryParameters;
         final administrator = query['user_id'] == 'eq.$superAdmin';
+        if (path == 'shows' && request.method == 'PATCH') {
+          showUpdates.add(jsonDecode(request.body) as Map<String, dynamic>);
+          return failShowUpdate
+              ? http.Response(
+                  '{"message":"Fixture save failed"}',
+                  400,
+                  headers: {'content-type': 'application/json'},
+                  request: request,
+                )
+              : http.Response('', 204, request: request);
+        }
+        if (path == 'get_show_addon_registrations') {
+          addOnRequests.add(jsonDecode(request.body) as Map<String, dynamic>);
+        }
+        final body =
+            const {
+              'secretary_show_overview',
+              'get_show_comparison',
+              'find_show_comparison_options',
+              'set_show_comparison',
+              'get_show_finance_summary',
+            }.contains(path)
+            ? jsonDecode(request.body) as Map<String, dynamic>
+            : const <String, dynamic>{};
+        if (body.isNotEmpty) {
+          if (path == 'get_show_finance_summary') {
+            financeRequests.add(body['p_show_id'] as String);
+            expect(
+              body['p_show_id'],
+              anyOf(
+                showId,
+                secondShowId,
+                'spring-2025',
+                'weekend-2024',
+                'fall-2025',
+              ),
+            );
+          } else {
+            expect(body['p_show_id'], anyOf(showId, secondShowId));
+          }
+        }
+        final pastIds = savedComparisons[body['p_show_id']];
+        if (path == 'set_show_comparison') {
+          final id = body['p_show_id'] as String;
+          if (body['p_comparison_ids'] case final List ids) {
+            savedComparisons[id] = ids.cast<String>();
+          } else {
+            savedComparisons.remove(id);
+          }
+        }
         Object? data = switch (path) {
           'super_admins' =>
             administrator
@@ -124,6 +221,11 @@ void main() {
                 : [],
           'show_admins' => [
             {'show_id': showId},
+          ],
+          'shows' when query['id'] == 'eq.$secondShowId' => secondShow,
+          'shows' when query['id']?.contains(secondShowId) == true => [
+            show,
+            secondShow,
           ],
           'shows' =>
             request.headers['Accept'] == 'application/vnd.pgrst.object+json'
@@ -149,15 +251,190 @@ void main() {
           'show_checkin_settings' => [
             {'is_enabled': true},
           ],
+          'secretary_show_overview' => {
+            'active_entries': 18,
+            'exhibitors': 7,
+            'sections': [
+              {'label': 'Open A', 'count': 12},
+              {'label': 'Rare Breed', 'count': 6},
+              {'label': 'Youth A', 'count': 0},
+            ],
+            'breeds': [
+              {'label': 'American · Rabbit', 'count': 12},
+              {'label': 'Dutch · Rabbit', 'count': 6},
+            ],
+          },
           'get_show_checkin_dashboard' => {
             'pending_change_requests': 3,
             'unpaid_exhibitors': 2,
-            'records': {'completed': 6, 'reviewed': 1},
+            'records': {
+              'completed': 2,
+              'reviewed': 1,
+              'locked': 1,
+              'in_progress': 2,
+              'not_started': 1,
+            },
           },
+          'get_show_comparison' => {
+            'automatic': pastIds == null,
+            'shows': pastIds == null
+                ? pastShows.take(2).toList()
+                : [
+                    for (final row in pastShows)
+                      if (pastIds.contains(row['show_id']))
+                        {...row, 'match_type': 'manual'},
+                  ],
+          },
+          'find_show_comparison_options' => [
+            for (final row in pastShows)
+              if ((row['show_name'] as String).toLowerCase().contains(
+                (body['p_search'] as String).toLowerCase(),
+              ))
+                row,
+          ],
+          'set_show_comparison' => null,
+          'get_show_finance_summary' when body['p_show_id'] == 'spring-2025' =>
+            [
+              {
+                'currency': 'usd',
+                'charges_cents': 56000,
+                'due_cents': 8000,
+                'club_earned_cents': 46000,
+              },
+            ],
+          'get_show_finance_summary' when body['p_show_id'] == 'weekend-2024' =>
+            [
+              {
+                'currency': 'cad',
+                'charges_cents': 34000,
+                'due_cents': 0,
+                'club_earned_cents': null,
+              },
+            ],
+          'get_show_finance_summary' when body['p_show_id'] == 'fall-2025' =>
+            [],
+          'get_show_finance_summary' => [
+            {
+              'currency': 'usd',
+              'charges_cents': 1407400,
+              'due_cents': 2500,
+              'club_earned_cents': 1325000,
+            },
+            {
+              'currency': 'cad',
+              'charges_cents': 8700,
+              'due_cents': 6200,
+              'club_earned_cents': null,
+            },
+          ],
           'get_show_checkout_options' => {
             'payment_timing_mode': 'pay_at_show_only',
             'allow_at_show': true,
           },
+          'entries' when query['exhibitor_user_id'] == 'eq.$superAdmin' => [
+            for (final letter in ['A', 'B', 'C'])
+              {
+                'id': 'entry-juniper-$letter',
+                'show_id': showId,
+                'section_id': 'section-$letter',
+                'exhibitor_user_id': superAdmin,
+                'exhibitor_id': exhibitorId,
+                'animal_id': 'juniper-animal',
+                'animal_name': 'Juniper',
+                'tattoo': 'DM01',
+                'breed': 'American',
+                'status': 'entered',
+              },
+            {
+              'id': 'entry-pepper',
+              'show_id': showId,
+              'section_id': 'section-A',
+              'exhibitor_user_id': superAdmin,
+              'exhibitor_id': exhibitorId,
+              'animal_id': 'pepper-animal',
+              'tattoo': 'DM02',
+              'breed': 'Dutch',
+              'status': 'entered',
+            },
+          ],
+          'show_sections'
+              when query['select']?.contains('display_name') == true =>
+            [
+              for (final letter in ['A', 'B', 'C'])
+                {
+                  'id': 'section-$letter',
+                  'show_id': showId,
+                  'kind': 'open',
+                  'letter': letter,
+                  'display_name': letter == 'C' ? 'Rare Breed' : 'Open $letter',
+                },
+            ],
+          'animals' when query['select'] == 'id,name' => [
+            {'id': 'pepper-animal', 'name': 'Pepper'},
+          ],
+          'animals' when query['select']?.contains('created_at') == true => [
+            {
+              'id': 'juniper-animal',
+              'name': 'Juniper',
+              'tattoo': 'RM2',
+              'species': 'rabbit',
+              'breed': 'American',
+              'variety': 'Blue',
+              'sex': 'Doe',
+              'birth_date': now
+                  .subtract(const Duration(days: 215))
+                  .toIso8601String(),
+            },
+            {
+              'id': 'pepper-animal',
+              'name': 'Pepper',
+              'tattoo': 'RM10',
+              'species': 'rabbit',
+              'breed': 'Dutch',
+              'variety': 'Black',
+              'sex': 'Buck',
+              'birth_date': now
+                  .subtract(const Duration(days: 150))
+                  .toIso8601String(),
+            },
+            {
+              'id': 'clover-animal',
+              'name': 'Clover',
+              'tattoo': 'RM1',
+              'species': 'rabbit',
+              'breed': 'Dutch',
+              'variety': 'Black',
+              'sex': 'Doe',
+              'is_dob_unknown': true,
+            },
+          ],
+          'breeds'
+              when query['select']?.contains('prejunior_age_max_months') ==
+                  true =>
+            [
+              {'name': 'American', 'class_system': 'six'},
+              {'name': 'Dutch', 'class_system': 'four'},
+            ],
+          'get_show_addon_registrations' => [
+            {
+              'id': 'parking-pass',
+              'show_id': showId,
+              'show_name': showName,
+              'name': 'Parking Pass',
+              'kind': 'extra',
+              'quantity': 1,
+              'unit_price_cents': 0,
+            },
+            {
+              'id': 'banquet-ticket',
+              'show_id': secondShowId,
+              'show_name': secondShowName,
+              'name': 'Banquet Ticket',
+              'kind': 'extra',
+              'quantity': 1,
+              'unit_price_cents': 0,
+            },
+          ],
           'user_can_manage_show' || 'user_can_manage_entries' => true,
           'entry_carts' when query['status'] == 'eq.active' => [
             {
@@ -188,6 +465,46 @@ void main() {
   });
   tearDownAll(() async => Supabase.instance.dispose());
 
+  testWidgets('secretary opens each show by its card or Manage Show button', (
+    tester,
+  ) async {
+    await _signIn(secretary);
+    await _open(
+      tester,
+      const AdminShowsScreen(allowedShowIds: [showId, secondShowId]),
+      phase: ShowLayoutRollout.launched,
+      size: const Size(1200, 900),
+    );
+    expect(find.text('Manage Show'), findsNWidgets(2));
+
+    final workspace = find.byType(EditShowSettingsScreen);
+    await tester.tap(find.text(showName));
+    await _render(tester);
+    expect(tester.widget<EditShowSettingsScreen>(workspace).showId, showId);
+    Navigator.of(tester.element(workspace)).pop();
+    await _render(tester);
+    expect(workspace, findsNothing);
+
+    final secondCard = find.ancestor(
+      of: find.text(secondShowName),
+      matching: find.byType(RMCard),
+    );
+    await tester.tap(
+      find.descendant(of: secondCard, matching: find.text('Manage Show')),
+    );
+    await _render(tester);
+    expect(
+      tester.widget<EditShowSettingsScreen>(workspace).showId,
+      secondShowId,
+    );
+    Navigator.of(tester.element(workspace)).pop();
+    await _render(tester);
+    expect(workspace, findsNothing);
+    expect(find.byType(AdminShowsScreen), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await _close(tester);
+  });
+
   testWidgets(
     'Super Admin can switch both layouts and resume a draft on mobile',
     (tester) async {
@@ -216,6 +533,37 @@ void main() {
       await _render(tester);
 
       expect(find.text('Open for Entry'), findsOneWidget);
+      final navigation = find.byType(ExhibitorNavigation);
+      final exhibitorTabs = find.byType(ShowSectionTabs<ExhibitorDestination>);
+      expect(
+        tester
+            .widget<ShowSectionTabs<ExhibitorDestination>>(exhibitorTabs)
+            .selected,
+        ExhibitorDestination.shows,
+      );
+      for (final width in [320.0, 1200.0, 390.0]) {
+        tester.view.physicalSize = Size(width, 844);
+        await _render(tester);
+        expect(
+          find
+              .descendant(of: exhibitorTabs, matching: find.byType(TextButton))
+              .hitTestable(),
+          findsNWidgets(3),
+        );
+        expect(tester.getSize(exhibitorTabs).height, lessThanOrEqualTo(96));
+        expect(
+          tester.getTopLeft(navigation).dy,
+          tester.getBottomLeft(find.byType(AppBar)).dy,
+        );
+        expect(
+          tester.getBottomLeft(navigation).dy,
+          lessThan(tester.getTopLeft(find.text('Open for Entry')).dy),
+        );
+      }
+      expect(
+        find.ancestor(of: navigation, matching: find.byType(Scrollable)),
+        findsNothing,
+      );
       expect(find.widgetWithText(TextField, 'Search shows'), findsOneWidget);
       expect(find.text('Sort by'), findsNothing);
       await tester.tap(find.text('Filters'));
@@ -240,7 +588,28 @@ void main() {
 
       await tester.tap(find.text('My Entries'));
       await _render(tester);
-      expect(find.text('Draft cart · Awaiting submission'), findsOneWidget);
+      final entryTabs = find.byType(ShowSectionTabs<bool>);
+      final currentEntries = find.widgetWithText(TextButton, 'Current');
+      final pastReports = find.widgetWithText(TextButton, 'Past Reports');
+      final headerAddOns = find.descendant(
+        of: entryTabs,
+        matching: find.text('Contests & Add-Ons'),
+      );
+      for (final width in [320.0, 1200.0, 390.0]) {
+        tester.view.physicalSize = Size(width, 844);
+        await _render(tester);
+        expect(currentEntries.hitTestable(), findsOneWidget);
+        expect(pastReports.hitTestable(), findsOneWidget);
+        expect(headerAddOns, findsNothing);
+        expect(tester.takeException(), isNull);
+      }
+      expect(tester.widget<ShowSectionTabs<bool>>(entryTabs).selected, isFalse);
+      final draft = find.text('Draft cart · Awaiting submission');
+      expect(draft, findsOneWidget);
+      expect(
+        tester.getBottomLeft(navigation).dy,
+        lessThan(tester.getTopLeft(draft).dy),
+      );
       final request = requests.lastWhere(
         (uri) =>
             uri.queryParameters['select']?.contains('entry_cart_items!inner') ==
@@ -250,33 +619,505 @@ void main() {
       await tester.tap(find.text('Resume checkout'));
       await _render(tester);
       expect(tester.widget<CartScreen>(find.byType(CartScreen)).cartId, cartId);
+      final cartShell = tester.widget<RingMasterPageShell>(
+        find.descendant(
+          of: find.byType(CartScreen),
+          matching: find.byType(RingMasterPageShell),
+        ),
+      );
+      expect(cartShell.title, 'Entry Cart');
+      expect(cartShell.subtitle, showName);
+      final cartSubtitle = find.descendant(
+        of: find.byType(CartScreen),
+        matching: find.text(showName),
+      );
+      expect(
+        tester.widget<Text>(cartSubtitle.first).style?.color,
+        AppColors.headerText,
+      );
       Navigator.of(tester.element(find.byType(CartScreen))).pop();
       await _render(tester);
-      await tester.tap(find.text('Past Reports'));
+
+      final currentEvent = find.textContaining('$showName (');
+      await tester.ensureVisible(currentEvent);
+      await tester.tap(currentEvent);
       await _render(tester);
+      final juniperCardTitle = find.text('Juniper • DM01');
+      expect(juniperCardTitle, findsOneWidget);
+      expect(find.text('Section: Open A, Open B, Rare Breed'), findsOneWidget);
+      expect(find.text('Pepper • DM02'), findsOneWidget);
+      expect(find.text('Section: Open A'), findsOneWidget);
+      final currentEventCard = find.ancestor(
+        of: currentEvent,
+        matching: find.byType(RMCard),
+      );
+      final currentEventAddOns = find.descendant(
+        of: currentEventCard,
+        matching: find.text('Contests & Add-Ons'),
+      );
+      await tester.ensureVisible(currentEventAddOns);
+      await tester.tap(currentEventAddOns);
+      await _render(tester);
+      final addOnsPage = find.byType(ShowAddonRegistrationsScreen);
+      expect(
+        tester.widget<ShowAddonRegistrationsScreen>(addOnsPage).showId,
+        showId,
+      );
+      expect(find.text('Parking Pass × 1'), findsOneWidget);
+      expect(find.text('Banquet Ticket × 1'), findsNothing);
+      expect(addOnRequests.last['p_show_id'], isNull);
+      expect(addOnRequests.last['p_owner_id'], superAdmin);
+      Navigator.of(tester.element(addOnsPage)).pop();
+      await _render(tester);
+      expect(find.text('Rare Breed'), findsNothing);
+      final currentList = find.ancestor(
+        of: currentEvent,
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        juniperCardTitle.hitTestable(),
+        180,
+        scrollable: currentList,
+      );
+      await _render(tester);
+      await tester.tap(juniperCardTitle.hitTestable());
+      await _render(tester);
+      expect(juniperCardTitle, findsOneWidget);
+      expect(find.text('Rare Breed'), findsOneWidget);
+      await tester.tap(juniperCardTitle.hitTestable());
+      await _render(tester);
+      expect(find.text('Rare Breed'), findsNothing);
+      final position = tester.state<ScrollableState>(currentList).position;
+      position.jumpTo(position.minScrollExtent);
+      await _render(tester);
+      await tester.tap(currentEvent.hitTestable());
+      await _render(tester);
+
+      await tester.scrollUntilVisible(
+        find.text(secondShowName),
+        180,
+        scrollable: currentList,
+      );
+      final addOnOnlyAction = find.descendant(
+        of: find.ancestor(
+          of: find.text(secondShowName),
+          matching: find.byType(RMCard),
+        ),
+        matching: find.text('Contests & Add-Ons'),
+      );
+      await tester.ensureVisible(addOnOnlyAction);
+      await tester.tap(addOnOnlyAction);
+      await _render(tester);
+      expect(
+        tester.widget<ShowAddonRegistrationsScreen>(addOnsPage).showId,
+        secondShowId,
+      );
+      expect(find.text('Banquet Ticket × 1'), findsOneWidget);
+      expect(find.text('Parking Pass × 1'), findsNothing);
+      Navigator.of(tester.element(addOnsPage)).pop();
+      await _render(tester);
+
+      await tester.tap(pastReports);
+      await _render(tester);
+      expect(tester.widget<ShowSectionTabs<bool>>(entryTabs).selected, isTrue);
       expect(
         requests.any(
           (uri) => uri.path.endsWith('/household_exhibitor_past_show_reports'),
         ),
         isTrue,
       );
+      expect(find.text('Contests & Add-Ons'), findsNothing);
+      await tester.tap(currentEntries);
+      await _render(tester);
+      expect(tester.widget<ShowSectionTabs<bool>>(entryTabs).selected, isFalse);
+      expect(draft, findsOneWidget);
       expect(find.text('My Animals'), findsOneWidget);
+      await tester.tap(find.text('My Animals'));
+      await _render(tester);
+      expect(
+        tester.widget<ExhibitorNavigation>(navigation).current,
+        ExhibitorDestination.animals,
+      );
+      expect(
+        find.ancestor(of: navigation, matching: find.byType(Scrollable)),
+        findsNothing,
+      );
+      expect(
+        tester
+            .widget<ShowSectionTabs<ExhibitorDestination>>(exhibitorTabs)
+            .selected,
+        ExhibitorDestination.animals,
+      );
+      tester.view.physicalSize = const Size(390, 1050);
+      await _render(tester);
+      final searchAnimals = find.widgetWithText(TextField, 'Search animals');
+      final juniper = find.text('Juniper (RM2)');
+      final pepper = find.text('Pepper (RM10)');
+      final clover = find.text('Clover (RM1)');
+      await tester.enterText(searchAnimals, 'RABBIT rm10');
+      await _render(tester);
+      expect(pepper, findsOneWidget);
+      expect(juniper, findsNothing);
+      expect(clover, findsNothing);
+      await tester.enterText(searchAnimals, 'unmatched');
+      await _render(tester);
+      expect(find.text('No matching animals'), findsOneWidget);
+      await tester.tap(find.byTooltip('Clear search'));
+      await _render(tester);
+      await tester.tap(find.text('Recently added'));
+      await _render(tester);
+      for (final label in [
+        'Species',
+        'Breed',
+        'Variety',
+        'Class',
+        'Sex',
+        'Ear Number',
+      ]) {
+        expect(find.text(label), findsWidgets);
+      }
+      await tester.tap(find.text('Ear Number').last);
+      await _render(tester);
+      expect(
+        tester.getTopLeft(clover).dy,
+        lessThan(tester.getTopLeft(juniper).dy),
+      );
+      expect(
+        tester.getTopLeft(juniper).dy,
+        lessThan(tester.getTopLeft(pepper).dy),
+      );
+      await tester.tap(find.text('Ear Number').last);
+      await _render(tester);
+      await tester.tap(find.text('Class').last);
+      await _render(tester);
+      expect(
+        tester.getTopLeft(pepper).dy,
+        lessThan(tester.getTopLeft(juniper).dy),
+      );
+      expect(
+        tester.getTopLeft(juniper).dy,
+        lessThan(tester.getTopLeft(clover).dy),
+      );
+      expect(find.text('Intermediate'), findsOneWidget);
+      expect(find.text('Class unknown'), findsOneWidget);
+      tester.view.physicalSize = const Size(390, 844);
+      await _render(tester);
+      await tester.tap(find.widgetWithText(TextButton, 'Shows'));
+      await _render(tester);
+      expect(find.text('Open for Entry'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await _close(tester);
 
       await _open(tester, const EditShowSettingsScreen(showId: showId));
+      expect(find.text('Active entries'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(ShowOverviewEntries),
+          matching: find.text('18'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Entries by section'), findsOneWidget);
+      expect(find.text('Most-entered breeds'), findsOneWidget);
+      expect(find.text('Rare Breed'), findsOneWidget);
+      expect(find.text('American · Rabbit'), findsOneWidget);
+      expect(find.text('Check-in progress'), findsOneWidget);
+      expect(find.text('Checked in 4'), findsOneWidget);
+      expect(find.text('In progress 2'), findsOneWidget);
+      expect(find.text('2 exhibitors with balances due'), findsOneWidget);
       expect(find.text('3 pending change requests'), findsOneWidget);
       expect(find.text('Review change requests'), findsOneWidget);
+      final checkinTitle = find.text('Check-in progress');
+      final financeTitle = find.text('Finance summary');
+      expect(financeTitle, findsOneWidget);
+      expect(find.text('USD 14,074.00'), findsOneWidget);
+      expect(find.text('USD 25.00'), findsOneWidget);
+      expect(find.text('CAD 62.00'), findsOneWidget);
+      expect(find.text('Unavailable'), findsOneWidget);
+      expect(find.text('Open Show Finances'), findsOneWidget);
+      expect(find.text('Year-over-year comparison'), findsOneWidget);
+      expect(find.text('Meadowbrook Spring Classic'), findsOneWidget);
+      expect(
+        find.textContaining('Similar show name and weekend'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Hosting club and weekend match'),
+        findsOneWidget,
+      );
+      expect(find.text('112'), findsOneWidget);
+      final workspaceNav = find.byKey(const ValueKey('show-workspace-tabs'));
+      for (final width in [320.0, 1200.0, 390.0]) {
+        tester.view.physicalSize = Size(width, 844);
+        await _render(tester);
+        expect(
+          find
+              .descendant(of: workspaceNav, matching: find.byType(TextButton))
+              .hitTestable(),
+          findsNWidgets(6),
+        );
+        expect(
+          tester.getBottomLeft(workspaceNav).dy,
+          lessThan(tester.getTopLeft(find.text('Published')).dy),
+        );
+        expect(tester.takeException(), isNull);
+        final checkinPosition = tester.getTopLeft(checkinTitle);
+        final financePosition = tester.getTopLeft(financeTitle);
+        if (width == 1200) {
+          expect(tester.getSize(workspaceNav).height, lessThanOrEqualTo(96));
+          expect(financePosition.dy, checkinPosition.dy);
+          expect(financePosition.dx, greaterThan(checkinPosition.dx));
+        } else {
+          expect(financePosition.dx, checkinPosition.dx);
+          expect(financePosition.dy, greaterThan(checkinPosition.dy));
+        }
+      }
+      final comparison = find.byType(ShowOverviewComparison);
+      final comparisonScroll = find.ancestor(
+        of: comparison,
+        matching: find.byType(Scrollable),
+      );
+      final compareExhibitors = find.descendant(
+        of: comparison,
+        matching: find.text('Exhibitors'),
+      );
+      await tester.scrollUntilVisible(
+        compareExhibitors.hitTestable(),
+        280,
+        scrollable: comparisonScroll,
+      );
+      await _render(tester);
+      await tester.tap(compareExhibitors.hitTestable());
+      await _render(tester);
+      expect(
+        find.descendant(of: comparison, matching: find.text('38')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: comparison, matching: find.text('112')),
+        findsNothing,
+      );
+      expect(financeRequests, isNot(contains('spring-2025')));
+      final compareFinances = find.descendant(
+        of: comparison,
+        matching: find.text('Finances'),
+      );
+      await tester.tap(compareFinances.hitTestable());
+      await _render(tester);
+      for (final value in [
+        'USD 14,074.00',
+        'USD 560.00',
+        'USD 80.00',
+        'USD 460.00',
+        'CAD 340.00',
+        'CAD 0.00',
+      ]) {
+        expect(
+          find.descendant(of: comparison, matching: find.text(value)),
+          findsOneWidget,
+        );
+      }
+      expect(
+        find.descendant(of: comparison, matching: find.text('Unavailable')),
+        findsNWidgets(2),
+      );
+      final gear = find.byTooltip('Choose comparison shows');
+      await tester.ensureVisible(gear);
+      await _render(tester);
+      await tester.tap(gear.hitTestable());
+      await _render(tester);
+      final comparisonDialog = find.byType(AlertDialog);
+      expect(comparisonDialog, findsOneWidget);
+      expect(
+        Theme.of(tester.element(comparisonDialog)).dialogTheme.backgroundColor,
+        AppColors.surface,
+      );
+      expect(find.text('2 of 3 past shows selected'), findsOneWidget);
+      await tester.tap(find.byTooltip('Remove Spring Weekend'));
+      await _render(tester);
+      await tester.enterText(
+        find.descendant(of: comparisonDialog, matching: find.byType(TextField)),
+        'Fall',
+      );
+      await _render(tester);
+      final addFall = find.byTooltip('Add Meadowbrook Fall Invitational');
+      await tester.ensureVisible(addFall);
+      await _render(tester);
+      await tester.tap(addFall.hitTestable());
+      await _render(tester);
+      expect(find.text('2 of 3 past shows selected'), findsOneWidget);
+      await tester.tap(find.text('Save comparison'));
+      await _render(tester);
+      expect(comparisonDialog, findsNothing);
+      expect(savedComparisons[showId], ['spring-2025', 'fall-2025']);
+      expect(find.text('Meadowbrook Fall Invitational'), findsOneWidget);
+      expect(find.text('Spring Weekend'), findsNothing);
+      expect(find.textContaining('Selected for comparison'), findsNWidgets(2));
+      expect(find.text('CAD 340.00'), findsNothing);
+      expect(find.text('No finance activity recorded.'), findsOneWidget);
       await tester.tap(find.text('Judging'));
       await _render(tester);
+      expect(
+        find.ancestor(
+          of: find.widgetWithText(TextButton, 'Judging'),
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Semantics && widget.properties.selected == true,
+          ),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Results Entry'), findsOneWidget);
       expect(find.text('Superintendent Lineup'), findsOneWidget);
       expect(find.text('Control Sheets'), findsOneWidget);
       expect(find.text('Basic Show Info'), findsNothing);
-      await tester.tap(find.text('Finances'));
+      await tester.tap(
+        find.descendant(of: workspaceNav, matching: find.text('Finances')),
+      );
       await _render(tester);
       expect(find.text('Balances & Payment History'), findsOneWidget);
       expect(find.text('Fees & Payment Setup'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Setup'));
+      await _render(tester);
+      Finder setupCard(String title) => find.widgetWithText(ListTile, title);
+      Future<void> openSetupCard(String title) async {
+        final card = setupCard(title);
+        await tester.ensureVisible(card);
+        await _render(tester);
+        await tester.tap(card.hitTestable());
+        await _render(tester);
+      }
+
+      Future<void> backToSetup() async {
+        await tester.tap(find.byTooltip('Back to Setup'));
+        await _render(tester);
+      }
+
+      expect(find.byKey(const ValueKey('show-setup-tabs')), findsNothing);
+      expect(setupCard('Show Sections'), findsOneWidget);
+      expect(setupCard('Breed Settings'), findsOneWidget);
+      expect(setupCard('Dates & Deadlines'), findsOneWidget);
+      expect(setupCard('Publication & Awards'), findsOneWidget);
+      expect(setupCard('Staff Approval PINs'), findsOneWidget);
+      expect(find.text('Show Date'), findsNothing);
+      final saveButton = find.widgetWithText(FilledButton, 'Save Changes');
+      expect(saveButton, findsNothing);
+      await openSetupCard('Publication & Awards');
+      final nationalShow = find.widgetWithText(SwitchListTile, 'National Show');
+      expect(saveButton, findsNothing);
+      await tester.tap(nationalShow);
+      await _render(tester);
+      expect(saveButton, findsOneWidget);
+      await tester.tap(nationalShow);
+      await _render(tester);
+      expect(saveButton, findsNothing);
+      await backToSetup();
+      await openSetupCard('Show Details');
+      expect(find.text('Basic Show Info'), findsOneWidget);
+      final nameField = find.byWidgetPredicate(
+        (widget) =>
+            widget is TextField &&
+            widget.decoration?.labelText == 'Show name (required)',
+      );
+      expect(saveButton, findsNothing);
+      await tester.enterText(nameField, 'Updated show name');
+      await _render(tester);
+      expect(saveButton, findsOneWidget);
+      await tester.enterText(nameField, showName);
+      await _render(tester);
+      expect(saveButton, findsNothing);
+      await tester.enterText(nameField, 'Updated show name');
+      await _render(tester);
+      expect(saveButton.hitTestable(), findsOneWidget);
+      expect(
+        find.ancestor(of: saveButton, matching: find.byType(Scrollable)),
+        findsNothing,
+      );
+      await backToSetup();
+      await openSetupCard('Dates & Deadlines');
+      expect(find.text('Show Date'), findsOneWidget);
+      expect(find.text('Entry Window'), findsOneWidget);
+      expect(find.text('Basic Show Info'), findsNothing);
+      final clearClose = find.widgetWithText(TextButton, 'Clear').last;
+      await tester.ensureVisible(clearClose);
+      await _render(tester);
+      await tester.tap(clearClose.hitTestable());
+      await _render(tester);
+      expect(find.text('Entry close: (not set)'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await _render(tester);
+      expect(setupCard('Breed Settings'), findsOneWidget);
+      await openSetupCard('Publication & Awards');
+      expect(find.text('Published'), findsOneWidget);
+      expect(find.text('Final award format'), findsWidgets);
+      expect(find.text('Entry Window'), findsNothing);
+      expect(saveButton.hitTestable(), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Setup'));
+      await _render(tester);
+      expect(setupCard('Breed Settings'), findsOneWidget);
+      await openSetupCard('Dates & Deadlines');
+      expect(find.text('Entry close: (not set)'), findsOneWidget);
+      await backToSetup();
+      await openSetupCard('Show Details');
+      expect(
+        tester.widget<TextField>(nameField).controller?.text,
+        'Updated show name',
+      );
+      await tester.enterText(nameField, '');
+      await backToSetup();
+      await openSetupCard('Publication & Awards');
+      await tester.tap(saveButton);
+      await _render(tester);
+      expect(find.text('Show name is required.'), findsOneWidget);
+      expect(nameField, findsOneWidget);
+      expect(find.text('Published'), findsNothing);
+      await tester.enterText(nameField, showName);
+      await _render(tester);
+      // The cleared deadline remains pending after the name is restored.
+      expect(saveButton, findsOneWidget);
+      showUpdates.clear();
+      failShowUpdate = true;
+      try {
+        await tester.tap(saveButton);
+        await _render(tester);
+      } finally {
+        failShowUpdate = false;
+      }
+      expect(find.textContaining('Save failed:'), findsOneWidget);
+      expect(saveButton, findsOneWidget);
+      await tester.tap(saveButton);
+      await _render(tester);
+      expect(find.text('Saved.'), findsOneWidget);
+      expect(saveButton, findsNothing);
+      expect(showUpdates, hasLength(2));
+      expect(showUpdates.last['entry_close_at'], isNull);
+      await backToSetup();
+      await openSetupCard('Publication & Awards');
+      final published = find.widgetWithText(SwitchListTile, 'Published');
+      await tester.tap(published);
+      await _render(tester);
+      expect(find.text('Show unpublished.'), findsOneWidget);
+      expect(saveButton, findsNothing);
+      expect(showUpdates.last, {'is_published': false});
+      await tester.tap(find.widgetWithText(TextButton, 'Entries & Check-In'));
+      await _render(tester);
+      expect(saveButton, findsNothing);
+      await tester.tap(find.text('Check-In Dashboard'));
+      await _render(tester);
+      final checkin = find.byType(ShowCheckinDashboardScreen);
+      expect(checkin, findsOneWidget);
+      expect(
+        find.widgetWithText(ShowNavigationCard, 'Complete Check-In'),
+        findsOneWidget,
+      );
+      expect(
+        find.widgetWithText(ShowNavigationCard, 'Record Payment'),
+        findsOneWidget,
+      );
+      expect(
+        Theme.of(tester.element(checkin)).appBarTheme.shape,
+        AppTheme.workspaceHeaderDivider,
+      );
       expect(tester.takeException(), isNull);
       await _close(tester);
     },
@@ -297,6 +1138,7 @@ void main() {
       size: const Size(1200, 900),
     );
     expect(find.text('Basic Show Info'), findsOneWidget);
+    expect(find.byKey(const ValueKey('show-setup-tabs')), findsNothing);
     expect(find.text('Overview'), findsNothing);
     await _close(tester);
   });

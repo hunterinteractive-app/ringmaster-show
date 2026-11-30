@@ -5,6 +5,7 @@ import 'package:ringmaster_show/theme/app_theme.dart';
 import 'package:ringmaster_show/services/app_session.dart';
 import 'package:ringmaster_show/screens/show_list_screen.dart';
 import '../services/show_assistant_service.dart';
+import 'show_layout_scope.dart';
 
 class RingMasterPageShell extends StatelessWidget {
   final String title;
@@ -18,7 +19,7 @@ class RingMasterPageShell extends StatelessWidget {
   final List<Widget>? actions;
   final Widget? leading;
   final Widget? logo;
-  final Widget? bottomNavigationBar;
+  final Widget? headerNavigation;
 
   final bool useScrollView;
   final EdgeInsetsGeometry bodyPadding;
@@ -41,7 +42,7 @@ class RingMasterPageShell extends StatelessWidget {
     this.actions,
     this.leading,
     this.logo,
-    this.bottomNavigationBar,
+    this.headerNavigation,
     this.useScrollView = false,
     this.bodyPadding = const EdgeInsets.all(16),
     this.backgroundColor,
@@ -58,6 +59,7 @@ class RingMasterPageShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final updated = ShowLayoutScope.isUpdated(context);
     ShowAssistantController.instance.register(
       context,
       subtitle == null ? title : "$title — $subtitle",
@@ -85,7 +87,7 @@ class RingMasterPageShell extends StatelessWidget {
         ? 20.0
         : 24.0;
 
-    final topPadding = isMobile ? 12.0 : 16.0;
+    final topPadding = updated ? 8.0 : (isMobile ? 12.0 : 16.0);
     final bottomRadius = isMobile ? 24.0 : 28.0;
     final pageDecoration = BoxDecoration(
       color: backgroundColor,
@@ -93,26 +95,40 @@ class RingMasterPageShell extends StatelessWidget {
       borderRadius: BorderRadius.vertical(top: Radius.circular(bottomRadius)),
     );
 
-    final logoSize = isMobile
+    final logoSize = updated
+        ? 36.0
+        : isMobile
         ? 64.0
         : isTablet
         ? 78.0
         : 88.0;
 
-    // Mobile header size
-    final titleSize = isMobile
+    final titleSize = updated
+        ? 20.0
+        : isMobile
         ? 24.0
         : isTablet
         ? 34.0
         : 38.0;
 
-    final subtitleSize = isMobile
+    final subtitleSize = updated
+        ? 14.0
+        : isMobile
         ? 15.0
         : isTablet
         ? 17.0
         : 18.0;
 
     final iconSize = isMobile ? 22.0 : 24.0;
+    final promoteSubtitle =
+        updated &&
+        (title == 'RingMaster Show' || title == 'RingMaster One Show') &&
+        (subtitle?.trim().isNotEmpty ?? false);
+    final pageTitle = promoteSubtitle ? subtitle! : title;
+    final pageSubtitle = promoteSubtitle ? null : subtitle;
+    final subtitleColor = updated
+        ? headerForeground
+        : headerForeground.withValues(alpha: .82);
 
     final shouldShowBack =
         leading != null || (showBackButton && _canPop(context));
@@ -130,7 +146,7 @@ class RingMasterPageShell extends StatelessWidget {
 
     final resolvedActions = <Widget>[
       ...(actions ?? const []),
-      if (showHomeButton && bottomNavigationBar == null)
+      if (showHomeButton && headerNavigation == null)
         IconButton(
           tooltip: 'Home',
           icon: const Icon(Icons.home_outlined),
@@ -154,7 +170,6 @@ class RingMasterPageShell extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: topColor,
-      bottomNavigationBar: bottomNavigationBar,
       floatingActionButton: floatingActionButton,
       floatingActionButtonLocation: floatingActionButtonLocation,
       body: SafeArea(
@@ -175,17 +190,20 @@ class RingMasterPageShell extends StatelessWidget {
                 },
               ),
             Container(
-              color: topColor,
+              decoration: BoxDecoration(
+                color: topColor,
+                border: updated ? AppTheme.workspaceHeaderDivider : null,
+              ),
               padding: EdgeInsets.fromLTRB(
                 horizontalPadding,
                 topPadding,
                 horizontalPadding,
-                18,
+                updated ? 8 : 18,
               ),
               child: isMobile
                   ? _MobileHeader(
-                      title: title,
-                      subtitle: subtitle,
+                      title: pageTitle,
+                      subtitle: pageSubtitle,
                       logo: logo,
                       leading: leading,
                       showBack: shouldShowBack,
@@ -193,14 +211,15 @@ class RingMasterPageShell extends StatelessWidget {
                       actions: resolvedActions,
                       topColor: topColor,
                       foregroundColor: headerForeground,
+                      subtitleColor: subtitleColor,
                       logoSize: logoSize,
                       titleSize: titleSize,
                       subtitleSize: subtitleSize,
                       iconSize: iconSize,
                     )
                   : _WideHeader(
-                      title: title,
-                      subtitle: subtitle,
+                      title: pageTitle,
+                      subtitle: pageSubtitle,
                       logo: logo,
                       leading: leading,
                       showBack: shouldShowBack,
@@ -208,12 +227,14 @@ class RingMasterPageShell extends StatelessWidget {
                       actions: resolvedActions,
                       topColor: topColor,
                       foregroundColor: headerForeground,
+                      subtitleColor: subtitleColor,
                       logoSize: logoSize,
                       titleSize: titleSize,
                       subtitleSize: subtitleSize,
                       iconSize: iconSize,
                     ),
             ),
+            if (headerNavigation != null) headerNavigation!,
             Expanded(
               child: Container(
                 width: double.infinity,
@@ -300,6 +321,7 @@ class _MobileHeader extends StatelessWidget {
   final List<Widget> actions;
   final Color topColor;
   final Color foregroundColor;
+  final Color subtitleColor;
   final double logoSize;
   final double titleSize;
   final double subtitleSize;
@@ -315,6 +337,7 @@ class _MobileHeader extends StatelessWidget {
     required this.actions,
     required this.topColor,
     required this.foregroundColor,
+    required this.subtitleColor,
     required this.logoSize,
     required this.titleSize,
     required this.subtitleSize,
@@ -382,7 +405,7 @@ class _MobileHeader extends StatelessWidget {
                       Text(
                         subtitle!,
                         style: TextStyle(
-                          color: foregroundColor.withValues(alpha: .82),
+                          color: subtitleColor,
                           fontSize: subtitleSize,
                           fontWeight: FontWeight.w400,
                           height: 1.1,
@@ -418,6 +441,7 @@ class _WideHeader extends StatelessWidget {
   final List<Widget> actions;
   final Color topColor;
   final Color foregroundColor;
+  final Color subtitleColor;
   final double logoSize;
   final double titleSize;
   final double subtitleSize;
@@ -433,6 +457,7 @@ class _WideHeader extends StatelessWidget {
     required this.actions,
     required this.topColor,
     required this.foregroundColor,
+    required this.subtitleColor,
     required this.logoSize,
     required this.titleSize,
     required this.subtitleSize,
@@ -486,7 +511,7 @@ class _WideHeader extends StatelessWidget {
                 Text(
                   subtitle!,
                   style: TextStyle(
-                    color: foregroundColor.withValues(alpha: .82),
+                    color: subtitleColor,
                     fontSize: subtitleSize,
                   ),
                 ),

@@ -103,6 +103,15 @@ class ShowFinancesService implements ShowFinanceGateway {
         await client.rpc('get_show_finances', params: {'p_show_id': showId})
             as Map,
       );
+
+  Future<List<Map<String, dynamic>>> loadSummary(String showId) async {
+    final data = await client.rpc(
+      'get_show_finance_summary',
+      params: {'p_show_id': showId},
+    );
+    return showFinanceSummaries({'summaries': data as List});
+  }
+
   @override
   Future<Map<String, dynamic>> history(
     String showId,

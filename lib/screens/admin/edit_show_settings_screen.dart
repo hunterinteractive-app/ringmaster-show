@@ -4,6 +4,7 @@ import '../../services/show_assistant_service.dart';
 
 import 'package:ringmaster_show/services/final_award_format.dart';
 import 'package:ringmaster_show/services/final_award_access_service.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'show_addon_settings_screen.dart';
 import 'package:ringmaster_show/theme/app_theme.dart';
@@ -14,6 +15,8 @@ import '../../services/locked_show_data_export.dart';
 import '../show_list_screen.dart';
 import '../../services/club_service.dart';
 import '../../services/app_session.dart';
+import '../../services/show_comparison_service.dart';
+import '../../services/show_finances_service.dart';
 import 'show_breed_settings_screen.dart';
 import 'show_sanctions_dialog.dart';
 import 'show_fees_dialog.dart';
@@ -26,9 +29,13 @@ import 'show_wave_schedule_dialog.dart';
 import 'show_checkin_dashboard_screen.dart';
 import 'checkin_change_requests_screen.dart';
 import 'show_finances_screen.dart';
+import 'show_comparison_dialog.dart';
+import 'show_overview_charts.dart';
 import '../../widgets/rm_timezone_notice_banner.dart';
 import '../../widgets/rm_widgets.dart';
 import '../../widgets/show_layout_scope.dart';
+import '../../widgets/show_navigation_cards.dart';
+import '../../widgets/show_section_tabs.dart';
 import '../../services/show_permissions_service.dart';
 import '../../services/stripe_connect_service.dart';
 
@@ -48,16 +55,17 @@ import '../../superintendent/superintendent_lineup_screen.dart';
 SupabaseClient get supabase => ringMasterClient;
 
 enum _ShowWorkspaceArea {
-  overview('Overview'),
-  setup('Setup'),
-  entries('Entries & Check-In'),
-  judging('Judging'),
-  finances('Finances'),
-  reports('Reports & Closeout');
+  overview('Overview', AppColors.warningBorder),
+  setup('Setup', AppColors.infoBorder),
+  entries('Entries & Check-In', AppColors.successBg),
+  judging('Judging', AppColors.warningBg),
+  finances('Finances', AppColors.dangerBg),
+  reports('Reports & Closeout', AppColors.infoBg);
 
-  const _ShowWorkspaceArea(this.label);
+  const _ShowWorkspaceArea(this.label, this.accent);
 
   final String label;
+  final Color accent;
 }
 
 enum _ShowTool {
@@ -87,6 +95,35 @@ enum _ShowTool {
   audit,
   controlSheets,
   changeRequests,
+}
+
+enum _ShowSetupSection {
+  details(
+    'Show Details',
+    Icons.info_outline,
+    'Show name, location, and hosting club',
+  ),
+  dates(
+    'Dates & Deadlines',
+    Icons.event_outlined,
+    'Show dates and the entry window',
+  ),
+  publishing(
+    'Publication & Awards',
+    Icons.emoji_events_outlined,
+    'Show visibility, national show, and award format',
+  ),
+  staffPins(
+    'Staff Approval PINs',
+    Icons.pin_outlined,
+    'View your PIN for approving judging corrections',
+  );
+
+  const _ShowSetupSection(this.label, this.icon, this.subtitle);
+
+  final String label;
+  final IconData icon;
+  final String subtitle;
 }
 
 class EditShowSettingsScreen extends StatefulWidget {
@@ -120,7 +157,11 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
   bool _loadingPins = false;
   bool _regeneratingPins = false;
   _ShowWorkspaceArea _workspaceArea = _ShowWorkspaceArea.overview;
+  _ShowSetupSection? _setupSection;
   Future<Map<String, dynamic>>? _checkinSummary;
+  Future<ShowOverviewEntryData>? _overviewEntries;
+  Future<List<Map<String, dynamic>>>? _financeSummary;
+  Future<ShowComparison>? _showHistory;
   Future<void> _loadStaffPins() async {
     setState(() => _loadingPins = true);
 
@@ -215,6 +256,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
 
   final _name = TextEditingController();
   final _location = TextEditingController();
+  Map<String, Object?>? _savedSetup;
 
   DateTime? _startDate;
   DateTime? _endDate;
@@ -665,7 +707,8 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     setState(() {
       _loading = true;
       _msg = null;
-      _checkinSummary = null;
+      _savedSetup = null;
+      _resetOverviewData();
     });
 
     try {
@@ -725,7 +768,10 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       await _loadStaffPins();
 
       if (!mounted) return;
-      setState(() => _loading = false);
+      setState(() {
+        _savedSetup = _setupValues();
+        _loading = false;
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -841,42 +887,58 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     setState(() => _entryCloseAt = picked);
   }
 
+  bool _invalidSetup(_ShowSetupSection section, String message) {
+    setState(() {
+      _setupSection = section;
+      _msg = message;
+    });
+    return false;
+  }
+
   bool _validate() {
     if (_name.text.trim().isEmpty) {
-      setState(() => _msg = 'Show name is required.');
-      return false;
+      return _invalidSetup(_ShowSetupSection.details, 'Show name is required.');
     }
 
     if (_location.text.trim().isEmpty) {
-      setState(() => _msg = 'Location is required.');
-      return false;
+      return _invalidSetup(_ShowSetupSection.details, 'Location is required.');
     }
 
     if (_selectedClubId == null || _selectedClubId!.isEmpty) {
-      setState(() => _msg = 'Hosting club is required.');
-      return false;
+      return _invalidSetup(
+        _ShowSetupSection.details,
+        'Hosting club is required.',
+      );
     }
 
     if (_startDate == null || _endDate == null) {
-      setState(() => _msg = 'Start and end dates are required.');
-      return false;
+      return _invalidSetup(
+        _ShowSetupSection.dates,
+        'Start and end dates are required.',
+      );
     }
 
     if (_endDate!.isBefore(_startDate!)) {
-      setState(() => _msg = 'End date can’t be before start date.');
-      return false;
+      return _invalidSetup(
+        _ShowSetupSection.dates,
+        'End date can’t be before start date.',
+      );
     }
 
     if (_entryOpenAt != null && _entryCloseAt != null) {
       if (_entryCloseAt!.isBefore(_entryOpenAt!)) {
-        setState(() => _msg = 'Entry close can’t be before entry open.');
-        return false;
+        return _invalidSetup(
+          _ShowSetupSection.dates,
+          'Entry close can’t be before entry open.',
+        );
       }
     }
 
     if (!isValidFinalAwardMode(_finalAwardMode)) {
-      setState(() => _msg = 'Final award mode is invalid.');
-      return false;
+      return _invalidSetup(
+        _ShowSetupSection.publishing,
+        'Final award mode is invalid.',
+      );
     }
 
     if (_isNationalShow &&
@@ -884,46 +946,48 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
             !_showSections.any(
               (section) => section['id']?.toString() == _nationalShowSectionId,
             ))) {
-      setState(() => _msg = 'Select which show is the national show.');
-      return false;
+      return _invalidSetup(
+        _ShowSetupSection.publishing,
+        'Select which show is the national show.',
+      );
     }
 
     return true;
   }
 
+  // The Published switch saves independently.
+  Map<String, Object?> _setupValues() => {
+    'name': _name.text.trim(),
+    'location_name': _location.text.trim(),
+    'start_date': _startDate?.toIso8601String().substring(0, 10),
+    'end_date': _endDate?.toIso8601String().substring(0, 10),
+    'timezone': _timezone,
+    'is_national_show': _isNationalShow,
+    'national_show_section_id': _isNationalShow ? _nationalShowSectionId : null,
+    'entry_open_at': _entryOpenAt?.toUtc().toIso8601String(),
+    'entry_close_at': _entryCloseAt?.toUtc().toIso8601String(),
+    'final_award_mode': _finalAwardMode,
+    'club_id': _selectedClubId,
+    'club_name': _selectedClubName,
+  };
+
   Future<void> _save() async {
     if (!_validate()) return;
 
+    final values = _setupValues();
     setState(() {
       _saving = true;
       _msg = null;
     });
 
     try {
-      await supabase
-          .from('shows')
-          .update({
-            'name': _name.text.trim(),
-            'location_name': _location.text.trim(),
-            'start_date': _startDate!.toIso8601String().substring(0, 10),
-            'end_date': _endDate!.toIso8601String().substring(0, 10),
-            'timezone': _timezone,
-            'is_published': _published,
-            'is_national_show': _isNationalShow,
-            'national_show_section_id': _isNationalShow
-                ? _nationalShowSectionId
-                : null,
-            'entry_open_at': _entryOpenAt?.toUtc().toIso8601String(),
-            'entry_close_at': _entryCloseAt?.toUtc().toIso8601String(),
-            'final_award_mode': _finalAwardMode,
-            'club_id': _selectedClubId,
-            'club_name': _selectedClubName,
-          })
-          .eq('id', widget.showId);
+      await supabase.from('shows').update(values).eq('id', widget.showId);
 
       if (!mounted) return;
       setState(() {
         _saving = false;
+        _savedSetup = values;
+        if (!_isNationalShow) _nationalShowSectionId = null;
         _showNameForTitle = _name.text.trim();
         _msg = 'Saved.';
       });
@@ -1014,8 +1078,8 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     );
   }
 
-  void _openEntryManagement() {
-    Navigator.push(
+  Future<void> _openEntryManagement() async {
+    await Navigator.push<void>(
       context,
       MaterialPageRoute(
         builder: (_) => AdminEntryManagementScreen(
@@ -1024,6 +1088,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
         ),
       ),
     );
+    _refreshOverview();
   }
 
   void _openShowReports() {
@@ -1036,6 +1101,15 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _openShowFinances() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ShowFinancesScreen(showId: widget.showId),
+      ),
+    );
+    _refreshOverview();
   }
 
   void _openCoopNumbers() {
@@ -1146,7 +1220,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
         builder: (_) => ShowCheckinDashboardScreen(showId: widget.showId),
       ),
     );
-    if (mounted) setState(() => _checkinSummary = null);
+    _refreshOverview();
   }
 
   Future<void> _openChangeRequests() async {
@@ -1156,7 +1230,28 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
         builder: (_) => CheckinChangeRequestsScreen(showId: widget.showId),
       ),
     );
-    if (mounted) setState(() => _checkinSummary = null);
+    _refreshOverview();
+  }
+
+  void _refreshOverview() {
+    if (!mounted) return;
+    setState(_resetOverviewData);
+  }
+
+  Future<void> _configureComparison(ShowComparison comparison) async {
+    final saved = await ShowComparisonDialog.open(
+      context,
+      service: ShowComparisonService(widget.showId),
+      comparison: comparison,
+    );
+    if (saved == true && mounted) setState(() => _showHistory = null);
+  }
+
+  void _resetOverviewData() {
+    _overviewEntries = null;
+    _checkinSummary = null;
+    _financeSummary = null;
+    _showHistory = null;
   }
 
   Map<_ShowWorkspaceArea, List<_ShowTool>> _workspaceTools() {
@@ -1210,10 +1305,23 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     required _ShowWorkspaceArea? selected,
     required Iterable<_ShowWorkspaceArea> areas,
     required Widget child,
+    Widget? footer,
   }) {
+    final setup = selected == _ShowWorkspaceArea.setup;
+    final desktopOverview =
+        selected == _ShowWorkspaceArea.overview &&
+        MediaQuery.sizeOf(context).width >= 600;
     final scroll = SingleChildScrollView(
-      key: selected == null ? null : ValueKey(selected),
-      padding: const EdgeInsets.all(AppSpacing.lg),
+      key: selected == null
+          ? null
+          : ValueKey((selected, setup ? _setupSection : null)),
+      padding: EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        AppSpacing.lg,
+        AppSpacing.lg,
+        // Leave room to scroll the last chart above the assistant launcher.
+        desktopOverview ? 96 : AppSpacing.lg,
+      ),
       child: selected == null
           ? child
           : Align(
@@ -1227,47 +1335,23 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     if (selected == null) return scroll;
     return Column(
       children: [
-        _buildWorkspaceNavigation(areas, selected),
+        ShowSectionTabs(
+          key: const ValueKey('show-workspace-tabs'),
+          labels: {for (final area in areas) area: area.label},
+          selected: selected,
+          onSelected: _saving ? null : _selectWorkspaceArea,
+        ),
         Expanded(child: scroll),
+        if (footer != null) footer,
       ],
     );
   }
 
-  Widget _buildWorkspaceNavigation(
-    Iterable<_ShowWorkspaceArea> areas,
-    _ShowWorkspaceArea selected,
-  ) => Material(
-    color: AppColors.surface,
-    child: AppTheme.surfaceTextScope(
-      context,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-        child: Align(
-          alignment: Alignment.centerLeft,
-          child: Wrap(
-            spacing: AppSpacing.sm,
-            children: [
-              for (final area in areas)
-                ChoiceChip(
-                  label: Text(area.label),
-                  selected: selected == area,
-                  selectedColor: AppColors.primaryButton,
-                  labelStyle: const TextStyle(color: AppColors.text),
-                  onSelected: _saving
-                      ? null
-                      : (_) => setState(() => _workspaceArea = area),
-                ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-
   Widget _buildWorkspaceOverview(
     Map<_ShowWorkspaceArea, List<_ShowTool>> available,
   ) {
-    final today = DateUtils.dateOnly(DateTime.now());
+    final now = DateTime.now();
+    final today = DateUtils.dateOnly(now);
     final finalDate = _endDate ?? _startDate;
     final showEnded = finalDate != null && today.isAfter(finalDate);
     final showStarted = _startDate != null && !today.isBefore(_startDate!);
@@ -1281,9 +1365,6 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       builder: (context, snapshot) {
         final data = snapshot.data;
         final pending = (data?['pending_change_requests'] as num?)?.toInt();
-        final records = data?['records'] as Map?;
-        final waveName = data?['wave_name'] as String?;
-
         final (actionTitle, actionIcon, VoidCallback onAction) = switch ((
           _isReadOnly,
           _published,
@@ -1339,74 +1420,147 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
           ),
         };
 
+        final checkin = _canOpenCheckin
+            ? ShowOverviewCheckin(
+                snapshot: snapshot,
+                onRetry: () => setState(() => _checkinSummary = null),
+                onOpenCheckin: _saving ? null : _openCheckinDashboard,
+              )
+            : null;
+        final financeSummary =
+            available.containsKey(_ShowWorkspaceArea.finances)
+            ? (_financeSummary ??= ShowFinancesService(
+                supabase,
+              ).loadSummary(widget.showId))
+            : null;
+        final finances = financeSummary != null
+            ? FutureBuilder<List<Map<String, dynamic>>>(
+                future: financeSummary,
+                builder: (context, summary) => ShowOverviewFinances(
+                  snapshot: summary,
+                  onRetry: () => setState(() => _financeSummary = null),
+                  onOpenFinances: _saving ? null : _openShowFinances,
+                ),
+              )
+            : null;
+        final entries = _permissions.canManageEntries
+            ? (_overviewEntries ??= ShowOverviewEntryData.load(widget.showId))
+            : null;
+        final showStartDate = _startDate;
+
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _buildSectionCard(
-              title: _effectiveShowName(),
-              subtitle: _location.text.trim().isEmpty
-                  ? showDate
-                  : '$showDate · ${_location.text.trim()}',
-              children: [
-                if (_entryCloseAt != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: AppSpacing.md),
-                    child: Text(
-                      '${DateTime.now().isAfter(_entryCloseAt!) ? 'Entries closed' : 'Entries close'} ${_fmtDateTime(_entryCloseAt)}',
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.lg),
+              child: Material(
+                color: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppRadius.lg),
+                  side: const BorderSide(color: AppColors.header, width: 2),
+                ),
+                child: AppTheme.surfaceTextScope(
+                  context,
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppSpacing.xl),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _buildStatusBadges(updated: true),
+                        const SizedBox(height: AppSpacing.md),
+                        Text(
+                          _effectiveShowName(),
+                          style: Theme.of(context).textTheme.headlineSmall
+                              ?.copyWith(
+                                color: AppColors.text,
+                                fontWeight: FontWeight.w800,
+                              ),
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                        Wrap(
+                          spacing: AppSpacing.lg,
+                          runSpacing: AppSpacing.sm,
+                          children: [
+                            _overviewDetail(Icons.event_outlined, showDate),
+                            if (_location.text.trim().isNotEmpty)
+                              _overviewDetail(
+                                Icons.place_outlined,
+                                _location.text.trim(),
+                              ),
+                            if (_entryOpenAt?.isAfter(now) == true)
+                              _overviewDetail(
+                                Icons.schedule,
+                                'Entries open ${_fmtDateTime(_entryOpenAt)}',
+                              )
+                            else if (_entryCloseAt != null)
+                              _overviewDetail(
+                                Icons.schedule,
+                                '${now.isBefore(_entryCloseAt!) ? 'Entries close' : 'Entries closed'} ${_fmtDateTime(_entryCloseAt)}',
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: AppSpacing.lg),
+                        FilledButton.icon(
+                          onPressed: _saving ? null : onAction,
+                          icon: Icon(actionIcon),
+                          label: Text(actionTitle),
+                        ),
+                      ],
                     ),
-                  ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: FilledButton.icon(
-                    onPressed: _saving ? null : onAction,
-                    icon: Icon(actionIcon),
-                    label: Text(actionTitle),
                   ),
                 ),
-              ],
+              ),
             ),
-            if (_canOpenCheckin)
-              _buildSectionCard(
-                title: waveName == null
-                    ? 'Check-In Status'
-                    : '$waveName Check-In',
-                children: [
-                  if (snapshot.connectionState == ConnectionState.waiting)
-                    const LinearProgressIndicator()
-                  else if (snapshot.hasError)
-                    Wrap(
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        const Text('Check-in status is unavailable.'),
-                        TextButton(
-                          onPressed: () =>
-                              setState(() => _checkinSummary = null),
-                          child: const Text('Retry'),
-                        ),
-                      ],
-                    )
-                  else
-                    Wrap(
-                      spacing: AppSpacing.sm,
-                      runSpacing: AppSpacing.sm,
-                      children: [
-                        RMBadge(
-                          icon: Icons.playlist_add_check,
-                          text: '${pending ?? 0} pending change requests',
-                        ),
-                        RMBadge(
-                          icon: Icons.how_to_reg,
-                          text:
-                              '${(records?['completed'] as num? ?? 0) + (records?['reviewed'] as num? ?? 0) + (records?['locked'] as num? ?? 0)} checked in',
-                        ),
-                        RMBadge(
-                          icon: Icons.payments_outlined,
-                          text:
-                              '${data?['unpaid_exhibitors'] ?? 0} exhibitors with balances due',
-                        ),
-                      ],
+            if (entries != null)
+              FutureBuilder<ShowOverviewEntryData>(
+                future: entries,
+                builder: (context, snapshot) => ShowOverviewEntries(
+                  snapshot: snapshot,
+                  onRetry: () => setState(() => _overviewEntries = null),
+                  onOpenEntries: _saving ? null : _openEntryManagement,
+                ),
+              ),
+            if ((checkin ?? finances) case final first?) ...[
+              if (entries != null) const SizedBox(height: AppSpacing.lg),
+              ShowOverviewCardPair(
+                first: first,
+                second: checkin == null ? null : finances,
+              ),
+            ],
+            if (entries != null && showStartDate != null)
+              FutureBuilder<ShowOverviewEntryData>(
+                future: entries,
+                builder: (context, currentSnapshot) {
+                  final current = currentSnapshot.data;
+                  if (current == null) return const SizedBox.shrink();
+                  return Padding(
+                    padding: const EdgeInsets.only(top: AppSpacing.lg),
+                    child: FutureBuilder<ShowComparison>(
+                      future: _showHistory ??= ShowComparisonService(
+                        widget.showId,
+                      ).load(),
+                      builder: (context, history) => ShowOverviewComparison(
+                        snapshot: history,
+                        current: current,
+                        currentDate: showStartDate,
+                        entriesOpen:
+                            !showEnded &&
+                            (_entryOpenAt?.isAfter(now) != true) &&
+                            (_entryCloseAt?.isAfter(now) == true),
+                        onRetry: () => setState(() => _showHistory = null),
+                        currentFinances: financeSummary,
+                        onRetryFinances: () =>
+                            setState(() => _financeSummary = null),
+                        onConfigure:
+                            _permissions.canManageShowSettings &&
+                                !_permissions.isReadOnlySupportMode &&
+                                !_saving
+                            ? _configureComparison
+                            : null,
+                      ),
                     ),
-                ],
+                  );
+                },
               ),
           ],
         );
@@ -1414,8 +1568,32 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     );
   }
 
-  void _selectWorkspaceArea(_ShowWorkspaceArea area) =>
-      setState(() => _workspaceArea = area);
+  void _selectWorkspaceArea(_ShowWorkspaceArea area) {
+    if (_workspaceArea == area && _setupSection == null) return;
+    setState(() {
+      _workspaceArea = area;
+      _setupSection = null;
+      if (area == _ShowWorkspaceArea.overview) _resetOverviewData();
+    });
+  }
+
+  void _closeSetupSection() {
+    if (!_saving) setState(() => _setupSection = null);
+  }
+
+  Widget _buildSetupActions(List<Widget> tools) => _buildWorkspaceTools([
+    for (final section in _ShowSetupSection.values)
+      if (_permissions.canManageShowSettings ||
+          section == _ShowSetupSection.details ||
+          section == _ShowSetupSection.staffPins)
+        _buildSettingsActionTile(
+          icon: section.icon,
+          title: section.label,
+          subtitle: section.subtitle,
+          onTap: _saving ? null : () => setState(() => _setupSection = section),
+        ),
+    ...tools,
+  ]);
 
   Map<_ShowTool, Widget> _buildTools({required bool updated}) => {
     _ShowTool.judges: _buildSettingsActionTile(
@@ -1439,13 +1617,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       icon: Icons.account_balance_wallet_outlined,
       title: updated ? 'Balances & Payment History' : 'Show Finances',
       subtitle: 'Balances, payment history, external payments and credits',
-      onTap: _saving
-          ? null
-          : () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => ShowFinancesScreen(showId: widget.showId),
-              ),
-            ),
+      onTap: _saving ? null : _openShowFinances,
     ),
     _ShowTool.entries: _buildSettingsActionTile(
       icon: Icons.edit_note,
@@ -1697,6 +1869,25 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     required String subtitle,
     required VoidCallback? onTap,
   }) {
+    if (!widget.demoMode && ShowLayoutScope.isUpdated(context)) {
+      return RMCard(
+        padding: EdgeInsets.zero,
+        child: ListTile(
+          enabled: onTap != null,
+          onTap: onTap,
+          leading: ShowNavigationIcon(
+            icon: icon,
+            accent: _workspaceArea.accent,
+          ),
+          title: Text(
+            title,
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          subtitle: Text(subtitle),
+          trailing: const Icon(Icons.chevron_right),
+        ),
+      );
+    }
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
@@ -1713,6 +1904,38 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       ),
     );
   }
+
+  Widget _buildWorkspaceTools(List<Widget> tools) => LayoutBuilder(
+    builder: (context, constraints) {
+      const gap = AppSpacing.md;
+      final cardWidth = constraints.maxWidth >= 640
+          ? (constraints.maxWidth - gap) / 2
+          : constraints.maxWidth;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [
+          for (final tool in tools) SizedBox(width: cardWidth, child: tool),
+        ],
+      );
+    },
+  );
+
+  Widget _buildSaveButton() => FilledButton(
+    style: FilledButton.styleFrom(
+      backgroundColor: AppColors.primaryButton,
+      foregroundColor: AppColors.primaryButtonText,
+      padding: const EdgeInsets.symmetric(vertical: 16),
+    ),
+    onPressed: (_saving || _isReadOnly) ? null : _save,
+    child: Text(
+      _saving
+          ? 'Saving…'
+          : _isReadOnly
+          ? 'View Only'
+          : 'Save Changes',
+    ),
+  );
 
   Widget _statusBadge({
     required String text,
@@ -1740,7 +1963,18 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     );
   }
 
-  Widget _buildStatusBanner({required bool updated}) {
+  Widget _overviewDetail(IconData icon, String label) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Icon(icon, size: 18, color: AppColors.secondaryButton),
+      const SizedBox(width: AppSpacing.xs),
+      Flexible(
+        child: Text(label, style: const TextStyle(color: AppColors.text)),
+      ),
+    ],
+  );
+
+  Widget _buildStatusBanner() {
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 16),
@@ -1750,33 +1984,35 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: Colors.black.withValues(alpha: .05)),
       ),
-      child: Wrap(
-        spacing: 10,
-        runSpacing: 10,
-        children: [
-          _statusBadge(
-            text: _published ? 'Published' : 'Draft',
-            icon: _published ? Icons.public : Icons.edit_note,
-            color: updated
-                ? (_published ? AppColors.success : AppColors.muted)
-                : (_published ? Colors.green : Colors.grey),
-          ),
-          if (_isFinalized)
-            _statusBadge(
-              text: 'Finalized',
-              icon: Icons.verified,
-              color: updated ? AppColors.success : Colors.green,
-            )
-          else if (_isLocked)
-            _statusBadge(
-              text: 'Locked',
-              icon: Icons.lock,
-              color: updated ? AppColors.warning : Colors.orange,
-            ),
-        ],
-      ),
+      child: _buildStatusBadges(updated: false),
     );
   }
+
+  Widget _buildStatusBadges({required bool updated}) => Wrap(
+    spacing: 10,
+    runSpacing: 10,
+    children: [
+      _statusBadge(
+        text: _published ? 'Published' : 'Draft',
+        icon: _published ? Icons.public : Icons.edit_note,
+        color: updated
+            ? (_published ? AppColors.success : AppColors.muted)
+            : (_published ? Colors.green : Colors.grey),
+      ),
+      if (_isFinalized)
+        _statusBadge(
+          text: 'Finalized',
+          icon: Icons.verified,
+          color: updated ? AppColors.success : Colors.green,
+        )
+      else if (_isLocked)
+        _statusBadge(
+          text: 'Locked',
+          icon: Icons.lock,
+          color: updated ? AppColors.warning : Colors.orange,
+        ),
+    ],
+  );
 
   bool _stripeReadyForPayments() {
     if (_stripeStatus == null) return true;
@@ -1971,25 +2207,43 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
         ? _workspaceArea
         : _ShowWorkspaceArea.overview;
     final showingSetup = !updated || selected == _ShowWorkspaceArea.setup;
+    final setupDetail = updated && showingSetup ? _setupSection : null;
+    bool showingSetupSection(_ShowSetupSection section) =>
+        showingSetup && (!updated || setupDetail == section);
+    final workspaceLabel = setupDetail?.label ?? selected.label;
     final pageTitle = updated
-        ? '$_showNameForTitle · ${selected.label}'
+        ? '$_showNameForTitle · $workspaceLabel'
         : 'Show Settings — $_showNameForTitle';
     final tools = _buildTools(updated: updated);
     ShowAssistantController.instance.register(
       context,
-      updated ? 'Show Workspace · ${selected.label}' : pageTitle,
+      updated ? 'Show Workspace · $workspaceLabel' : pageTitle,
       widget.showId,
     );
     final canManageShow = _permissions.canManageShow;
     final canManageShowSettings = _permissions.canManageShowSettings;
+    final showSetupSave =
+        updated &&
+        showingSetup &&
+        canManageShowSettings &&
+        !_isReadOnly &&
+        _savedSetup != null &&
+        !mapEquals(_savedSetup, _setupValues());
     final canManageEntries = _permissions.canManageEntries;
     final canEnterResults = _permissions.canEnterResults;
     final canFinalizeShow = _permissions.canFinalizeShow;
 
-    return Scaffold(
+    final page = Scaffold(
       appBar: AppBar(
         toolbarHeight: 70,
         titleSpacing: 0,
+        leading: setupDetail == null
+            ? null
+            : IconButton(
+                tooltip: 'Back to Setup',
+                icon: const BackButtonIcon(),
+                onPressed: _saving ? null : _closeSetupSection,
+              ),
         title: Row(
           children: [
             const SizedBox(width: 12),
@@ -2070,12 +2324,31 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                   child: _buildWorkspaceBody(
                     selected: updated ? selected : null,
                     areas: available.keys,
+                    footer: showSetupSave
+                        ? Material(
+                            color: AppColors.pageBackgroundDeep,
+                            child: Padding(
+                              padding: const EdgeInsets.all(AppSpacing.md),
+                              child: Center(
+                                heightFactor: 1,
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 960,
+                                  ),
+                                  child: SizedBox(
+                                    width: double.infinity,
+                                    child: _buildSaveButton(),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          )
+                        : null,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         const RMTimezoneNoticeBanner(),
-                        if (!updated || selected == _ShowWorkspaceArea.overview)
-                          _buildStatusBanner(updated: updated),
+                        if (!updated) _buildStatusBanner(),
                         if (canManageShowSettings &&
                             (!updated ||
                                 selected == _ShowWorkspaceArea.overview ||
@@ -2171,7 +2444,12 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                             ),
                           ),
 
-                        if (showingSetup &&
+                        if (updated && showingSetup && setupDetail == null)
+                          _buildSetupActions([
+                            for (final tool in available[selected]!)
+                              tools[tool]!,
+                          ]),
+                        if (showingSetupSection(_ShowSetupSection.staffPins) &&
                             (canManageShow ||
                                 canEnterResults ||
                                 canFinalizeShow))
@@ -2255,12 +2533,16 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                             ],
                           ),
 
-                        if (showingSetup && canManageShow)
+                        if (showingSetupSection(_ShowSetupSection.details) &&
+                            canManageShow)
                           _buildSectionCard(
                             title: 'Basic Show Info',
                             children: [
                               TextField(
                                 controller: _name,
+                                onChanged: updated
+                                    ? (_) => setState(() {})
+                                    : null,
                                 enabled:
                                     !_saving &&
                                     !_isReadOnly &&
@@ -2273,6 +2555,9 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                               const SizedBox(height: 12),
                               TextField(
                                 controller: _location,
+                                onChanged: updated
+                                    ? (_) => setState(() {})
+                                    : null,
                                 enabled:
                                     !_saving &&
                                     !_isReadOnly &&
@@ -2378,7 +2663,8 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                             ],
                           ),
 
-                        if (showingSetup && canManageShowSettings)
+                        if (showingSetupSection(_ShowSetupSection.dates) &&
+                            canManageShowSettings)
                           _buildSectionCard(
                             title: 'Show Date',
                             children: [
@@ -2414,7 +2700,8 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                               ),
                             ],
                           ),
-                        if (showingSetup && canManageShowSettings)
+                        if (showingSetupSection(_ShowSetupSection.dates) &&
+                            canManageShowSettings)
                           _buildSectionCard(
                             title: 'Entry Window',
                             subtitle:
@@ -2473,7 +2760,8 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                               ),
                             ],
                           ),
-                        if (showingSetup && canManageShowSettings)
+                        if (showingSetupSection(_ShowSetupSection.publishing) &&
+                            canManageShowSettings)
                           _buildSectionCard(
                             title: 'Publication & Awards',
                             children: [
@@ -2529,12 +2817,8 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                                 value: _isNationalShow,
                                 onChanged: (_saving || _isReadOnly)
                                     ? null
-                                    : (v) => setState(() {
-                                        _isNationalShow = v;
-                                        if (!v) {
-                                          _nationalShowSectionId = null;
-                                        }
-                                      }),
+                                    : (v) =>
+                                          setState(() => _isNationalShow = v),
                               ),
                               if (_isNationalShow) ...[
                                 const SizedBox(height: 8),
@@ -2679,46 +2963,28 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                         ] else if (selected == _ShowWorkspaceArea.overview)
                           _buildWorkspaceOverview(available)
                         else if (selected != _ShowWorkspaceArea.setup)
-                          _buildSectionCard(
-                            title: selected.label,
-                            children: [
-                              for (final tool in available[selected]!)
-                                tools[tool]!,
-                            ],
-                          )
-                        else if (available[selected]!.isNotEmpty)
-                          _buildSectionCard(
-                            title: 'Configuration',
-                            children: [
-                              for (final tool in available[selected]!)
-                                tools[tool]!,
-                            ],
-                          ),
+                          _buildWorkspaceTools([
+                            for (final tool in available[selected]!)
+                              tools[tool]!,
+                          ]),
 
                         const SizedBox(height: 8),
 
-                        if (showingSetup && canManageShowSettings)
-                          FilledButton(
-                            style: FilledButton.styleFrom(
-                              backgroundColor: AppColors.primaryButton,
-                              foregroundColor: AppColors.primaryButtonText,
-                              padding: const EdgeInsets.symmetric(vertical: 16),
-                            ),
-                            onPressed: (_saving || _isReadOnly) ? null : _save,
-                            child: Text(
-                              _saving
-                                  ? 'Saving…'
-                                  : _isReadOnly
-                                  ? 'View Only'
-                                  : 'Save Changes',
-                            ),
-                          ),
+                        if (!updated && canManageShowSettings)
+                          _buildSaveButton(),
                       ],
                     ),
                   ),
                 ),
               ),
       ),
+    );
+    return PopScope(
+      canPop: setupDetail == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && setupDetail != null) _closeSetupSection();
+      },
+      child: page,
     );
   }
 }

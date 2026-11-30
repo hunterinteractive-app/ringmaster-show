@@ -1459,6 +1459,9 @@ class _CartScreenState extends State<CartScreen> {
       final insertedCount = (res as num?)?.toInt() ?? 0;
 
       if (!mounted) return;
+      final addOnsLocation = ShowLayoutScope.isUpdated(context)
+          ? 'My Entries → ${widget.showName} → Contests & Add-Ons'
+          : 'My Entries → Contests & Add-Ons';
 
       await showDialog<void>(
         context: context,
@@ -1467,7 +1470,7 @@ class _CartScreenState extends State<CartScreen> {
           title: const Text('Registration Received'),
           content: Text(
             _addons.isNotEmpty
-                ? 'Your ${insertedCount > 0 ? '$insertedCount animal entries and ' : ''}contests and add-ons have been received. View them under My Entries → Contests & Add-Ons.${freeAddons || _freeCart ? '' : ' Your balance can be paid at the show.'}'
+                ? 'Your ${insertedCount > 0 ? '$insertedCount animal entries and ' : ''}contests and add-ons have been received. View them under $addOnsLocation.${freeAddons || _freeCart ? '' : ' Your balance can be paid at the show.'}'
                 : _items.isEmpty
                 ? 'Your exhibitor fee is recorded and can be paid at the show.'
                 : insertedCount == 1
@@ -1840,8 +1843,8 @@ class _CartScreenState extends State<CartScreen> {
 
     return RingMasterPageShell(
       showId: widget.showId,
-      title: widget.showName,
-      subtitle: 'Entry Cart',
+      title: updated ? 'Entry Cart' : widget.showName,
+      subtitle: updated ? widget.showName : 'Entry Cart',
       showBackButton: true,
       actions: [
         IconButton(

@@ -13,6 +13,7 @@ import 'account_settings_screen.dart';
 
 import '../theme/app_theme.dart';
 import '../services/app_session.dart';
+import '../utils/entry_class_options.dart';
 import '../utils/species_sex.dart';
 
 import '../widgets/rm_widgets.dart';
@@ -20,6 +21,25 @@ import '../widgets/rm_widgets.dart';
 import '../widgets/animal_editor/open_animal_editor_dialog.dart';
 
 SupabaseClient get supabase => ringMasterClient;
+
+enum _AnimalSort {
+  recent('Recently added'),
+  species('Species'),
+  breed('Breed'),
+  variety('Variety'),
+  ageClass('Class'),
+  sex('Sex'),
+  earNumber('Ear Number');
+
+  const _AnimalSort(this.label);
+
+  final String label;
+}
+
+typedef _AnimalList = ({
+  List<Map<String, dynamic>> animals,
+  Map<String, Map<String, dynamic>> rabbitBreeds,
+});
 
 class MyAnimalsScreen extends StatefulWidget {
   const MyAnimalsScreen({super.key});
@@ -29,26 +49,34 @@ class MyAnimalsScreen extends StatefulWidget {
 }
 
 class _MyAnimalsScreenState extends State<MyAnimalsScreen> {
-  late Future<List<Map<String, dynamic>>> _animalsFuture;
+  late Future<_AnimalList> _animalsFuture;
+  final _search = TextEditingController();
+  _AnimalSort _sort = _AnimalSort.recent;
   String? _animalsOwnerId;
+  bool? _animalsUpdated;
+
   @override
-  void initState() {
-    super.initState();
-    _animalsOwnerId = AppSession.householdOwnerUserId;
-    _animalsFuture = _loadAnimals();
+  void dispose() {
+    _search.dispose();
+    super.dispose();
   }
 
   Future<void> _reloadAnimals() async {
-    final next = _loadAnimals();
+    final next = _loadAnimals(updated: _animalsUpdated == true);
     setState(() {
       _animalsFuture = next;
     });
     await next;
   }
 
-  Future<List<Map<String, dynamic>>> _loadAnimals() async {
+  Future<_AnimalList> _loadAnimals({required bool updated}) async {
     final userId = AppSession.householdOwnerUserId;
-    if (userId == null) return [];
+    if (userId == null) {
+      return (
+        animals: const <Map<String, dynamic>>[],
+        rabbitBreeds: const <String, Map<String, dynamic>>{},
+      );
+    }
     final res = await supabase
         .from('animals')
         .select(
@@ -58,7 +86,29 @@ class _MyAnimalsScreenState extends State<MyAnimalsScreen> {
         .isFilter('deleted_at', null)
         .order('created_at', ascending: false);
 
-    return (res as List).cast<Map<String, dynamic>>();
+    final animals = (res as List).cast<Map<String, dynamic>>();
+    final rabbitBreeds = <String, Map<String, dynamic>>{};
+    if (updated &&
+        animals.any(
+          (animal) => _animalText(animal, 'species').toLowerCase() == 'rabbit',
+        )) {
+      try {
+        final catalog = await supabase
+            .from('breeds')
+            .select(
+              'name,class_system,has_prejunior,prejunior_age_max_months,'
+              'prejunior_buck_age_max_months,prejunior_doe_age_max_months',
+            )
+            .eq('species', 'rabbit')
+            .isFilter('local_show_id', null);
+        for (final breed in catalog) {
+          rabbitBreeds[_animalText(breed, 'name').toLowerCase()] = breed;
+        }
+      } on PostgrestException {
+        // Saved animals are still usable when breed metadata is unavailable.
+      }
+    }
+    return (animals: animals, rabbitBreeds: rabbitBreeds);
   }
 
   Future<void> _deleteAnimal(String id) async {
@@ -169,18 +219,71 @@ class _MyAnimalsScreenState extends State<MyAnimalsScreen> {
     return 'DOB Unknown';
   }
 
+  Widget _buildAnimalControls() => RMCard(
+    padding: const EdgeInsets.all(AppSpacing.md),
+    child: LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 520;
+        final sortWidth = wide ? 190.0 : constraints.maxWidth;
+        return Wrap(
+          spacing: AppSpacing.md,
+          runSpacing: AppSpacing.sm,
+          children: [
+            SizedBox(
+              width: wide
+                  ? constraints.maxWidth - sortWidth - AppSpacing.md
+                  : constraints.maxWidth,
+              child: TextField(
+                controller: _search,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  labelText: 'Search animals',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: _search.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Clear search',
+                          onPressed: () => setState(_search.clear),
+                          icon: const Icon(Icons.close),
+                        ),
+                ),
+              ),
+            ),
+            SizedBox(
+              width: sortWidth,
+              child: DropdownButtonFormField<_AnimalSort>(
+                initialValue: _sort,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Sort by'),
+                items: [
+                  for (final sort in _AnimalSort.values)
+                    DropdownMenuItem(value: sort, child: Text(sort.label)),
+                ],
+                onChanged: (sort) {
+                  if (sort != null) setState(() => _sort = sort);
+                },
+              ),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final updated = ShowLayoutScope.isUpdated(context);
-    if (_animalsOwnerId != AppSession.householdOwnerUserId) {
-      _animalsOwnerId = AppSession.householdOwnerUserId;
-      _animalsFuture = _loadAnimals();
+    final ownerId = AppSession.householdOwnerUserId;
+    if (_animalsUpdated != updated || _animalsOwnerId != ownerId) {
+      _animalsUpdated = updated;
+      _animalsOwnerId = ownerId;
+      _animalsFuture = _loadAnimals(updated: updated);
     }
     return RingMasterPageShell(
       title: 'RingMaster Show',
       subtitle: 'My Animals',
       showBackButton: true,
-      bottomNavigationBar: updated
+      headerNavigation: updated
           ? const ExhibitorNavigation(current: ExhibitorDestination.animals)
           : null,
       useScrollView: false,
@@ -210,12 +313,13 @@ class _MyAnimalsScreenState extends State<MyAnimalsScreen> {
       ],
       body: Column(
         children: [
+          if (updated) _buildAnimalControls(),
           AnimalSyncPanel(
             ownerId: AppSession.householdOwnerUserId,
             onRefreshed: _reloadAnimals,
           ),
           Expanded(
-            child: FutureBuilder<List<Map<String, dynamic>>>(
+            child: FutureBuilder<_AnimalList>(
               future: _animalsFuture,
               builder: (context, snap) {
                 if (snap.connectionState != ConnectionState.done) {
@@ -226,9 +330,9 @@ class _MyAnimalsScreenState extends State<MyAnimalsScreen> {
                   return Center(child: Text('Error: ${snap.error}'));
                 }
 
-                final animals = snap.data ?? [];
+                final data = snap.requireData;
 
-                if (animals.isEmpty) {
+                if (data.animals.isEmpty) {
                   return const RMEmptyState(
                     title: 'No animals yet',
                     subtitle:
@@ -237,11 +341,21 @@ class _MyAnimalsScreenState extends State<MyAnimalsScreen> {
                   );
                 }
 
+                final animals = _visibleAnimals(data, updated: updated);
+                if (animals.isEmpty) {
+                  return const RMEmptyState(
+                    title: 'No matching animals',
+                    subtitle:
+                        'Try a different name, ear number, or other detail.',
+                    icon: Icons.search_off_outlined,
+                  );
+                }
+
                 return ListView.builder(
                   padding: const EdgeInsets.all(AppSpacing.lg),
                   itemCount: animals.length,
                   itemBuilder: (context, i) {
-                    final a = animals[i];
+                    final (a, ageClass) = animals[i];
                     final species = (a['species'] ?? '').toString();
                     final breed = (a['breed'] ?? '').toString();
                     final variety = (a['variety'] ?? '').toString();
@@ -323,6 +437,13 @@ class _MyAnimalsScreenState extends State<MyAnimalsScreen> {
                                         text: sex,
                                         icon: Icons.info_outline,
                                       ),
+                                    if (updated &&
+                                        (ageClass != null ||
+                                            _sort == _AnimalSort.ageClass))
+                                      RMBadge(
+                                        text: ageClass ?? 'Class unknown',
+                                        icon: Icons.timeline,
+                                      ),
                                     RMBadge(
                                       text: _dobBadgeText(a),
                                       icon: Icons.cake_outlined,
@@ -350,4 +471,109 @@ class _MyAnimalsScreenState extends State<MyAnimalsScreen> {
       ),
     );
   }
+
+  List<(Map<String, dynamic>, String?)> _visibleAnimals(
+    _AnimalList data, {
+    required bool updated,
+  }) {
+    final today = DateTime.now();
+    final terms = _search.text.trim().toLowerCase().split(RegExp(r'\s+'));
+    final animals = <(Map<String, dynamic>, String?)>[];
+    for (final animal in data.animals) {
+      final ageClass = updated
+          ? suggestEntryClassFromDob(
+              animal: animal,
+              breed:
+                  data.rabbitBreeds[_animalText(
+                    animal,
+                    'breed',
+                  ).toLowerCase()] ??
+                  const {},
+              showDate: today,
+              allowMissingCavyBreed: true,
+            )
+          : null;
+      if (!updated || _matchesAnimal(animal, ageClass, terms)) {
+        animals.add((animal, ageClass));
+      }
+    }
+    if (updated && _sort != _AnimalSort.recent) {
+      animals.sort(_compareAnimals);
+    }
+    return animals;
+  }
+
+  bool _matchesAnimal(
+    Map<String, dynamic> animal,
+    String? ageClass,
+    List<String> terms,
+  ) {
+    final searchable = [
+      for (final key in ['name', 'tattoo', 'species', 'breed', 'variety'])
+        _animalText(animal, key),
+      displaySexForSpecies(species: animal['species'], sex: animal['sex']),
+      if (ageClass != null) ageClass,
+    ].join(' ').toLowerCase();
+    return terms.every(searchable.contains);
+  }
+
+  int _compareAnimals(
+    (Map<String, dynamic>, String?) left,
+    (Map<String, dynamic>, String?) right,
+  ) {
+    String sortValue((Map<String, dynamic>, String?) item) {
+      final (animal, ageClass) = item;
+      return switch (_sort) {
+        _AnimalSort.recent => '',
+        _AnimalSort.species => _animalText(animal, 'species'),
+        _AnimalSort.breed => _animalText(animal, 'breed'),
+        _AnimalSort.variety => _animalText(animal, 'variety'),
+        _AnimalSort.ageClass => switch (ageClass) {
+          'Pre-Junior' => '1',
+          'Junior' => '2',
+          'Intermediate' => '3',
+          'Senior' => '4',
+          _ => '',
+        },
+        _AnimalSort.sex => displaySexForSpecies(
+          species: animal['species'],
+          sex: animal['sex'],
+        ),
+        _AnimalSort.earNumber => _animalText(animal, 'tattoo'),
+      }.toLowerCase();
+    }
+
+    final leftValue = sortValue(left);
+    final rightValue = sortValue(right);
+    if (leftValue.isEmpty != rightValue.isEmpty) {
+      return leftValue.isEmpty ? 1 : -1;
+    }
+    final comparison = _sort == _AnimalSort.earNumber
+        ? _compareEarNumbers(leftValue, rightValue)
+        : leftValue.compareTo(rightValue);
+    if (comparison != 0) return comparison;
+    return _animalTieBreak(left.$1).compareTo(_animalTieBreak(right.$1));
+  }
+
+  String _animalTieBreak(Map<String, dynamic> animal) =>
+      '${_animalText(animal, 'name').toLowerCase()}:${_animalText(animal, 'tattoo').toLowerCase()}:${animal['id']}';
+}
+
+String _animalText(Map<String, dynamic> animal, String key) =>
+    (animal[key] ?? '').toString().trim();
+
+final _earNumberParts = RegExp(r'\d+|\D+');
+
+int _compareEarNumbers(String left, String right) {
+  final a = _earNumberParts.allMatches(left).map((m) => m.group(0)!).toList();
+  final b = _earNumberParts.allMatches(right).map((m) => m.group(0)!).toList();
+  for (var i = 0; i < a.length && i < b.length; i++) {
+    final leftNumber = int.tryParse(a[i]);
+    final rightNumber = int.tryParse(b[i]);
+    final compared = leftNumber != null && rightNumber != null
+        ? leftNumber.compareTo(rightNumber)
+        : a[i].compareTo(b[i]);
+    if (compared != 0) return compared;
+  }
+  return a.length.compareTo(b.length);
 }

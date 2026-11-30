@@ -1,3 +1,5 @@
+import 'species_sex.dart';
+
 List<String> allowedEntryClassOptions({
   required Object? species,
   Object? classSystem,
@@ -39,8 +41,11 @@ String? suggestEntryClassFromDob({
   required Map<String, dynamic> animal,
   required Map<String, dynamic> breed,
   required DateTime? showDate,
+  bool allowMissingCavyBreed = false,
 }) {
-  if (showDate == null || animal['is_dob_unknown'] == true || breed.isEmpty) {
+  if (showDate == null ||
+      animal['is_dob_unknown'] == true ||
+      (breed.isEmpty && !allowMissingCavyBreed)) {
     return null;
   }
   final dob = DateTime.tryParse((animal['birth_date'] ?? '').toString());
@@ -53,14 +58,16 @@ String? suggestEntryClassFromDob({
   if (days < 0) return null;
   final months = days / 30.4375;
   final species = (animal['species'] ?? '').toString().toLowerCase();
-  if (species == 'cavy') {
+  if (allowMissingCavyBreed
+      ? isCavySpecies(species.trim())
+      : species == 'cavy') {
     return months < 4
         ? 'Junior'
         : months < 6
         ? 'Intermediate'
         : 'Senior';
   }
-  if (species != 'rabbit') return null;
+  if (species != 'rabbit' || breed.isEmpty) return null;
   if (breed['has_prejunior'] == true) {
     final sex = (animal['sex'] ?? '').toString().toLowerCase();
     final key =

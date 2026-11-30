@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../config/show_layout_rollout.dart';
 import '../services/role_service.dart';
 import '../services/support_impersonation_session.dart';
+import '../theme/app_theme.dart';
 
 class ShowLayoutHost extends StatefulWidget {
   const ShowLayoutHost({super.key, required this.child, required this.rollout});
@@ -122,18 +123,25 @@ class _ShowLayoutHostState extends State<ShowLayoutHost> {
   }
 
   @override
-  Widget build(BuildContext context) => ShowLayoutScope(
-    updated:
+  Widget build(BuildContext context) {
+    final updated =
         _actorId != null &&
         widget.rollout.usesUpdated(
           isSuperAdmin: _isSuperAdmin,
           optedIn: _optedIn && !_inSupport,
-        ),
-    canChoose: _canChoose,
-    saving: _saving,
-    onChoose: _choose,
-    child: widget.child,
-  );
+        );
+    final theme = Theme.of(context);
+    return ShowLayoutScope(
+      updated: updated,
+      canChoose: _canChoose,
+      saving: _saving,
+      onChoose: _choose,
+      child: Theme(
+        data: updated ? AppTheme.workspaceTheme(theme) : theme,
+        child: widget.child,
+      ),
+    );
+  }
 }
 
 class ShowLayoutScope extends InheritedWidget {

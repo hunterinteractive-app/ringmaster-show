@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:ringmaster_show/services/ringmaster_backend.dart';
 
 import '../../theme/app_theme.dart';
+import '../../widgets/show_layout_scope.dart';
+import '../../widgets/show_navigation_cards.dart';
 import 'checkin_change_requests_screen.dart';
 import 'secretary_checkin_entry_review_screen.dart';
 import 'show_checkin_activity_screen.dart';
@@ -607,8 +609,39 @@ class _ShowCheckinDashboardScreenState
   int _count(Map<String, dynamic> records, String status) =>
       (records[status] as num?)?.toInt() ?? 0;
 
+  Widget _withActionCards(Widget content, {required bool updated}) {
+    if (!updated) return content;
+    return Column(
+      children: [
+        ShowNavigationCards(
+          maxWidth: 650,
+          cards: [
+            ShowNavigationCard(
+              label: 'Complete Check-In',
+              icon: Icons.how_to_reg_outlined,
+              accent: AppColors.successBg,
+              selected: false,
+              onPressed: _loading ? null : _completeForExhibitor,
+              compact: true,
+            ),
+            ShowNavigationCard(
+              label: 'Record Payment',
+              icon: Icons.payments_outlined,
+              accent: AppColors.warningBorder,
+              selected: false,
+              onPressed: _loading ? null : _recordPayment,
+              compact: true,
+            ),
+          ],
+        ),
+        Expanded(child: content),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final updated = ShowLayoutScope.isUpdated(context);
     final records = _map(_data?['records']);
     final recent = List<Map<String, dynamic>>.from(
       (_data?['recent_checkins'] as List? ?? const []).whereType<Map>().map(
@@ -619,38 +652,40 @@ class _ShowCheckinDashboardScreenState
       appBar: AppBar(
         title: const Text('Check-In Dashboard'),
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 4),
-            child: FilledButton.icon(
-              onPressed: _loading ? null : _completeForExhibitor,
-              icon: const Icon(Icons.how_to_reg_outlined, size: 18),
-              label: const Text('Complete Check-In'),
-              style: FilledButton.styleFrom(
-                minimumSize: Size.zero,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
+          if (!updated) ...[
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: FilledButton.icon(
+                onPressed: _loading ? null : _completeForExhibitor,
+                icon: const Icon(Icons.how_to_reg_outlined, size: 18),
+                label: const Text('Complete Check-In'),
+                style: FilledButton.styleFrom(
+                  minimumSize: Size.zero,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  visualDensity: VisualDensity.compact,
                 ),
-                visualDensity: VisualDensity.compact,
               ),
             ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(right: 4),
-            child: FilledButton.icon(
-              onPressed: _loading ? null : _recordPayment,
-              icon: const Icon(Icons.payments_outlined, size: 18),
-              label: const Text('Record Payment'),
-              style: FilledButton.styleFrom(
-                minimumSize: Size.zero,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: FilledButton.icon(
+                onPressed: _loading ? null : _recordPayment,
+                icon: const Icon(Icons.payments_outlined, size: 18),
+                label: const Text('Record Payment'),
+                style: FilledButton.styleFrom(
+                  minimumSize: Size.zero,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
+                  visualDensity: VisualDensity.compact,
                 ),
-                visualDensity: VisualDensity.compact,
               ),
             ),
-          ),
+          ],
           IconButton(
             tooltip: 'Refresh check-in dashboard',
             onPressed: _loading ? null : _load,
@@ -658,212 +693,217 @@ class _ShowCheckinDashboardScreenState
           ),
         ],
       ),
-      body: AppTheme.gradientTextScope(
-        context,
-        child: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : _error != null
-            ? Center(child: Text(_error!))
-            : RefreshIndicator(
-                onRefresh: _load,
-                child: ListView(
-                  padding: const EdgeInsets.all(16),
+      body: _withActionCards(
+        _buildContent(context, records, recent),
+        updated: updated,
+      ),
+    );
+  }
+
+  Widget _buildContent(
+    BuildContext context,
+    Map<String, dynamic> records,
+    List<Map<String, dynamic>> recent,
+  ) => AppTheme.gradientTextScope(
+    context,
+    child: _loading
+        ? const Center(child: CircularProgressIndicator())
+        : _error != null
+        ? Center(child: Text(_error!))
+        : RefreshIndicator(
+            onRefresh: _load,
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Text(
+                  _data?['wave_name'] == null
+                      ? 'Live check-in status'
+                      : '${_data!['wave_name']} check-in status',
+                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                    color: AppColors.headerForeground,
+                  ),
+                ),
+                if (_data?['waves_enabled'] == true &&
+                    _data?['wave_name'] == null)
+                  const Text('No wave is currently open for check-in.'),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
                   children: [
-                    Text(
-                      _data?['wave_name'] == null
-                          ? 'Live check-in status'
-                          : '${_data!['wave_name']} check-in status',
-                      style: Theme.of(context).textTheme.headlineSmall
-                          ?.copyWith(color: AppColors.headerForeground),
+                    _metric(
+                      context,
+                      'Completed',
+                      _count(records, 'completed'),
+                      Icons.check_circle_outline,
                     ),
-                    if (_data?['waves_enabled'] == true &&
-                        _data?['wave_name'] == null)
-                      const Text('No wave is currently open for check-in.'),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 12,
+                    _metric(
+                      context,
+                      'In progress',
+                      _count(records, 'in_progress'),
+                      Icons.pending_outlined,
+                    ),
+                    _metric(
+                      context,
+                      'Not started',
+                      _count(records, 'not_started'),
+                      Icons.schedule_outlined,
+                    ),
+                    _metric(
+                      context,
+                      'Locked',
+                      _count(records, 'locked'),
+                      Icons.lock_outline,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                AppTheme.surfaceTextScope(
+                  context,
+                  child: Card(
+                    child: Column(
                       children: [
-                        _metric(
-                          context,
-                          'Completed',
-                          _count(records, 'completed'),
-                          Icons.check_circle_outline,
+                        ListTile(
+                          leading: const Icon(Icons.people_outline),
+                          title: const Text('Check-In Roster'),
+                          subtitle: Text(
+                            _data?['waves_enabled'] == true
+                                ? 'Search exhibitors in the active wave and see their check-in status'
+                                : 'Search all entered exhibitors and see their check-in status',
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => ShowCheckinRosterScreen(
+                                showId: widget.showId,
+                              ),
+                            ),
+                          ),
                         ),
-                        _metric(
-                          context,
-                          'In progress',
-                          _count(records, 'in_progress'),
-                          Icons.pending_outlined,
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.history_outlined),
+                          title: const Text('Check-In Activity'),
+                          subtitle: const Text(
+                            'View verifications, payments, changes, and status updates',
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => ShowCheckinActivityScreen(
+                                showId: widget.showId,
+                              ),
+                            ),
+                          ),
                         ),
-                        _metric(
-                          context,
-                          'Not started',
-                          _count(records, 'not_started'),
-                          Icons.schedule_outlined,
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.playlist_add_check),
+                          title: const Text('Check-In Change Requests'),
+                          subtitle: const Text(
+                            'Review exhibitor corrections and requests',
+                          ),
+                          trailing: Chip(
+                            label: Text(
+                              '${_data?['pending_change_requests'] ?? 0}',
+                            ),
+                          ),
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => CheckinChangeRequestsScreen(
+                                showId: widget.showId,
+                              ),
+                            ),
+                          ).then((_) => _load()),
                         ),
-                        _metric(
-                          context,
-                          'Locked',
-                          _count(records, 'locked'),
-                          Icons.lock_outline,
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const Icon(Icons.payments_outlined),
+                          title: const Text('Exhibitors with a balance due'),
+                          trailing: Chip(
+                            label: Text('${_data?['unpaid_exhibitors'] ?? 0}'),
+                          ),
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => ShowCheckinRosterScreen(
+                                showId: widget.showId,
+                                initialStatus: 'balance_due',
+                              ),
+                            ),
+                          ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 20),
-                    AppTheme.surfaceTextScope(
-                      context,
-                      child: Card(
-                        child: Column(
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  'Recent check-ins',
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    color: AppColors.headerForeground,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (recent.isEmpty)
+                  AppTheme.surfaceTextScope(
+                    context,
+                    child: const Card(
+                      child: Padding(
+                        padding: EdgeInsets.all(20),
+                        child: Text('No exhibitors have checked in yet.'),
+                      ),
+                    ),
+                  ),
+                for (final row in recent)
+                  AppTheme.surfaceTextScope(
+                    context,
+                    child: Card(
+                      child: ListTile(
+                        leading: const Icon(Icons.verified_outlined),
+                        title: Text(
+                          (row['exhibitor_name'] ?? 'Exhibitor').toString(),
+                        ),
+                        subtitle: Text(_subtitle(row)),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            ListTile(
-                              leading: const Icon(Icons.people_outline),
-                              title: const Text('Check-In Roster'),
-                              subtitle: Text(
-                                _data?['waves_enabled'] == true
-                                    ? 'Search exhibitors in the active wave and see their check-in status'
-                                    : 'Search all entered exhibitors and see their check-in status',
+                            if (row['receipt_preference'] == 'email_receipt')
+                              Icon(
+                                row['receipt_sent_at'] == null
+                                    ? Icons.mail_outline
+                                    : Icons.mark_email_read_outlined,
                               ),
-                              trailing: const Icon(Icons.chevron_right),
-                              onTap: () => Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => ShowCheckinRosterScreen(
-                                    showId: widget.showId,
+                            if (row['status'] != 'locked')
+                              PopupMenuButton<String>(
+                                tooltip:
+                                    'Check-in actions for ${(row['exhibitor_name'] ?? 'exhibitor').toString()}',
+                                onSelected: (value) =>
+                                    _changeCheckinStatus(row, value),
+                                itemBuilder: (context) => [
+                                  if (row['status'] == 'completed')
+                                    const PopupMenuItem(
+                                      value: 'reviewed_by_secretary',
+                                      child: Text('Mark reviewed'),
+                                    ),
+                                  const PopupMenuItem(
+                                    value: 'locked',
+                                    child: Text('Lock check-in'),
                                   ),
-                                ),
+                                ],
                               ),
-                            ),
-                            const Divider(height: 1),
-                            ListTile(
-                              leading: const Icon(Icons.history_outlined),
-                              title: const Text('Check-In Activity'),
-                              subtitle: const Text(
-                                'View verifications, payments, changes, and status updates',
-                              ),
-                              trailing: const Icon(Icons.chevron_right),
-                              onTap: () => Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => ShowCheckinActivityScreen(
-                                    showId: widget.showId,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const Divider(height: 1),
-                            ListTile(
-                              leading: const Icon(Icons.playlist_add_check),
-                              title: const Text('Check-In Change Requests'),
-                              subtitle: const Text(
-                                'Review exhibitor corrections and requests',
-                              ),
-                              trailing: Chip(
-                                label: Text(
-                                  '${_data?['pending_change_requests'] ?? 0}',
-                                ),
-                              ),
-                              onTap: () => Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => CheckinChangeRequestsScreen(
-                                    showId: widget.showId,
-                                  ),
-                                ),
-                              ).then((_) => _load()),
-                            ),
-                            const Divider(height: 1),
-                            ListTile(
-                              leading: const Icon(Icons.payments_outlined),
-                              title: const Text(
-                                'Exhibitors with a balance due',
-                              ),
-                              trailing: Chip(
-                                label: Text(
-                                  '${_data?['unpaid_exhibitors'] ?? 0}',
-                                ),
-                              ),
-                              onTap: () => Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => ShowCheckinRosterScreen(
-                                    showId: widget.showId,
-                                    initialStatus: 'balance_due',
-                                  ),
-                                ),
-                              ),
-                            ),
                           ],
                         ),
                       ),
                     ),
-                    const SizedBox(height: 20),
-                    Text(
-                      'Recent check-ins',
-                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        color: AppColors.headerForeground,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    if (recent.isEmpty)
-                      AppTheme.surfaceTextScope(
-                        context,
-                        child: const Card(
-                          child: Padding(
-                            padding: EdgeInsets.all(20),
-                            child: Text('No exhibitors have checked in yet.'),
-                          ),
-                        ),
-                      ),
-                    for (final row in recent)
-                      AppTheme.surfaceTextScope(
-                        context,
-                        child: Card(
-                          child: ListTile(
-                            leading: const Icon(Icons.verified_outlined),
-                            title: Text(
-                              (row['exhibitor_name'] ?? 'Exhibitor').toString(),
-                            ),
-                            subtitle: Text(_subtitle(row)),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (row['receipt_preference'] ==
-                                    'email_receipt')
-                                  Icon(
-                                    row['receipt_sent_at'] == null
-                                        ? Icons.mail_outline
-                                        : Icons.mark_email_read_outlined,
-                                  ),
-                                if (row['status'] != 'locked')
-                                  PopupMenuButton<String>(
-                                    tooltip:
-                                        'Check-in actions for ${(row['exhibitor_name'] ?? 'exhibitor').toString()}',
-                                    onSelected: (value) =>
-                                        _changeCheckinStatus(row, value),
-                                    itemBuilder: (context) => [
-                                      if (row['status'] == 'completed')
-                                        const PopupMenuItem(
-                                          value: 'reviewed_by_secretary',
-                                          child: Text('Mark reviewed'),
-                                        ),
-                                      const PopupMenuItem(
-                                        value: 'locked',
-                                        child: Text('Lock check-in'),
-                                      ),
-                                    ],
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-      ),
-    );
-  }
+                  ),
+              ],
+            ),
+          ),
+  );
 
   Widget _metric(
     BuildContext context,
