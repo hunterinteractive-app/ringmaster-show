@@ -1,6 +1,6 @@
 begin;
 set local search_path = public, extensions;
-select plan(11);
+select plan(14);
 
 create temporary table test_ids (key text primary key, id uuid default gen_random_uuid());
 insert into test_ids(key) values ('owner'), ('entrant'), ('show'), ('section'), ('exhibitor'), ('entry');
@@ -39,6 +39,9 @@ update shows set entry_change_breed_through = current_date - 2,
 where id = pg_temp.id('show');
 select is((select (entry_change_cutoffs(s)->>'sex')::timestamptz from shows s where id = pg_temp.id('show')),
   '2027-03-15 04:00:00+00'::timestamptz, 'date includes the whole calendar day across daylight saving');
+update shows set entry_change_sex_time = time '20:15' where id = pg_temp.id('show');
+select is((select (entry_change_cutoffs(s)->>'sex')::timestamptz from shows s where id = pg_temp.id('show')),
+  '2027-03-15 00:15:00+00'::timestamptz, 'explicit cutoff uses the show time on the selected date');
 select ok((select (entry_change_cutoffs(s)->>'class_name')::timestamptz = entry_close_at
   from shows s where id = pg_temp.id('show')), 'unset class uses entry close');
 update shows set entry_change_sex_through = current_date + 2 where id = pg_temp.id('show');
@@ -57,6 +60,22 @@ select throws_ok(format('select apply_entry_section_changes(%L, array[%L::uuid],
 reset role;
 select is((select tattoo from entries where id = pg_temp.id('entry')), 'NEW1',
   'a failed mixed edit did not overwrite the earlier tattoo');
+
+with deadlines as (
+  select (now() at time zone 'America/New_York') - interval '3 hours' as past,
+         (now() at time zone 'America/New_York') + interval '3 hours' as upcoming
+)
+update shows set entry_change_sex_through = past::date, entry_change_sex_time = past::time,
+  entry_change_tattoo_through = upcoming::date, entry_change_tattoo_time = upcoming::time
+from deadlines where id = pg_temp.id('show');
+set local role authenticated;
+select throws_ok(format('select apply_entry_section_changes(%L, array[%L::uuid], %L)',
+  pg_temp.id('entry'), pg_temp.id('section'), '{"sex":"Buck"}'),
+  'P0001', 'The sex change deadline has passed.', 'the timed cutoff locks sex changes');
+select lives_ok(format('select apply_entry_section_changes(%L, array[%L::uuid], %L)',
+  pg_temp.id('entry'), pg_temp.id('section'), '{"tattoo":"STILLOPEN"}'),
+  'a later ear-number cutoff still permits edits');
+reset role;
 
 select set_config('request.jwt.claims', jsonb_build_object('sub', pg_temp.id('owner'), 'role', 'authenticated')::text, true);
 insert into role_assignments (show_id, user_id, role) values (pg_temp.id('show'), pg_temp.id('owner'), 'admin')

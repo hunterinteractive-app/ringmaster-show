@@ -277,7 +277,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
   bool get _isReadOnly => _isLocked || _isFinalized;
 
   String _timezone = 'America/Indiana/Indianapolis';
-  Map<EntryChangeField, DateTime> _entryChangeDates = {};
+  Map<EntryChangeField, EntryChangeDeadline> _entryChangeDeadlines = {};
   String _showNameForTitle = 'Show';
   String _finalAwardMode = 'four_six_bis';
   bool _canConfigureBestOpposite = false;
@@ -719,7 +719,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
           .from('shows')
           .select(
             'id,name,location_name,start_date,end_date,timezone,is_published,is_national_show,national_show_section_id,entry_open_at,entry_close_at,final_award_mode,club_id,club_name,is_locked,locked_at,finalized_at,'
-            '${EntryChangeField.values.map((field) => field.dateColumn).join(',')}',
+            '${EntryChangeField.values.map((field) => '${field.dateColumn},${field.timeColumn}').join(',')}',
           )
           .eq('id', widget.showId)
           .single();
@@ -759,11 +759,14 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
 
       _entryOpenAt = _parseTs(show['entry_open_at']?.toString());
       _entryCloseAt = _parseTs(show['entry_close_at']?.toString());
-      _entryChangeDates = {
+      _entryChangeDeadlines = {
         for (final field in EntryChangeField.values)
           if (_parseDateOnly(show[field.dateColumn]?.toString())
               case final date?)
-            field: date,
+            field: (
+              date: date,
+              time: parseEntryChangeTime(show[field.timeColumn]),
+            ),
       };
 
       _canConfigureBestOpposite =
@@ -976,11 +979,15 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     'national_show_section_id': _isNationalShow ? _nationalShowSectionId : null,
     'entry_open_at': _entryOpenAt?.toUtc().toIso8601String(),
     'entry_close_at': _entryCloseAt?.toUtc().toIso8601String(),
-    for (final field in EntryChangeField.values)
-      field.dateColumn: _entryChangeDates[field]
-          ?.toIso8601String()
+    for (final field in EntryChangeField.values) ...{
+      field.dateColumn: _entryChangeDeadlines[field]?.date
+          .toIso8601String()
           .split('T')
           .first,
+      field.timeColumn: serializeEntryChangeTime(
+        _entryChangeDeadlines[field]?.time,
+      ),
+    },
     'final_award_mode': _finalAwardMode,
     'club_id': _selectedClubId,
     'club_name': _selectedClubName,
@@ -2782,18 +2789,18 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                             title: 'Change Deadlines',
                             backgroundColor: AppColors.surface,
                             subtitle:
-                                'Exhibitors can edit submitted entries through the selected date in the show’s timezone. Picking a date also updates every field below it. Unset fields use entry close.',
+                                'Exhibitors can edit submitted entries until the selected date and time in the show’s timezone. Setting a deadline also updates every field below it. Unset fields use entry close.',
                             children: [
                               EntryChangeDeadlineFields(
-                                dates: _entryChangeDates,
+                                deadlines: _entryChangeDeadlines,
                                 initialDate:
                                     _entryCloseAt?.toLocal() ??
                                     _startDate ??
                                     DateTime.now(),
                                 onChanged: (_saving || _isReadOnly)
                                     ? null
-                                    : (dates) => setState(
-                                        () => _entryChangeDates = dates,
+                                    : (deadlines) => setState(
+                                        () => _entryChangeDeadlines = deadlines,
                                       ),
                               ),
                             ],

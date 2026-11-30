@@ -1061,6 +1061,21 @@ void main() {
       await tester.enterText(find.byType(TextFormField), '02/03/2030');
       await tester.tap(find.widgetWithText(TextButton, 'OK'));
       await _render(tester);
+      final timePicker = tester.element(find.byType(TimePickerDialog));
+      await tester.tap(
+        find.byTooltip(
+          MaterialLocalizations.of(timePicker).inputTimeModeButtonLabel,
+        ),
+      );
+      await _render(tester);
+      final cutoffInputs = find.descendant(
+        of: find.byType(TimePickerDialog),
+        matching: find.byType(TextFormField),
+      );
+      await tester.enterText(cutoffInputs.first, '8');
+      await tester.enterText(cutoffInputs.last, '15');
+      await tester.tap(find.widgetWithText(TextButton, 'OK'));
+      await _render(tester);
       await tester.binding.handlePopRoute();
       await _render(tester);
       expect(setupCard('Breed Settings'), findsOneWidget);
@@ -1110,7 +1125,9 @@ void main() {
       expect(showUpdates, hasLength(2));
       expect(showUpdates.last['entry_close_at'], isNull);
       expect(showUpdates.last['entry_change_tattoo_through'], '2030-02-03');
+      expect(showUpdates.last['entry_change_tattoo_time'], '20:15:00');
       expect(showUpdates.last['entry_change_breed_through'], isNull);
+      expect(showUpdates.last['entry_change_breed_time'], isNull);
       await backToSetup();
       await openSetupCard('Publication & Awards');
       final published = find.widgetWithText(SwitchListTile, 'Published');
