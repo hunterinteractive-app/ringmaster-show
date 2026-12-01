@@ -11,72 +11,18 @@ import {
 } from "../_shared/license_purchase_email.ts";
 import { conventionFulfillmentParams } from "../_shared/convention_sale.ts";
 import { findLicenseUserByEmail } from "../_shared/license_user_lookup.ts";
+import { licensePaymentLink, purchasedLicenseQuantity } from "./payment_links.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY") ?? "", {
   apiVersion: "2023-10-16" as Stripe.LatestApiVersion,
 });
 
-const PAYMENT_LINK_SINGLE_SHOW_IDS = new Set([
-  "plink_1TJgcCLAhl5IBJ5kAjGbfWQ1",
-  "plink_1T8AUlLAhl5IBJ5keevfZsgC",
-]);
-const PAYMENT_LINK_FOUR_SHOWS_IDS = new Set([
-  "plink_1TJgh0LAhl5IBJ5kqxW3kFyG",
-  "plink_1T8AZ0LAhl5IBJ5k0juABLKy",
-]);
-const PAYMENT_LINK_UNLIMITED_IDS = new Set([
-  "plink_1TJghzLAhl5IBJ5kgZHyciA2",
-  "plink_1T8AW1LAhl5IBJ5kEpmoJxvU",
-]);
-const PAYMENT_LINK_MULTI_CLUB_ID = "plink_1TFHLcLAhl5IBJ5kj7bzFfuh";
-
 type AdminClient = ReturnType<typeof createClient<any>>;
-
-type LicensePlanResult = {
-  addShowDays: number;
-  setUnlimitedAccess: boolean;
-  setCanChangeHostClub: boolean;
-  unlimitedExpiresAt: string | null;
-  matchedPlan: string;
+type ProcessedLicensePurchase = {
+  secretary_email: string;
+  matched_user_id: string | null;
+  matched_plan: string | null;
 };
-
-function resolvePlanFromPaymentLink(
-  paymentLinkId: string | null,
-): LicensePlanResult | null {
-  let addShowDays = 0;
-  let setUnlimitedAccess = false;
-  let setCanChangeHostClub = false;
-  let unlimitedExpiresAt: string | null = null;
-  let matchedPlan = "";
-
-  if (paymentLinkId && PAYMENT_LINK_SINGLE_SHOW_IDS.has(paymentLinkId)) {
-    addShowDays = 1;
-    matchedPlan = "single_show";
-  } else if (paymentLinkId && PAYMENT_LINK_FOUR_SHOWS_IDS.has(paymentLinkId)) {
-    addShowDays = 4;
-    matchedPlan = "four_shows";
-  } else if (paymentLinkId && PAYMENT_LINK_UNLIMITED_IDS.has(paymentLinkId)) {
-    setUnlimitedAccess = true;
-    matchedPlan = "unlimited";
-
-    const expires = new Date();
-    expires.setFullYear(expires.getFullYear() + 1);
-    unlimitedExpiresAt = expires.toISOString();
-  } else if (paymentLinkId === PAYMENT_LINK_MULTI_CLUB_ID) {
-    setCanChangeHostClub = true;
-    matchedPlan = "multi_club";
-  } else {
-    return null;
-  }
-
-  return {
-    addShowDays,
-    setUnlimitedAccess,
-    setCanChangeHostClub,
-    unlimitedExpiresAt,
-    matchedPlan,
-  };
-}
 
 function getCustomFieldValue(
   customFields: Stripe.Checkout.Session.CustomField[] | null | undefined,
@@ -150,7 +96,7 @@ serve(async (req) => {
   const supabase = createClient(supabaseUrl, serviceRoleKey);
 
   const fullSession = await stripe.checkout.sessions.retrieve(session.id, {
-    expand: ["line_items.data.price.product", "payment_link"],
+    expand: ["line_items"],
   });
 
   if (
@@ -211,20 +157,11 @@ serve(async (req) => {
     ? fullSession.payment_link
     : fullSession.payment_link?.id ?? null;
 
-  const paymentLinkUrl = typeof fullSession.payment_link === "string"
-    ? null
-    : fullSession.payment_link?.url ?? null;
+  const license = licensePaymentLink(paymentLinkId);
 
-  const plan = resolvePlanFromPaymentLink(paymentLinkId);
-
-  if (!plan) {
-    console.error("Unknown payment link.");
-    console.error("session.id:", session.id);
-    console.error("paymentLinkId:", paymentLinkId);
-    console.error("paymentLinkUrl:", paymentLinkUrl);
-    return new Response(`Unknown payment link: ${paymentLinkId ?? "null"}`, {
-      status: 400,
-    });
+  if (!license) {
+    console.error("Unknown license payment link", { sessionId: session.id, paymentLinkId });
+    return new Response("Unknown license payment link", { status: 400 });
   }
 
   const customFields = fullSession.custom_fields ?? [];
@@ -267,185 +204,53 @@ serve(async (req) => {
     return new Response("Failed duplicate check", { status: 500 });
   }
 
-  if (existingProcessedSession) {
-    await deliverPurchaseEmail({
-      supabase,
-      eventId: event.id,
-      sessionId: session.id,
-      secretaryEmail,
-      secretaryName,
-      matchedUserId: existingProcessedSession.matched_user_id,
-      matchedPlan: existingProcessedSession.matched_plan ?? plan.matchedPlan,
-      completedAt: new Date(event.created * 1000).toISOString(),
-    });
-    console.log("Session already processed:", session.id);
-    return new Response("Already processed", { status: 200 });
-  }
-
-  console.log("Session ID:", session.id);
-  console.log("Payment link ID:", paymentLinkId);
-  console.log("Payment link URL:", paymentLinkUrl);
-  console.log("Matched plan:", plan.matchedPlan);
-  console.log("Resolved secretary email:", secretaryEmail);
-  console.log("Resolved secretary name:", secretaryName);
-  console.log("Custom fields:", JSON.stringify(customFields));
-
-  let matchedUser: Awaited<ReturnType<typeof findLicenseUserByEmail>>;
-  try {
-    matchedUser = await findLicenseUserByEmail(supabase.auth.admin, secretaryEmail);
-  } catch (usersError) {
-    console.error("Error listing users:", usersError);
-    return new Response("Error listing users", { status: 500 });
-  }
-
-  if (!matchedUser) {
-    const { error: insertPendingError } = await supabase
-      .from("pending_licenses")
-      .insert({
-        email: secretaryEmail,
-        secretary_name: secretaryName,
-        stripe_session_id: session.id,
-        purchased_show_days: plan.addShowDays,
-        unlimited_access: plan.setUnlimitedAccess,
-        unlimited_expires_at: plan.unlimitedExpiresAt,
-        can_change_host_club: plan.setCanChangeHostClub,
-        claimed_at: null,
+  let purchase: ProcessedLicensePurchase | null = existingProcessedSession;
+  if (!purchase) {
+    let quantity: number;
+    let matchedUser: Awaited<ReturnType<typeof findLicenseUserByEmail>>;
+    try {
+      const lineItems = fullSession.line_items && !fullSession.line_items.has_more
+        ? fullSession.line_items.data
+        : await stripe.checkout.sessions.listLineItems(session.id, { limit: 100 })
+          .autoPagingToArray({ limit: 100 });
+      quantity = purchasedLicenseQuantity(lineItems, license.priceId);
+      matchedUser = await findLicenseUserByEmail(supabase.auth.admin, secretaryEmail);
+    } catch (error) {
+      console.error("Unable to verify license purchase details", {
+        sessionId: session.id,
+        error,
       });
-
-    if (insertPendingError) {
-      console.error("Failed to insert pending license:", insertPendingError);
-      return new Response("Failed to store pending license", { status: 500 });
+      return new Response("Unable to verify license purchase", { status: 500 });
     }
 
-    const { error: processedInsertError } = await supabase
-      .from("processed_stripe_sessions")
-      .insert({
-        stripe_session_id: session.id,
-        secretary_email: secretaryEmail,
-        matched_user_id: null,
-        matched_plan: plan.matchedPlan,
+    const { data, error } = await supabase.rpc("fulfill_stripe_license_purchase", {
+      p_session_id: session.id,
+      p_email: secretaryEmail,
+      p_secretary_name: secretaryName,
+      p_user_id: matchedUser?.id ?? null,
+      p_plan: license.plan,
+      p_quantity: quantity,
+    });
+    if (error || !data) {
+      console.error("Stripe license fulfillment failed", {
+        sessionId: session.id,
+        code: error?.code,
       });
-
-    if (processedInsertError) {
-      console.error(
-        "Failed to insert processed session after pending license insert:",
-        processedInsertError,
-      );
-      return new Response("Failed to record processed session", {
-        status: 500,
-      });
+      return new Response("Stripe license fulfillment unavailable", { status: 500 });
     }
-
-    await deliverPurchaseEmail({
-      supabase,
-      eventId: event.id,
-      sessionId: session.id,
-      secretaryEmail,
-      secretaryName,
-      matchedUserId: null,
-      matchedPlan: plan.matchedPlan,
-      completedAt: new Date(event.created * 1000).toISOString(),
-    });
-
-    console.log(
-      "No matching user found. Stored pending license for:",
-      secretaryEmail,
-    );
-    return new Response("Stored for later", { status: 200 });
-  }
-
-  const userId = matchedUser.id;
-
-  const { data: existingRow, error: existingError } = await supabase
-    .from("account_license_balances")
-    .select(
-      "user_id,purchased_show_days,consumed_show_days,unlimited_access,unlimited_active,unlimited_expires_at,can_change_host_club",
-    )
-    .eq("user_id", userId)
-    .maybeSingle();
-
-  if (existingError) {
-    console.error(
-      "Failed to read existing account_license_balances row:",
-      existingError,
-    );
-    return new Response("Failed to read current license balance", {
-      status: 500,
-    });
-  }
-
-  const existingPurchasedShowDays = Number(
-    existingRow?.purchased_show_days ?? 0,
-  );
-
-  const payload: Record<string, unknown> = {
-    user_id: userId,
-    purchased_show_days: existingPurchasedShowDays + plan.addShowDays,
-    updated_at: new Date().toISOString(),
-    unlimited_access: existingRow?.unlimited_access ?? false,
-    unlimited_active: existingRow?.unlimited_active ?? false,
-    unlimited_expires_at: existingRow?.unlimited_expires_at ?? null,
-    can_change_host_club: existingRow?.can_change_host_club ?? false,
-    secretary_name: secretaryName,
-    secretary_email: secretaryEmail,
-  };
-
-  if (plan.setUnlimitedAccess) {
-    payload.unlimited_access = true;
-    payload.unlimited_active = true;
-    payload.unlimited_expires_at = plan.unlimitedExpiresAt;
-  }
-
-  if (plan.setCanChangeHostClub) {
-    payload.can_change_host_club = true;
-  }
-
-  const { error: upsertError } = await supabase
-    .from("account_license_balances")
-    .upsert(payload, { onConflict: "user_id" });
-
-  if (upsertError) {
-    console.error(
-      "Failed to upsert account_license_balances:",
-      upsertError,
-    );
-    return new Response("Failed to update license balance", { status: 500 });
-  }
-
-  const { error: processedInsertError } = await supabase
-    .from("processed_stripe_sessions")
-    .insert({
-      stripe_session_id: session.id,
-      secretary_email: secretaryEmail,
-      matched_user_id: userId,
-      matched_plan: plan.matchedPlan,
-    });
-
-  if (processedInsertError) {
-    console.error(
-      "Failed to insert processed session after account update:",
-      processedInsertError,
-    );
-    return new Response("Failed to record processed session", {
-      status: 500,
-    });
+    purchase = data as ProcessedLicensePurchase;
   }
 
   await deliverPurchaseEmail({
     supabase,
     eventId: event.id,
     sessionId: session.id,
-    secretaryEmail,
+    secretaryEmail: purchase.secretary_email ?? secretaryEmail,
     secretaryName,
-    matchedUserId: userId,
-    matchedPlan: plan.matchedPlan,
+    matchedUserId: purchase.matched_user_id,
+    matchedPlan: purchase.matched_plan ?? license.plan,
     completedAt: new Date(event.created * 1000).toISOString(),
   });
-
-  console.log("License applied to:", secretaryEmail);
-  console.log("User ID:", userId);
-  console.log("Final payload:", JSON.stringify(payload));
-
   return new Response("ok", { status: 200 });
 });
 

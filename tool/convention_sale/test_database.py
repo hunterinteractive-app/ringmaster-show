@@ -51,6 +51,7 @@ stripe_session_id text,purchased_show_days integer default 0,unlimited_access bo
 unlimited_expires_at timestamptz,can_change_host_club boolean default false,created_at timestamptz default now(),
 claimed_at timestamptz,secretary_name text);
 grant select,insert,update on public.account_license_balances,public.processed_stripe_sessions to service_role;
+grant select,insert on public.pending_licenses to service_role;
 """
 
 command('createdb', '-U', 'postgres', database)
@@ -59,7 +60,8 @@ try:
     patterns = ['*_convention_token_sale.sql', '*_convention_sale_fulfillment_deadline.sql',
                 '*_convention_visitor_locality.sql', '*_convention_secretary_recipient.sql',
                 '20260717235240_add_secretary_expiration_to_pending_licenses.sql',
-                '20260719171746_add_license_purchase_email_audit.sql']
+                '20260719171746_add_license_purchase_email_audit.sql',
+                '*_stripe_license_purchase_quantities.sql']
     migrations = sorted(p for pattern in patterns for p in (root / 'supabase/migrations').glob(pattern))
     for migration in migrations:
         sql(migration.read_text())
@@ -67,6 +69,8 @@ try:
     print(next(line for line in output.splitlines() if 'database checks passed' in line))
     output = sql((root / 'supabase/tests/convention_secretary_recipient.sql').read_text())
     print(next(line for line in output.splitlines() if 'recipient checks passed' in line))
+    output = sql((root / 'supabase/tests/stripe_license_purchase_quantities.sql').read_text())
+    print(next(line for line in output.splitlines() if 'quantity checks passed' in line))
     buyer = 'cccccccc-0000-4000-8000-000000000001'
     sql(f"""insert into auth.users(id,email) values('{buyer}','concurrent@example.invalid');
     update convention_sale_private.settings set enabled=true,starts_at=now()-interval '1 hour',ends_at=now()+interval '1 hour';""")
@@ -105,5 +109,18 @@ try:
     if result != '16|16':
         raise RuntimeError('Recipient concurrency credited the wrong account or total: ' + result)
     print('16 concurrent recipient deliveries: 16 tokens to the secretary, payer unchanged.')
+
+    def fulfill_stripe(index):
+        return sql(f"""set role service_role;
+        select public.fulfill_stripe_license_purchase('cs_quantity_concurrent_{index}',
+          'concurrent@example.invalid',null,'{buyer}','single_show',3);""")
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(fulfill_stripe, list(range(8)) * 2))
+    result = sql(f"""select purchased_show_days from public.account_license_balances
+    where user_id='{buyer}';""").strip()
+    if result != '40':
+        raise RuntimeError('Concurrent Stripe quantity fulfillment lost or duplicated tokens: ' + result)
+    print('16 concurrent Stripe deliveries: 8 purchases of 3 tokens credited exactly once.')
 finally:
     command('dropdb', '-U', 'postgres', '--force', database)
