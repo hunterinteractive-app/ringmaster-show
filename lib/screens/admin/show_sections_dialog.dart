@@ -9,6 +9,10 @@ import 'package:ringmaster_show/utils/grouped_specialty_breed_scopes.dart';
 
 SupabaseClient get supabase => ringMasterClient;
 
+typedef _NationalDesignation = ({bool isNational, String? sectionId});
+
+const _regularDesignation = (isNational: false, sectionId: null);
+
 class ShowSectionsDialog {
   static Future<bool> open(
     BuildContext context, {
@@ -44,6 +48,9 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
   bool _isFinalized = false;
   DateTime? _showStartDate;
   DateTime? _showEndDate;
+  _NationalDesignation _savedNational = _regularDesignation;
+  _EditableSection? _nationalSection;
+  bool _legacyNational = false;
 
   bool get _isReadOnly => _isLocked || _isFinalized;
   bool get _isSingleDayShow =>
@@ -90,7 +97,9 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
     try {
       final show = await supabase
           .from('shows')
-          .select('is_locked,finalized_at,start_date,end_date')
+          .select(
+            'is_locked,finalized_at,start_date,end_date,is_national_show,national_show_section_id',
+          )
           .eq('id', widget.showId)
           .single();
 
@@ -103,6 +112,17 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
 
       if (!mounted) return;
       setState(() {
+        _savedNational = (
+          isNational: show['is_national_show'] == true,
+          sectionId: show['national_show_section_id']?.toString(),
+        );
+        _legacyNational =
+            _savedNational.isNational && _savedNational.sectionId == null;
+        _nationalSection = _savedNational.isNational
+            ? _sections
+                  .where((s) => s.id == _savedNational.sectionId)
+                  .firstOrNull
+            : null;
         _loading = false;
       });
     } catch (e) {
@@ -129,78 +149,59 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
   }
 
   Future<void> _loadSections() async {
-    setState(() {
-      _loading = true;
-      _msg = null;
+    final res = await supabase
+        .from('show_sections')
+        .select(
+          'id, show_id, kind, letter, display_name, judging_date, is_enabled, sort_order, breed_scope, allowed_breed_ids, allow_meat_classes',
+        )
+        .eq('show_id', widget.showId);
+    if (!mounted) return;
+
+    final rows = (res as List).cast<Map<String, dynamic>>();
+
+    rows.sort((a, b) {
+      int rank(String kind) {
+        switch (kind.toLowerCase()) {
+          case 'open':
+            return 0;
+          case 'youth':
+            return 1;
+          default:
+            return 99;
+        }
+      }
+
+      final kr = rank(
+        (a['kind'] ?? '').toString(),
+      ).compareTo(rank((b['kind'] ?? '').toString()));
+      if (kr != 0) return kr;
+
+      final aso = int.tryParse((a['sort_order'] ?? '').toString()) ?? 9999;
+      final bso = int.tryParse((b['sort_order'] ?? '').toString()) ?? 9999;
+      final sr = aso.compareTo(bso);
+      if (sr != 0) return sr;
+
+      final ad = (a['display_name'] ?? a['letter'] ?? '')
+          .toString()
+          .toLowerCase();
+      final bd = (b['display_name'] ?? b['letter'] ?? '')
+          .toString()
+          .toLowerCase();
+      return ad.compareTo(bd);
     });
 
-    try {
-      final res = await supabase
-          .from('show_sections')
-          .select(
-            'id, show_id, kind, letter, display_name, judging_date, is_enabled, sort_order, breed_scope, allowed_breed_ids, allow_meat_classes',
-          )
-          .eq('show_id', widget.showId);
-
-      final rows = (res as List).cast<Map<String, dynamic>>();
-
-      rows.sort((a, b) {
-        int rank(String kind) {
-          switch (kind.toLowerCase()) {
-            case 'open':
-              return 0;
-            case 'youth':
-              return 1;
-            default:
-              return 99;
-          }
-        }
-
-        final kr = rank(
-          (a['kind'] ?? '').toString(),
-        ).compareTo(rank((b['kind'] ?? '').toString()));
-        if (kr != 0) return kr;
-
-        final aso = int.tryParse((a['sort_order'] ?? '').toString()) ?? 9999;
-        final bso = int.tryParse((b['sort_order'] ?? '').toString()) ?? 9999;
-        final sr = aso.compareTo(bso);
-        if (sr != 0) return sr;
-
-        final ad = (a['display_name'] ?? a['letter'] ?? '')
-            .toString()
-            .toLowerCase();
-        final bd = (b['display_name'] ?? b['letter'] ?? '')
-            .toString()
-            .toLowerCase();
-        return ad.compareTo(bd);
-      });
-
-      for (final s in _sections) {
-        s.dispose();
-      }
-      _sections.clear();
-      _deletedIds.clear();
-
-      for (final row in rows) {
-        _sections.add(
-          _EditableSection.fromDb(row, fallbackDate: _showStartDate),
-        );
-      }
-
-      _normalizeSortOrder();
-      _rebuildLettersByKind();
-
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _msg = 'Load failed: $e';
-      });
+    for (final s in _sections) {
+      s.dispose();
     }
+    _sections.clear();
+    _deletedIds.clear();
+
+    for (final row in rows) {
+      _sections.add(_EditableSection.fromDb(row, fallbackDate: _showStartDate));
+    }
+
+    _normalizeSortOrder();
+    _rebuildLettersByKind();
   }
 
   void _normalizeSortOrder() {
@@ -270,6 +271,7 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
       if (row.id != null && row.id!.isNotEmpty) {
         _deletedIds.add(row.id!);
       }
+      if (_nationalSection == row) _nationalSection = null;
       row.dispose();
       _sections.removeAt(index);
       _normalizeSortOrder();
@@ -381,10 +383,21 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
     try {
       await ShowLockService.assertShowUnlocked(widget.showId);
 
-      for (final id in _deletedIds) {
-        await supabase.from('show_sections').delete().eq('id', id);
+      for (final id in _deletedIds.toList()) {
+        final beforeDelete = _savedNational;
+        final clearsNational =
+            beforeDelete.isNational && beforeDelete.sectionId == id;
+        // The foreign key becomes null on delete. Clear the flag first so
+        // deleting this section cannot imply that every section is national.
+        if (clearsNational) await _saveNationalDesignation(_regularDesignation);
+        try {
+          await supabase.from('show_sections').delete().eq('id', id);
+        } on PostgrestException {
+          if (clearsNational) await _saveNationalDesignation(beforeDelete);
+          rethrow;
+        }
+        _deletedIds.remove(id);
       }
-      _deletedIds.clear();
 
       for (int i = 0; i < _sections.length; i++) {
         final s = _sections[i];
@@ -419,6 +432,10 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
       }
 
       await _ensureCommercialClassesForMeatSections();
+      await _saveNationalDesignation((
+        isNational: _legacyNational || _nationalSection != null,
+        sectionId: _nationalSection?.id,
+      ));
 
       if (!mounted) return;
       Navigator.pop(context, true);
@@ -429,6 +446,35 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
         _msg = 'Save failed: $e';
       });
     }
+  }
+
+  Future<void> _saveNationalDesignation(
+    _NationalDesignation designation,
+  ) async {
+    if (designation == _savedNational) return;
+    final update = supabase
+        .from('shows')
+        .update({
+          'is_national_show': designation.isNational,
+          'national_show_section_id': designation.sectionId,
+        })
+        .eq('id', widget.showId)
+        .eq('is_locked', false)
+        .isFilter('finalized_at', null)
+        .eq('is_national_show', _savedNational.isNational);
+    final savedId = _savedNational.sectionId;
+    final updated =
+        await (savedId == null
+                ? update.isFilter('national_show_section_id', null)
+                : update.eq('national_show_section_id', savedId))
+            .select('id')
+            .maybeSingle();
+    if (updated == null) {
+      throw StateError(
+        'The national designation could not be updated. Reload the sections.',
+      );
+    }
+    _savedNational = designation;
   }
 
   /// A meat-capable section needs commercial classes to be available at entry
@@ -675,6 +721,7 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
   Widget _buildBreedScopeSelector(_EditableSection s) {
     return DropdownButtonFormField<String>(
       initialValue: s.breedScope,
+      isExpanded: true,
       decoration: const InputDecoration(
         labelText: 'Breed scope',
         border: OutlineInputBorder(),
@@ -815,13 +862,16 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
 
   Widget _sectionCard(int index) {
     final s = _sections[index];
+    final id = s.id;
+    final isNational = _nationalSection == s;
 
     return AppTheme.surfaceTextScope(
       context,
       child: Container(
+        key: id == null ? ObjectKey(s) : ValueKey(id),
         margin: const EdgeInsets.only(bottom: 12),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: AppColors.surface,
           borderRadius: BorderRadius.circular(16),
           boxShadow: [
             BoxShadow(
@@ -913,6 +963,20 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
               SwitchListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
+                value: s.isEnabled,
+                onChanged: (_saving || _isReadOnly)
+                    ? null
+                    : (v) {
+                        setState(() {
+                          s.isEnabled = v;
+                          if (!v && isNational) _nationalSection = null;
+                        });
+                      },
+                title: const Text('Enabled'),
+              ),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
                 value: s.allowMeatClasses,
                 onChanged: (_saving || _isReadOnly)
                     ? null
@@ -929,15 +993,22 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
               SwitchListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
-                value: s.isEnabled,
-                onChanged: (_saving || _isReadOnly)
+                value: isNational,
+                onChanged:
+                    (_saving || _isReadOnly || (!s.isEnabled && !isNational))
                     ? null
                     : (v) {
                         setState(() {
-                          s.isEnabled = v;
+                          _nationalSection = v ? s : null;
+                          _legacyNational = false;
                         });
                       },
-                title: const Text('Enabled'),
+                title: const Text('Make National Show'),
+                subtitle: Text(
+                  s.isEnabled || isNational
+                      ? 'Applies national reporting rules to this section.'
+                      : 'Enable this section to make it national.',
+                ),
               ),
             ],
           ),
@@ -1025,10 +1096,10 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
                               width: double.infinity,
                               padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(
-                                color: Colors.amber.shade100,
+                                color: AppColors.warningBg,
                                 borderRadius: BorderRadius.circular(12),
                                 border: Border.all(
-                                  color: Colors.amber.shade300,
+                                  color: AppColors.warningBorder,
                                 ),
                               ),
                               child: Text(
@@ -1036,6 +1107,7 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
                                     ? 'This show has been finalized. Sections are view-only.'
                                     : 'This show is locked. Sections are view-only.',
                                 style: const TextStyle(
+                                  color: AppColors.warning,
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
@@ -1047,16 +1119,18 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
                               width: double.infinity,
                               padding: const EdgeInsets.all(12),
                               decoration: BoxDecoration(
-                                color: Colors.red.withValues(alpha: .08),
+                                color: AppColors.dangerBg,
                                 borderRadius: BorderRadius.circular(12),
                                 border: Border.all(
-                                  color: Colors.red.withValues(alpha: .25),
+                                  color: AppColors.danger.withValues(
+                                    alpha: .25,
+                                  ),
                                 ),
                               ),
                               child: Text(
                                 _msg!,
                                 style: const TextStyle(
-                                  color: Colors.red,
+                                  color: AppColors.danger,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
@@ -1082,7 +1156,9 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
                                 label: const Text('Add Youth'),
                               ),
                               OutlinedButton.icon(
-                                onPressed: _saving ? null : _loadAll,
+                                onPressed: (_loading || _saving)
+                                    ? null
+                                    : _loadAll,
                                 icon: const Icon(Icons.refresh),
                                 label: const Text('Reload'),
                               ),
@@ -1102,9 +1178,45 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
                                     ),
                                   )
                                 : ListView.builder(
-                                    itemCount: _sections.length,
-                                    itemBuilder: (context, index) =>
-                                        _sectionCard(index),
+                                    itemCount:
+                                        _sections.length +
+                                        (_legacyNational ? 1 : 0),
+                                    itemBuilder: (context, index) {
+                                      final sectionIndex = _legacyNational
+                                          ? index - 1
+                                          : index;
+                                      if (sectionIndex >= 0) {
+                                        return _sectionCard(sectionIndex);
+                                      }
+                                      return Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 12,
+                                        ),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              _isReadOnly
+                                                  ? 'National reporting applies to all sections.'
+                                                  : 'National reporting applies to all sections. Choose one section to narrow the designation.',
+                                            ),
+                                            if (!_isReadOnly)
+                                              OutlinedButton(
+                                                onPressed: _saving
+                                                    ? null
+                                                    : () => setState(
+                                                        () => _legacyNational =
+                                                            false,
+                                                      ),
+                                                child: const Text(
+                                                  'Turn off national reporting',
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      );
+                                    },
                                   ),
                           ),
                           const SizedBox(height: 12),
@@ -1129,7 +1241,8 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
                                       vertical: 16,
                                     ),
                                   ),
-                                  onPressed: (_saving || _isReadOnly)
+                                  onPressed:
+                                      (_loading || _saving || _isReadOnly)
                                       ? null
                                       : _saveAll,
                                   child: Text(_saving ? 'Saving…' : 'Save'),

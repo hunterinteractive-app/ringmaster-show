@@ -113,7 +113,7 @@ enum _ShowSetupSection {
   publishing(
     'Publication & Awards',
     Icons.emoji_events_outlined,
-    'Show visibility, national show, and award format',
+    'Show visibility and award format',
   ),
   staffPins(
     'Staff Approval PINs',
@@ -267,9 +267,6 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
   DateTime? _entryCloseAt;
 
   bool _published = false;
-  bool _isNationalShow = false;
-  String? _nationalShowSectionId;
-  List<Map<String, dynamic>> _showSections = [];
   bool _isLocked = false;
   bool _isFinalized = false;
   bool _isCheckinPortalEnabled = false;
@@ -718,7 +715,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       final show = await supabase
           .from('shows')
           .select(
-            'id,name,location_name,start_date,end_date,timezone,is_published,is_national_show,national_show_section_id,entry_open_at,entry_close_at,final_award_mode,club_id,club_name,is_locked,locked_at,finalized_at,'
+            'id,name,location_name,start_date,end_date,timezone,is_published,entry_open_at,entry_close_at,final_award_mode,club_id,club_name,is_locked,locked_at,finalized_at,'
             '${EntryChangeField.values.map((field) => '${field.dateColumn},${field.timeColumn}').join(',')}',
           )
           .eq('id', widget.showId)
@@ -734,18 +731,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
 
       _timezone = (show['timezone'] ?? _timezone).toString();
       _published = show['is_published'] == true;
-      _isNationalShow = show['is_national_show'] == true;
-      _nationalShowSectionId = show['national_show_section_id']?.toString();
       _isLocked = show['is_locked'] == true;
-
-      _showSections = List<Map<String, dynamic>>.from(
-        await supabase
-            .from('show_sections')
-            .select('id,kind,letter,display_name')
-            .eq('show_id', widget.showId)
-            .eq('is_enabled', true)
-            .order('sort_order'),
-      );
 
       final checkinSettings = await supabase
           .from('show_checkin_settings')
@@ -954,17 +940,6 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       );
     }
 
-    if (_isNationalShow &&
-        (_nationalShowSectionId == null ||
-            !_showSections.any(
-              (section) => section['id']?.toString() == _nationalShowSectionId,
-            ))) {
-      return _invalidSetup(
-        _ShowSetupSection.publishing,
-        'Select which show is the national show.',
-      );
-    }
-
     return true;
   }
 
@@ -975,8 +950,6 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     'start_date': _startDate?.toIso8601String().substring(0, 10),
     'end_date': _endDate?.toIso8601String().substring(0, 10),
     'timezone': _timezone,
-    'is_national_show': _isNationalShow,
-    'national_show_section_id': _isNationalShow ? _nationalShowSectionId : null,
     'entry_open_at': _entryOpenAt?.toUtc().toIso8601String(),
     'entry_close_at': _entryCloseAt?.toUtc().toIso8601String(),
     for (final field in EntryChangeField.values) ...{
@@ -1009,7 +982,6 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       setState(() {
         _saving = false;
         _savedSetup = values;
-        if (!_isNationalShow) _nationalShowSectionId = null;
         _showNameForTitle = _name.text.trim();
         _msg = 'Saved.';
       });
@@ -1715,18 +1687,17 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     _ShowTool.sections: _buildSettingsActionTile(
       icon: Icons.view_module,
       title: updated ? 'Show Sections' : 'Modify Number of Shows',
-      subtitle: 'Open A/B, Youth A/B, and setup',
+      subtitle:
+          'Open and Youth sections, breed scope, and national designation',
       onTap: _saving
           ? null
           : () async {
-              await ShowSectionsDialog.open(
+              final saved = await ShowSectionsDialog.open(
                 context,
                 showId: widget.showId,
                 showName: _effectiveShowName(),
               );
-
-              if (!mounted) return;
-              await _load();
+              if (saved) _refreshOverview();
             },
     ),
     _ShowTool.sanctions: _buildSettingsActionTile(
@@ -2852,54 +2823,6 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                                         }
                                       },
                               ),
-                              const SizedBox(height: 12),
-                              SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: const Text('National Show'),
-                                subtitle: const Text(
-                                  'Enables national show reporting rules, including Top 10 Breed reporting.',
-                                ),
-                                value: _isNationalShow,
-                                onChanged: (_saving || _isReadOnly)
-                                    ? null
-                                    : (v) =>
-                                          setState(() => _isNationalShow = v),
-                              ),
-                              if (_isNationalShow) ...[
-                                const SizedBox(height: 8),
-                                DropdownButtonFormField<String>(
-                                  initialValue:
-                                      _showSections.any(
-                                        (section) =>
-                                            section['id']?.toString() ==
-                                            _nationalShowSectionId,
-                                      )
-                                      ? _nationalShowSectionId
-                                      : null,
-                                  decoration: const InputDecoration(
-                                    labelText:
-                                        'Which show is the national show?',
-                                    border: OutlineInputBorder(),
-                                  ),
-                                  items: _showSections
-                                      .map(
-                                        (section) => DropdownMenuItem<String>(
-                                          value: section['id']?.toString(),
-                                          child: Text(
-                                            (section['display_name'] ??
-                                                    '${section['kind']} ${section['letter']}')
-                                                .toString(),
-                                          ),
-                                        ),
-                                      )
-                                      .toList(),
-                                  onChanged: (_saving || _isReadOnly)
-                                      ? null
-                                      : (value) => setState(
-                                          () => _nationalShowSectionId = value,
-                                        ),
-                                ),
-                              ],
                               const SizedBox(height: 12),
                               DropdownButtonFormField<String>(
                                 initialValue: _finalAwardMode,

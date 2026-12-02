@@ -99,6 +99,7 @@ void main() {
   final financeRequests = <String>[];
   final savedComparisons = <String, List<String>>{};
   final showUpdates = <Map<String, dynamic>>[];
+  final sectionWrites = <String>[];
   var failShowUpdate = false;
   const pastShows = [
     {
@@ -138,6 +139,7 @@ void main() {
       'club_id': 'fixture-club',
       'club_name': 'Oak Club',
       'is_published': true,
+      'is_national_show': false,
       'entry_open_at': now.subtract(const Duration(days: 4)).toIso8601String(),
       'entry_close_at': now.add(const Duration(days: 1)).toIso8601String(),
       'timezone': 'America/Indiana/Indianapolis',
@@ -158,11 +160,43 @@ void main() {
         final query = request.url.queryParameters;
         final administrator = query['user_id'] == 'eq.$superAdmin';
         if (path == 'shows' && request.method == 'PATCH') {
-          showUpdates.add(jsonDecode(request.body) as Map<String, dynamic>);
+          final update = jsonDecode(request.body) as Map<String, dynamic>;
+          showUpdates.add(update);
+          if (update.containsKey('national_show_section_id')) {
+            sectionWrites.add('national');
+            final sectionFilter = show['national_show_section_id'] == null
+                ? 'is.null'
+                : 'eq.${show['national_show_section_id']}';
+            if (failShowUpdate ||
+                query['is_national_show'] != 'eq.${show['is_national_show']}' ||
+                query['national_show_section_id'] != sectionFilter ||
+                show['is_locked'] == true ||
+                show['finalized_at'] != null) {
+              return http.Response('[]', 200, request: request);
+            }
+            show.addAll(update);
+            return http.Response(
+              '{"id":"$showId"}',
+              200,
+              headers: {'content-type': 'application/json'},
+              request: request,
+            );
+          }
           return failShowUpdate
               ? http.Response(
                   '{"message":"Fixture save failed"}',
                   400,
+                  headers: {'content-type': 'application/json'},
+                  request: request,
+                )
+              : http.Response('', 204, request: request);
+        }
+        if (path == 'show_sections' && request.method != 'GET') {
+          sectionWrites.add(request.method);
+          return request.method == 'POST'
+              ? http.Response(
+                  '{"id":"new-section"}',
+                  201,
                   headers: {'content-type': 'application/json'},
                   request: request,
                 )
@@ -368,6 +402,8 @@ void main() {
                   'kind': 'open',
                   'letter': letter,
                   'display_name': letter == 'C' ? 'Rare Breed' : 'Open $letter',
+                  'is_enabled': true,
+                  'sort_order': letter.codeUnitAt(0) - 64,
                 },
             ],
           'animals' when query['select'] == 'id,name' => [
@@ -1004,13 +1040,11 @@ void main() {
       final saveButton = find.widgetWithText(FilledButton, 'Save Changes');
       expect(saveButton, findsNothing);
       await openSetupCard('Publication & Awards');
-      final nationalShow = find.widgetWithText(SwitchListTile, 'National Show');
-      expect(saveButton, findsNothing);
-      await tester.tap(nationalShow);
-      await _render(tester);
-      expect(saveButton, findsOneWidget);
-      await tester.tap(nationalShow);
-      await _render(tester);
+      expect(
+        find.widgetWithText(SwitchListTile, 'National Show'),
+        findsNothing,
+      );
+      expect(find.text('Make National Show'), findsNothing);
       expect(saveButton, findsNothing);
       await backToSetup();
       await openSetupCard('Show Details');
@@ -1123,6 +1157,8 @@ void main() {
       expect(find.text('Saved.'), findsOneWidget);
       expect(saveButton, findsNothing);
       expect(showUpdates, hasLength(2));
+      expect(showUpdates.last.containsKey('is_national_show'), isFalse);
+      expect(showUpdates.last.containsKey('national_show_section_id'), isFalse);
       expect(showUpdates.last['entry_close_at'], isNull);
       expect(showUpdates.last['entry_change_tattoo_through'], '2030-02-03');
       expect(showUpdates.last['entry_change_tattoo_time'], '20:15:00');
@@ -1159,6 +1195,167 @@ void main() {
       await _close(tester);
     },
   );
+
+  testWidgets('Show Sections edits the national designation at phone width', (
+    tester,
+  ) async {
+    show.addAll({
+      'is_national_show': true,
+      'national_show_section_id': 'section-A',
+    });
+    addTearDown(() {
+      show['is_national_show'] = false;
+      show['is_locked'] = false;
+      show.remove('national_show_section_id');
+      sectionWrites.clear();
+    });
+    await _signIn(superAdmin);
+    await _open(
+      tester,
+      const EditShowSettingsScreen(showId: showId),
+      phase: ShowLayoutRollout.launched,
+    );
+    await tester.tap(find.widgetWithText(TextButton, 'Setup'));
+    await _render(tester);
+
+    final dialog = find.byType(Dialog);
+    Future<void> openSections() async {
+      final link = find.widgetWithText(ListTile, 'Show Sections');
+      await tester.ensureVisible(link);
+      await tester.tap(link.hitTestable());
+      await _render(tester);
+      expect(dialog, findsOneWidget);
+    }
+
+    Finder section(String id) => find.byKey(ValueKey(id));
+    Finder toggle(Finder card, String label) => find.descendant(
+      of: card,
+      matching: find.widgetWithText(SwitchListTile, label),
+    );
+    Future<void> reveal(Finder target) async {
+      final list = find.descendant(of: dialog, matching: find.byType(ListView));
+      final scrolling = find
+          .descendant(of: list, matching: find.byType(Scrollable))
+          .first;
+      await tester.scrollUntilVisible(target, 125, scrollable: scrolling);
+      await _render(tester);
+    }
+
+    final nationalA = toggle(section('section-A'), 'Make National Show');
+    final nationalB = toggle(section('section-B'), 'Make National Show');
+    final enabledA = toggle(section('section-A'), 'Enabled');
+    final enabledB = toggle(section('section-B'), 'Enabled');
+    final meatA = toggle(section('section-A'), 'Allow Meat Classes');
+    final save = find.widgetWithText(FilledButton, 'Save');
+    await openSections();
+    await reveal(nationalA);
+
+    expect(tester.widget<SwitchListTile>(nationalA).value, isTrue);
+    expect(
+      tester.getTopLeft(enabledA).dy,
+      lessThan(tester.getTopLeft(meatA).dy),
+    );
+    expect(
+      tester.getTopLeft(meatA).dy,
+      lessThan(tester.getTopLeft(nationalA).dy),
+    );
+    expect(nationalA.hitTestable(), findsOneWidget);
+    final card = tester.widget<Container>(section('section-A'));
+    final surface = (card.decoration! as BoxDecoration).color!;
+    for (final label in [
+      'Make National Show',
+      'Applies national reporting rules to this section.',
+    ]) {
+      final text = find.descendant(of: nationalA, matching: find.text(label));
+      expect(text, findsOneWidget);
+      final richText = find.descendant(
+        of: text,
+        matching: find.byType(RichText),
+      );
+      expect(richText, findsOneWidget);
+      final renderedText = tester.widget<RichText>(richText);
+      final foreground = renderedText.text.style!.color!;
+      expect(
+        (surface.computeLuminance() + .05) /
+            (foreground.computeLuminance() + .05),
+        greaterThanOrEqualTo(4.5),
+      );
+    }
+
+    await reveal(nationalB);
+    await tester.tap(nationalB);
+    await _render(tester);
+    expect(tester.widget<SwitchListTile>(nationalB).value, isTrue);
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Close'));
+    await _render(tester);
+    expect(show['national_show_section_id'], 'section-A');
+
+    await openSections();
+    await reveal(nationalB);
+    await tester.tap(nationalB);
+    await _render(tester);
+    await tester.tap(save);
+    await _render(tester);
+    expect(dialog, findsNothing);
+    expect(showUpdates.last, {
+      'is_national_show': true,
+      'national_show_section_id': 'section-B',
+    });
+
+    await openSections();
+    expect(tester.widget<SwitchListTile>(nationalA).value, isFalse);
+    await reveal(enabledB);
+    expect(tester.widget<SwitchListTile>(nationalB).value, isTrue);
+    await tester.tap(enabledB);
+    await _render(tester);
+    expect(tester.widget<SwitchListTile>(nationalB).value, isFalse);
+    expect(tester.widget<SwitchListTile>(nationalB).onChanged, isNull);
+    await tester.tap(save);
+    await _render(tester);
+    expect(showUpdates.last, {
+      'is_national_show': false,
+      'national_show_section_id': null,
+    });
+
+    await openSections();
+    await tester.tap(find.text('Add Youth'));
+    await _render(tester);
+    final newNational = toggle(
+      find.byWidgetPredicate(
+        (widget) => widget is Container && widget.key is ObjectKey,
+      ),
+      'Make National Show',
+    );
+    await reveal(newNational);
+    await tester.tap(newNational);
+    await _render(tester);
+    sectionWrites.clear();
+    await tester.tap(save);
+    await _render(tester);
+    expect(sectionWrites, ['PATCH', 'PATCH', 'PATCH', 'POST', 'national']);
+    expect(show['national_show_section_id'], 'new-section');
+    expect(dialog, findsNothing);
+
+    show['national_show_section_id'] = null;
+    await openSections();
+    expect(
+      find.textContaining('National reporting applies to all sections'),
+      findsOneWidget,
+    );
+    sectionWrites.clear();
+    await tester.tap(save);
+    await _render(tester);
+    expect(show['is_national_show'], isTrue);
+    expect(sectionWrites, ['PATCH', 'PATCH', 'PATCH']);
+
+    show['is_locked'] = true;
+    await openSections();
+    await reveal(nationalA);
+    expect(tester.widget<SwitchListTile>(nationalA).onChanged, isNull);
+    expect(tester.widget<FilledButton>(save).onPressed, isNull);
+    expect(tester.takeException(), isNull);
+    await _close(tester);
+  });
 
   testWidgets('preview ignores a stored preference for an ordinary secretary', (
     tester,
