@@ -237,6 +237,17 @@ class ControlSheetsGeneratorSheet extends StatefulWidget {
       _ControlSheetsGeneratorSheetState();
 }
 
+enum _ControlSheetPageBreak {
+  compact('Compact', 'compact'),
+  byVariety('By Variety', 'by_variety'),
+  byClass('By Class', 'by_class');
+
+  const _ControlSheetPageBreak(this.label, this.fileLabel);
+
+  final String label;
+  final String fileLabel;
+}
+
 class _ControlSheetsGeneratorSheetState
     extends State<ControlSheetsGeneratorSheet> {
   late final Future<bool> _bubblePilotAccess = RoleService.isSuperAdmin();
@@ -244,7 +255,7 @@ class _ControlSheetsGeneratorSheetState
   String? _msg;
 
   double _fontScale = 1.0;
-  bool _pageBreakByVariety = false;
+  var _pageBreak = _ControlSheetPageBreak.compact;
 
   double _scaled(double base, {double max = 16}) {
     final value = base * _fontScale;
@@ -883,6 +894,7 @@ class _ControlSheetsGeneratorSheetState
     required Map<String, Map<String, int>> cavySopSortMap,
   }) {
     final doc = pw.Document(theme: theme);
+    final pageBreak = _pageBreak;
     final cavyBreedSortOrders = <String, int>{
       for (final entry in cavySopSortMap.entries)
         if (entry.value['breed'] != null)
@@ -1093,7 +1105,7 @@ class _ControlSheetsGeneratorSheetState
     );
 
     if (bubbleSheet) {
-      _addCompactBubblePages(doc, sortedAllPages, judgingOrder);
+      _addBubblePages(doc, sortedAllPages, judgingOrder);
       return doc;
     }
 
@@ -1156,9 +1168,7 @@ class _ControlSheetsGeneratorSheetState
           pw.SizedBox(height: 3),
           pw.Center(
             child: pw.Text(
-              _pageBreakByVariety
-                  ? 'Judging Sheet - Breed Class • By Variety'
-                  : 'Judging Sheet - Breed Class • Compact',
+              'Judging Sheet - Breed Class • ${pageBreak.label}',
               style: pw.TextStyle(
                 fontSize: _scaled(12),
                 fontWeight: pw.FontWeight.bold,
@@ -1230,9 +1240,6 @@ class _ControlSheetsGeneratorSheetState
     }
 
     pw.Widget compactClassHeaderBlock({
-      required int blockIndex,
-      required int totalBlocks,
-      required String sectionTitle,
       required String breed,
       required String color,
       required String cls,
@@ -1415,6 +1422,7 @@ class _ControlSheetsGeneratorSheetState
           },
           children: [
             pw.TableRow(
+              repeat: pageBreak == _ControlSheetPageBreak.byClass,
               decoration: const pw.BoxDecoration(color: PdfColors.grey300),
               children: [
                 pw.Padding(
@@ -1472,6 +1480,7 @@ class _ControlSheetsGeneratorSheetState
         },
         children: [
           pw.TableRow(
+            repeat: pageBreak == _ControlSheetPageBreak.byClass,
             decoration: const pw.BoxDecoration(color: PdfColors.grey300),
             children: [
               pw.Padding(
@@ -1587,6 +1596,42 @@ class _ControlSheetsGeneratorSheetState
           bottomGap;
     }
 
+    pw.MultiPage judgingPages({
+      required List<pw.Widget> body,
+      required pw.BuildCallback header,
+      required int maxClassRows,
+    }) {
+      return pw.MultiPage(
+        // Allow very large classes to span more than the default 20 pages.
+        maxPages: 20 + maxClassRows,
+        pageFormat: PdfPageFormat.letter,
+        margin: const pw.EdgeInsets.fromLTRB(42, 24, 18, 26),
+        theme: theme,
+        header: header,
+        footer: (context) => controlSheetFooter(
+          details: pw.Row(
+            children: [
+              pw.Text(
+                'RingMaster One Show',
+                style: pw.TextStyle(fontSize: _scaled(8)),
+              ),
+              pw.Spacer(),
+              pw.Text(
+                'Page ${context.pageNumber} of ${context.pagesCount}',
+                style: pw.TextStyle(fontSize: _scaled(8)),
+              ),
+              pw.Spacer(),
+              pw.Text(
+                '${DateTime.now().toLocal()}',
+                style: pw.TextStyle(fontSize: _scaled(8)),
+              ),
+            ],
+          ),
+        ),
+        build: (_) => body,
+      );
+    }
+
     for (final sectionGroup in sortedSectionGroups) {
       final sectionTitle = sectionGroup.key;
       final pages = sectionGroup.value;
@@ -1594,315 +1639,295 @@ class _ControlSheetsGeneratorSheetState
         pages.map((page) => (page['judgeName'] ?? '').toString()),
       );
 
-      doc.addPage(
-        pw.MultiPage(
-          // A single large class table can legitimately span more than the
-          // package's default 20 pages. Keep a finite, content-based guard
-          // while allowing even one row per page for the largest class.
-          maxPages:
-              20 +
-              pages.fold<int>(0, (largest, page) {
-                final rows = (page['rows'] as List).length;
-                return rows > largest ? rows : largest;
-              }),
-          pageFormat: PdfPageFormat.letter,
-          margin: const pw.EdgeInsets.fromLTRB(42, 24, 18, 26),
-          theme: theme,
-          header: (_) => topHeader(
-            showHeader: '${widget.showName}   $sectionTitle',
-            judgeName: headerJudgeName,
-          ),
-          footer: (context) => controlSheetFooter(
-            details: pw.Row(
-              children: [
-                pw.Text(
-                  'RingMaster One Show',
-                  style: pw.TextStyle(fontSize: _scaled(8)),
-                ),
-                pw.Spacer(),
-                pw.Text(
-                  'Page ${context.pageNumber} of ${context.pagesCount}',
-                  style: pw.TextStyle(fontSize: _scaled(8)),
-                ),
-                pw.Spacer(),
-                pw.Text(
-                  '${DateTime.now().toLocal()}',
-                  style: pw.TextStyle(fontSize: _scaled(8)),
-                ),
-              ],
-            ),
-          ),
-          build: (_) {
-            final widgets = <pw.Widget>[];
-            // Keep this below the physical page body height because wrapped
-            // table text can make the real rendered height larger than the
-            // simple estimate below.
-            const estimatedUsablePageHeight = 535.0;
-            const estimatedBreedHeaderHeight = 0.0;
-            var estimatedRemainingHeight = estimatedUsablePageHeight;
-
-            final breedGroups = <String, List<Map<String, dynamic>>>{};
-            for (final p in pages) {
-              final breed = (p['breed'] ?? '').toString().trim();
-              final breedKey = breed.isEmpty ? '(Unknown Breed)' : breed;
-              breedGroups.putIfAbsent(breedKey, () => <Map<String, dynamic>>[]);
-              breedGroups[breedKey]!.add(p);
-            }
-
-            final breedNames = breedGroups.keys.toList();
-
-            final breedStats = <String, Map<String, int>>{};
-            final groupStats = <String, Map<String, int>>{};
-            final classStats = <String, Map<String, int>>{};
-            final sexStats = <String, Map<String, int>>{};
-
-            for (final breedName in breedNames) {
-              final breedPagesForStats =
-                  breedGroups[breedName] ?? const <Map<String, dynamic>>[];
-              final breedEntryIds = <String>{};
-              final breedExhibitorIds = <String>{};
-              final groupEntryIdsByLabel = <String, Set<String>>{};
-              final groupExhibitorIdsByLabel = <String, Set<String>>{};
-              final classEntryIdsByLabel = <String, Set<String>>{};
-              final classExhibitorIdsByLabel = <String, Set<String>>{};
-              final sexEntryIdsByLabel = <String, Set<String>>{};
-              final sexExhibitorIdsByLabel = <String, Set<String>>{};
-
-              for (final p in breedPagesForStats) {
-                final groupLabel =
-                    ((p['color'] ?? '').toString().trim().isEmpty)
-                    ? 'standard'
-                    : controlSheetCountLabel(p['color']);
-                final classLabel = controlSheetCountLabel(p['class']);
-                final sexLabel = controlSheetCountLabel(p['sex']);
-                final classKey = '$groupLabel|$classLabel';
-                final sexKey = '$groupLabel|$classLabel|$sexLabel';
-                final rowsForStats = (p['rows'] as List)
-                    .cast<Map<String, dynamic>>();
-
-                final groupEntryIds = groupEntryIdsByLabel.putIfAbsent(
-                  groupLabel,
-                  () => <String>{},
-                );
-                final groupExhibitorIds = groupExhibitorIdsByLabel.putIfAbsent(
-                  groupLabel,
-                  () => <String>{},
-                );
-                final classEntryIds = classEntryIdsByLabel.putIfAbsent(
-                  classKey,
-                  () => <String>{},
-                );
-                final classExhibitorIds = classExhibitorIdsByLabel.putIfAbsent(
-                  classKey,
-                  () => <String>{},
-                );
-                final sexEntryIds = sexEntryIdsByLabel.putIfAbsent(
-                  sexKey,
-                  () => <String>{},
-                );
-                final sexExhibitorIds = sexExhibitorIdsByLabel.putIfAbsent(
-                  sexKey,
-                  () => <String>{},
-                );
-
-                for (
-                  var rowIndex = 0;
-                  rowIndex < rowsForStats.length;
-                  rowIndex++
-                ) {
-                  final row = rowsForStats[rowIndex];
-                  final entryId = _safe(row, 'entry_id').isNotEmpty
-                      ? _safe(row, 'entry_id')
-                      : _safe(row, 'id').isNotEmpty
-                      ? _safe(row, 'id')
-                      : '$breedName|$groupLabel|$rowIndex';
-                  final exhibitorId = _safe(row, 'exhibitor_id');
-
-                  breedEntryIds.add(entryId);
-                  groupEntryIds.add(entryId);
-                  classEntryIds.add(entryId);
-                  sexEntryIds.add(entryId);
-
-                  if (exhibitorId.isNotEmpty) {
-                    breedExhibitorIds.add(exhibitorId);
-                    groupExhibitorIds.add(exhibitorId);
-                    classExhibitorIds.add(exhibitorId);
-                    sexExhibitorIds.add(exhibitorId);
-                  }
-                }
-              }
-
-              breedStats[breedName] = {
-                'entries': breedEntryIds.length,
-                'exhibitors': breedExhibitorIds.length,
-              };
-
-              for (final groupLabel in groupEntryIdsByLabel.keys) {
-                groupStats['$breedName|$groupLabel'] = {
-                  'entries': groupEntryIdsByLabel[groupLabel]?.length ?? 0,
-                  'exhibitors':
-                      groupExhibitorIdsByLabel[groupLabel]?.length ?? 0,
-                };
-              }
-
-              for (final classKey in classEntryIdsByLabel.keys) {
-                classStats['$breedName|$classKey'] = {
-                  'entries': classEntryIdsByLabel[classKey]?.length ?? 0,
-                  'exhibitors': classExhibitorIdsByLabel[classKey]?.length ?? 0,
-                };
-              }
-
-              for (final sexKey in sexEntryIdsByLabel.keys) {
-                sexStats['$breedName|$sexKey'] = {
-                  'entries': sexEntryIdsByLabel[sexKey]?.length ?? 0,
-                  'exhibitors': sexExhibitorIdsByLabel[sexKey]?.length ?? 0,
-                };
-              }
-            }
-
-            for (
-              var breedIndex = 0;
-              breedIndex < breedNames.length;
-              breedIndex++
-            ) {
-              final breed = breedNames[breedIndex];
-              final breedPages =
-                  breedGroups[breed] ?? const <Map<String, dynamic>>[];
-              if (breedPages.isEmpty) continue;
-
-              if (widgets.isNotEmpty) {
-                widgets.add(pw.NewPage());
-              }
-
-              estimatedRemainingHeight =
-                  estimatedUsablePageHeight - estimatedBreedHeaderHeight;
-
-              String? previousVariety;
-              for (var i = 0; i < breedPages.length; i++) {
-                final p = breedPages[i];
-                final isFurOrWool = p['isFurOrWool'] == true;
-                final groupLabel =
-                    ((p['color'] ?? '').toString().trim().isEmpty)
-                    ? 'standard'
-                    : controlSheetCountLabel(p['color']);
-                // Keep all classes of a variety together before starting the
-                // next variety on a fresh sheet. Fur/wool is a separate group.
-                final varietyKey = '$isFurOrWool|$groupLabel';
-                final startsNewVariety =
-                    _pageBreakByVariety &&
-                    previousVariety != null &&
-                    previousVariety != varietyKey;
-                previousVariety = varietyKey;
-                final classLabel = controlSheetCountLabel(p['class']);
-                final sexLabel = controlSheetCountLabel(p['sex']);
-                final groupStatsKey = '$breed|$groupLabel';
-                final classStatsKey = '$breed|$groupLabel|$classLabel';
-                final sexStatsKey = '$breed|$groupLabel|$classLabel|$sexLabel';
-
-                final classBlockWidgets = <pw.Widget>[
-                  compactClassHeaderBlock(
-                    blockIndex: i,
-                    totalBlocks: breedPages.length,
-                    sectionTitle: (p['sectionTitle'] ?? '').toString(),
-                    breed: breed,
-                    color: (p['color'] ?? '').toString(),
-                    cls: (p['class'] ?? '').toString(),
-                    sex: (p['sex'] ?? '').toString(),
-                    breedCount: breedStats[breed]?['entries'] ?? 0,
-                    breedExhibitorCount: breedStats[breed]?['exhibitors'] ?? 0,
-                    groupCount: groupStats[groupStatsKey]?['entries'] ?? 0,
-                    groupExhibitorCount:
-                        groupStats[groupStatsKey]?['exhibitors'] ?? 0,
-                    classCount: classStats[classStatsKey]?['entries'] ?? 0,
-                    classExhibitorCount:
-                        classStats[classStatsKey]?['exhibitors'] ?? 0,
-                    sexCount: sexStats[sexStatsKey]?['entries'] ?? 0,
-                    sexExhibitorCount:
-                        sexStats[sexStatsKey]?['exhibitors'] ?? 0,
-                    judgeName: (p['judgeName'] ?? '').toString(),
-                  ),
-                ];
-
-                if (includeQrCode) {
-                  classBlockWidgets.add(
-                    qrResultsBlock(
-                      sectionId: (p['sectionId'] ?? '').toString(),
-                      breed: breed,
-                    ),
-                  );
-                }
-
-                if (isFurOrWool) {
-                  classBlockWidgets.add(
-                    pw.Padding(
-                      padding: const pw.EdgeInsets.only(bottom: 4),
-                      child: pw.Text(
-                        'Fur/Wool Sheet — placements only',
-                        style: pw.TextStyle(
-                          fontSize: 8,
-                          fontWeight: pw.FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  );
-                }
-
-                classBlockWidgets.add(
-                  compactJudgingTable(
-                    groupEntries: (p['rows'] as List)
-                        .cast<Map<String, dynamic>>(),
-                    specialsList: (p['specials'] as List)
-                        .map((x) => x.toString())
-                        .toList(),
-                    ageSpecial: (p['ageSpecial'] ?? '').toString(),
-                    isFurOrWool: isFurOrWool,
-                  ),
-                );
-
-                classBlockWidgets.add(pw.SizedBox(height: 10));
-
-                final classRowCount = ((p['rows'] as List?) ?? const []).length;
-                final estimatedClassHeight = estimatedClassBlockHeight(
-                  rowCount: classRowCount,
-                  includeQr: includeQrCode,
-                  isFurOrWool: isFurOrWool,
-                );
-
-                // If a class will not fit in the estimated remaining page space,
-                // start it on a fresh page. This avoids orphaned class headers
-                // where the header prints at the bottom of one page and all
-                // animals continue on the next page.
-                if (startsNewVariety ||
-                    (estimatedRemainingHeight < estimatedClassHeight &&
-                        widgets.isNotEmpty)) {
-                  widgets.add(pw.NewPage());
-                  widgets.add(
-                    breedHeaderBlock(
-                      breed: breed,
-                      breedIndex: breedIndex,
-                      totalBreeds: breedNames.length,
-                      sectionHint: null,
-                    ),
-                  );
-                  estimatedRemainingHeight =
-                      estimatedUsablePageHeight - estimatedBreedHeaderHeight;
-                }
-
-                widgets.addAll(classBlockWidgets);
-                estimatedRemainingHeight -= estimatedClassHeight;
-              }
-            }
-
-            return widgets;
-          },
-        ),
+      pw.Widget sectionHeader() => topHeader(
+        showHeader: '${widget.showName}   $sectionTitle',
+        judgeName: headerJudgeName,
       );
+
+      final widgets = <pw.Widget>[];
+      // Keep this below the physical page body height because wrapped
+      // table text can make the real rendered height larger than the
+      // simple estimate below.
+      const estimatedUsablePageHeight = 535.0;
+      const estimatedBreedHeaderHeight = 0.0;
+      var estimatedRemainingHeight = estimatedUsablePageHeight;
+
+      final breedGroups = <String, List<Map<String, dynamic>>>{};
+      for (final p in pages) {
+        final breed = (p['breed'] ?? '').toString().trim();
+        final breedKey = breed.isEmpty ? '(Unknown Breed)' : breed;
+        breedGroups.putIfAbsent(breedKey, () => <Map<String, dynamic>>[]);
+        breedGroups[breedKey]!.add(p);
+      }
+
+      final breedNames = breedGroups.keys.toList();
+
+      final breedStats = <String, Map<String, int>>{};
+      final groupStats = <String, Map<String, int>>{};
+      final classStats = <String, Map<String, int>>{};
+      final sexStats = <String, Map<String, int>>{};
+
+      for (final breedName in breedNames) {
+        final breedPagesForStats =
+            breedGroups[breedName] ?? const <Map<String, dynamic>>[];
+        final breedEntryIds = <String>{};
+        final breedExhibitorIds = <String>{};
+        final groupEntryIdsByLabel = <String, Set<String>>{};
+        final groupExhibitorIdsByLabel = <String, Set<String>>{};
+        final classEntryIdsByLabel = <String, Set<String>>{};
+        final classExhibitorIdsByLabel = <String, Set<String>>{};
+        final sexEntryIdsByLabel = <String, Set<String>>{};
+        final sexExhibitorIdsByLabel = <String, Set<String>>{};
+
+        for (final p in breedPagesForStats) {
+          final groupLabel = ((p['color'] ?? '').toString().trim().isEmpty)
+              ? 'standard'
+              : controlSheetCountLabel(p['color']);
+          final classLabel = controlSheetCountLabel(p['class']);
+          final sexLabel = controlSheetCountLabel(p['sex']);
+          final classKey = '$groupLabel|$classLabel';
+          final sexKey = '$groupLabel|$classLabel|$sexLabel';
+          final rowsForStats = (p['rows'] as List).cast<Map<String, dynamic>>();
+
+          final groupEntryIds = groupEntryIdsByLabel.putIfAbsent(
+            groupLabel,
+            () => <String>{},
+          );
+          final groupExhibitorIds = groupExhibitorIdsByLabel.putIfAbsent(
+            groupLabel,
+            () => <String>{},
+          );
+          final classEntryIds = classEntryIdsByLabel.putIfAbsent(
+            classKey,
+            () => <String>{},
+          );
+          final classExhibitorIds = classExhibitorIdsByLabel.putIfAbsent(
+            classKey,
+            () => <String>{},
+          );
+          final sexEntryIds = sexEntryIdsByLabel.putIfAbsent(
+            sexKey,
+            () => <String>{},
+          );
+          final sexExhibitorIds = sexExhibitorIdsByLabel.putIfAbsent(
+            sexKey,
+            () => <String>{},
+          );
+
+          for (var rowIndex = 0; rowIndex < rowsForStats.length; rowIndex++) {
+            final row = rowsForStats[rowIndex];
+            final entryId = _safe(row, 'entry_id').isNotEmpty
+                ? _safe(row, 'entry_id')
+                : _safe(row, 'id').isNotEmpty
+                ? _safe(row, 'id')
+                : '$breedName|$groupLabel|$rowIndex';
+            final exhibitorId = _safe(row, 'exhibitor_id');
+
+            breedEntryIds.add(entryId);
+            groupEntryIds.add(entryId);
+            classEntryIds.add(entryId);
+            sexEntryIds.add(entryId);
+
+            if (exhibitorId.isNotEmpty) {
+              breedExhibitorIds.add(exhibitorId);
+              groupExhibitorIds.add(exhibitorId);
+              classExhibitorIds.add(exhibitorId);
+              sexExhibitorIds.add(exhibitorId);
+            }
+          }
+        }
+
+        breedStats[breedName] = {
+          'entries': breedEntryIds.length,
+          'exhibitors': breedExhibitorIds.length,
+        };
+
+        for (final groupLabel in groupEntryIdsByLabel.keys) {
+          groupStats['$breedName|$groupLabel'] = {
+            'entries': groupEntryIdsByLabel[groupLabel]?.length ?? 0,
+            'exhibitors': groupExhibitorIdsByLabel[groupLabel]?.length ?? 0,
+          };
+        }
+
+        for (final classKey in classEntryIdsByLabel.keys) {
+          classStats['$breedName|$classKey'] = {
+            'entries': classEntryIdsByLabel[classKey]?.length ?? 0,
+            'exhibitors': classExhibitorIdsByLabel[classKey]?.length ?? 0,
+          };
+        }
+
+        for (final sexKey in sexEntryIdsByLabel.keys) {
+          sexStats['$breedName|$sexKey'] = {
+            'entries': sexEntryIdsByLabel[sexKey]?.length ?? 0,
+            'exhibitors': sexExhibitorIdsByLabel[sexKey]?.length ?? 0,
+          };
+        }
+      }
+
+      for (var breedIndex = 0; breedIndex < breedNames.length; breedIndex++) {
+        final breed = breedNames[breedIndex];
+        final breedPages = breedGroups[breed] ?? const <Map<String, dynamic>>[];
+        if (breedPages.isEmpty) continue;
+
+        if (widgets.isNotEmpty) {
+          widgets.add(pw.NewPage());
+        }
+
+        estimatedRemainingHeight =
+            estimatedUsablePageHeight - estimatedBreedHeaderHeight;
+
+        String? previousVariety;
+        for (var i = 0; i < breedPages.length; i++) {
+          final p = breedPages[i];
+          final isFurOrWool = p['isFurOrWool'] == true;
+          final groupLabel = ((p['color'] ?? '').toString().trim().isEmpty)
+              ? 'standard'
+              : controlSheetCountLabel(p['color']);
+          // Keep all classes of a variety together before starting the
+          // next variety on a fresh sheet. Fur/wool is a separate group.
+          final varietyKey = '$isFurOrWool|$groupLabel';
+          final startsNewVariety =
+              pageBreak == _ControlSheetPageBreak.byVariety &&
+              previousVariety != null &&
+              previousVariety != varietyKey;
+          previousVariety = varietyKey;
+          final classLabel = controlSheetCountLabel(p['class']);
+          final sexLabel = controlSheetCountLabel(p['sex']);
+          final groupStatsKey = '$breed|$groupLabel';
+          final classStatsKey = '$breed|$groupLabel|$classLabel';
+          final sexStatsKey = '$breed|$groupLabel|$classLabel|$sexLabel';
+
+          List<pw.Widget> classHeading({String? classPageLabel}) => [
+            compactClassHeaderBlock(
+              breed: breed,
+              color: (p['color'] ?? '').toString(),
+              cls: (p['class'] ?? '').toString(),
+              sex: (p['sex'] ?? '').toString(),
+              breedCount: breedStats[breed]?['entries'] ?? 0,
+              breedExhibitorCount: breedStats[breed]?['exhibitors'] ?? 0,
+              groupCount: groupStats[groupStatsKey]?['entries'] ?? 0,
+              groupExhibitorCount:
+                  groupStats[groupStatsKey]?['exhibitors'] ?? 0,
+              classCount: classStats[classStatsKey]?['entries'] ?? 0,
+              classExhibitorCount:
+                  classStats[classStatsKey]?['exhibitors'] ?? 0,
+              sexCount: sexStats[sexStatsKey]?['entries'] ?? 0,
+              sexExhibitorCount: sexStats[sexStatsKey]?['exhibitors'] ?? 0,
+              judgeName: (p['judgeName'] ?? '').toString(),
+            ),
+            if (classPageLabel != null)
+              pw.Padding(
+                padding: const pw.EdgeInsets.only(bottom: 4),
+                child: pw.Text(
+                  classPageLabel,
+                  style: pw.TextStyle(
+                    fontSize: _scaled(10),
+                    fontWeight: pw.FontWeight.bold,
+                  ),
+                ),
+              ),
+            if (includeQrCode)
+              qrResultsBlock(
+                sectionId: (p['sectionId'] ?? '').toString(),
+                breed: breed,
+              ),
+            if (isFurOrWool)
+              pw.Padding(
+                padding: const pw.EdgeInsets.only(bottom: 4),
+                child: pw.Text(
+                  'Fur/Wool Sheet — placements only',
+                  style: pw.TextStyle(
+                    fontSize: 8,
+                    fontWeight: pw.FontWeight.bold,
+                  ),
+                ),
+              ),
+          ];
+
+          final classRows = (p['rows'] as List).cast<Map<String, dynamic>>();
+          final table = compactJudgingTable(
+            groupEntries: classRows,
+            specialsList: (p['specials'] as List)
+                .map((x) => x.toString())
+                .toList(),
+            ageSpecial: (p['ageSpecial'] ?? '').toString(),
+            isFurOrWool: isFurOrWool,
+          );
+
+          if (pageBreak == _ControlSheetPageBreak.byClass) {
+            final precedingPages = doc.document.pdfPageList.pages.length;
+            var classPageCount = 1;
+            doc.addPage(
+              judgingPages(
+                body: [table],
+                header: (context) => pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+                  children: [
+                    sectionHeader(),
+                    ...classHeading(
+                      classPageLabel:
+                          'Class page ${context.pageNumber - precedingPages} of $classPageCount',
+                    ),
+                  ],
+                ),
+                maxClassRows: classRows.length,
+              ),
+            );
+            // addPage lays out this class immediately. save rebuilds the
+            // headers with the resulting page count when painting the PDF.
+            classPageCount =
+                doc.document.pdfPageList.pages.length - precedingPages;
+            continue;
+          }
+
+          final estimatedClassHeight = estimatedClassBlockHeight(
+            rowCount: classRows.length,
+            includeQr: includeQrCode,
+            isFurOrWool: isFurOrWool,
+          );
+
+          // If a class will not fit in the estimated remaining page space,
+          // start it on a fresh page. This avoids orphaned class headers
+          // where the header prints at the bottom of one page and all
+          // animals continue on the next page.
+          if (startsNewVariety ||
+              (estimatedRemainingHeight < estimatedClassHeight &&
+                  widgets.isNotEmpty)) {
+            widgets.add(pw.NewPage());
+            widgets.add(
+              breedHeaderBlock(
+                breed: breed,
+                breedIndex: breedIndex,
+                totalBreeds: breedNames.length,
+                sectionHint: null,
+              ),
+            );
+            estimatedRemainingHeight =
+                estimatedUsablePageHeight - estimatedBreedHeaderHeight;
+          }
+
+          widgets.addAll([...classHeading(), table, pw.SizedBox(height: 10)]);
+          estimatedRemainingHeight -= estimatedClassHeight;
+        }
+      }
+
+      if (widgets.isNotEmpty) {
+        doc.addPage(
+          judgingPages(
+            body: widgets,
+            header: (_) => sectionHeader(),
+            maxClassRows: pages.fold<int>(0, (largest, page) {
+              final rows = (page['rows'] as List).length;
+              return rows > largest ? rows : largest;
+            }),
+          ),
+        );
+      }
     }
-    // END REPLACEMENT BLOCK
     return doc;
   }
 
-  void _addCompactBubblePages(
+  void _addBubblePages(
     pw.Document doc,
     List<Map<String, dynamic>> sortedClasses,
     ControlSheetJudgingOrder? judgingOrder,
@@ -1953,8 +1978,9 @@ class _ControlSheetsGeneratorSheetState
     var rowCount = 0;
     String? currentKey;
     var sectionTitle = '';
+    final byClass = _pageBreak == _ControlSheetPageBreak.byClass;
 
-    void flushPage() {
+    void flushPage({String? classPageLabel}) {
       if (blocks.isEmpty) return;
       addBubbleControlSheetPage(
         document: doc,
@@ -1963,7 +1989,8 @@ class _ControlSheetsGeneratorSheetState
         section: sectionTitle,
         judge: controlSheetJudgeLabel(blocks.map((block) => block.judge)),
         printedAt: printedAt,
-        byVariety: _pageBreakByVariety,
+        pageBreakLabel: _pageBreak.label,
+        classPageLabel: classPageLabel,
       );
       blocks.clear();
       top = bubbleControlSheetBodyTop;
@@ -1982,7 +2009,7 @@ class _ControlSheetsGeneratorSheetState
       final pageKey = [
         keys[0],
         if (judgingOrder != null) judgingOrder.rank(group),
-        if (_pageBreakByVariety) keys[1],
+        if (_pageBreak == _ControlSheetPageBreak.byVariety) keys[1],
       ].join('|');
       if (pageKey != currentKey) {
         flushPage();
@@ -2000,6 +2027,7 @@ class _ControlSheetsGeneratorSheetState
           return tattoo != 0 ? tattoo : entryId(a).compareTo(entryId(b));
         });
 
+      final classPageCount = (entries.length + maxRows - 1) ~/ maxRows;
       for (var offset = 0; offset < entries.length; offset += maxRows) {
         final rows = entries.skip(offset).take(maxRows).toList();
         final height =
@@ -2042,6 +2070,12 @@ class _ControlSheetsGeneratorSheetState
         );
         top += height + bubbleControlSheetBlockGap;
         rowCount += rows.length;
+        if (byClass) {
+          flushPage(
+            classPageLabel:
+                'Class page ${offset ~/ maxRows + 1} of $classPageCount',
+          );
+        }
       }
     }
     flushPage();
@@ -2100,7 +2134,7 @@ class _ControlSheetsGeneratorSheetState
       final bytes = await doc.save();
 
       final name =
-          'control_${bubbleSheet ? 'bubbles' : (_pageBreakByVariety ? 'by_variety' : 'compact')}_${widget.showName}_${widget.sectionLabel}${includeQrCode ? '_QR' : ''}.pdf';
+          'control_${bubbleSheet ? 'bubbles' : _pageBreak.fileLabel}_${widget.showName}_${widget.sectionLabel}${includeQrCode ? '_QR' : ''}.pdf';
 
       final savedPath = await savePdfToUserChosenLocation(
         bytes: Uint8List.fromList(bytes),
@@ -2246,19 +2280,40 @@ class _ControlSheetsGeneratorSheetState
                         context,
                       ).textTheme.bodySmall?.copyWith(color: AppColors.muted),
                     ),
+                    const SizedBox(height: 16),
+                    DropdownButtonFormField<_ControlSheetPageBreak>(
+                      initialValue: _pageBreak,
+                      isExpanded: true,
+                      dropdownColor: AppColors.surface,
+                      iconEnabledColor: AppColors.text,
+                      decoration: const InputDecoration(
+                        labelText: 'Page breaks',
+                        labelStyle: TextStyle(color: AppColors.muted),
+                        floatingLabelStyle: TextStyle(
+                          color: AppColors.secondaryButton,
+                        ),
+                      ),
+                      items: [
+                        for (final mode in _ControlSheetPageBreak.values)
+                          DropdownMenuItem(
+                            value: mode,
+                            child: Text(
+                              mode.label,
+                              style: const TextStyle(color: AppColors.text),
+                            ),
+                          ),
+                      ],
+                      onChanged: _building
+                          ? null
+                          : (mode) {
+                              if (mode != null) {
+                                setState(() => _pageBreak = mode);
+                              }
+                            },
+                    ),
                   ],
                 ),
               ),
-            ),
-            SwitchListTile.adaptive(
-              title: const Text('Start each variety on a new page'),
-              subtitle: const Text(
-                'Classes within a variety share pages. The next variety starts on a fresh sheet. Applies with or without QR codes.',
-              ),
-              value: _pageBreakByVariety,
-              onChanged: _building
-                  ? null
-                  : (value) => setState(() => _pageBreakByVariety = value),
             ),
             const SizedBox(height: 8),
             FilledButton.icon(

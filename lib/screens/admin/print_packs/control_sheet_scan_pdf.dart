@@ -57,7 +57,8 @@ void addBubbleControlSheetPage({
   required String section,
   required String judge,
   required DateTime printedAt,
-  bool byVariety = false,
+  required String pageBreakLabel,
+  String? classPageLabel,
 }) {
   final layout = CompactControlSheetScanPage(
     blocks.map((block) => block.layout).toList(),
@@ -303,7 +304,7 @@ void addBubbleControlSheetPage({
             align: pw.TextAlign.center,
           ),
           label(
-            'Judging Sheet - Breed Class - ${byVariety ? 'By Variety' : 'Compact'}',
+            'Judging Sheet - Breed Class - $pageBreakLabel',
             42,
             75,
             391,
@@ -322,14 +323,7 @@ void addBubbleControlSheetPage({
               ],
             ),
           ),
-          label(
-            'Fill the bubbles completely.',
-            42,
-            125,
-            391,
-            8.5,
-            bold: false,
-          ),
+          label('Fill the bubbles completely.', 42, 125, 391, 8.5, bold: false),
           if (blocks.first.layout.includesOutcomes) ...[
             label(
               'SCR Scratch   NS No Show   NP No Placing (classes of 21 or more)',
@@ -554,7 +548,9 @@ void addBubbleControlSheetPage({
                   ),
                   pw.Spacer(),
                   pw.Text(
-                    'Page ${context.pageNumber} of ${context.pagesCount}',
+                    classPageLabel == null
+                        ? 'Page ${context.pageNumber} of ${context.pagesCount}'
+                        : '$classPageLabel   |   Page ${context.pageNumber} of ${context.pagesCount}',
                     style: const pw.TextStyle(fontSize: 8),
                   ),
                   pw.Spacer(),
