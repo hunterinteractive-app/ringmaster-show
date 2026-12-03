@@ -2,6 +2,7 @@ import 'package:ringmaster_show/screens/admin/closeout/data/results_entry_reader
 // lib/screens/admin/judging/mobile/qr_results_entry_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:ringmaster_show/services/results/rabbit_results_structure.dart';
 import 'package:ringmaster_show/services/results/results_rules.dart';
 import 'package:ringmaster_show/services/results/results_rules_router.dart';
 import 'package:ringmaster_show/services/results_award_configuration.dart';
@@ -10,6 +11,7 @@ import 'package:ringmaster_show/utils/species_sex.dart';
 import 'package:ringmaster_show/services/ringmaster_backend.dart';
 
 import 'package:ringmaster_show/screens/admin/results/admin_results_entry_screen.dart';
+import 'package:ringmaster_show/screens/admin/results/results_judge_picker.dart';
 
 SupabaseClient get supabase => ringMasterClient;
 
@@ -46,6 +48,8 @@ class _QrResultsEntryScreenState extends State<QrResultsEntryScreen> {
 
   List<Map<String, dynamic>> _entries = [];
   List<Map<String, dynamic>> _judges = [];
+  Set<String> _speciesChoices = {};
+  String? _selectedSpecies;
   final Map<String, String> _breedClassSystems = {};
 
   String _finalAwardMode = kDefaultFinalAwardMode;
@@ -89,6 +93,8 @@ class _QrResultsEntryScreenState extends State<QrResultsEntryScreen> {
     _qrLocked = false;
     _entries = [];
     _judges = [];
+    _speciesChoices = {};
+    _selectedSpecies = null;
     _breedClassSystems.clear();
     _showsByGroup = false;
     _showsByVariety = false;
@@ -132,8 +138,7 @@ class _QrResultsEntryScreenState extends State<QrResultsEntryScreen> {
         throw Exception('No matching entries were found for this QR code.');
       }
 
-      _showsByGroup = _computeShowsByGroup(_entries);
-      _showsByVariety = _computeShowsByVariety(_entries);
+      _updateJudgingLayers();
 
       if (!mounted) return;
       setState(() => _loading = false);
@@ -261,7 +266,9 @@ class _QrResultsEntryScreenState extends State<QrResultsEntryScreen> {
         .toString();
   }
 
-  Future<List<Map<String, dynamic>>> _loadBreedEntries() async {
+  Future<List<Map<String, dynamic>>> _loadBreedEntries({
+    bool includeOtherSpecies = false,
+  }) async {
     final rows = await loadQrResultsEntryRows(
       supabase,
       showId: widget.showId,
@@ -271,7 +278,8 @@ class _QrResultsEntryScreenState extends State<QrResultsEntryScreen> {
 
     final entries = rows.map((e) => Map<String, dynamic>.from(e)).where((e) {
       final breed = (e['breed'] ?? e['breed_name'] ?? '').toString().trim();
-      return breed.toLowerCase() == widget.breedId.trim().toLowerCase();
+      return breed.toLowerCase() == widget.breedId.trim().toLowerCase() &&
+          (includeOtherSpecies || _matchesSelectedSpecies(e));
     }).toList();
 
     for (final e in entries) {
@@ -281,6 +289,14 @@ class _QrResultsEntryScreenState extends State<QrResultsEntryScreen> {
       e['variety'] ??= e['variety_name'];
       e['animal_name'] ??= '';
       e['_awards'] ??= <String>[];
+
+      if (normalizeResultsSpeciesStrict(e['species']) == 'rabbit' &&
+          rabbitBreedStructure(e) == RabbitBreedStructure.groupOnly) {
+        // Group-only rabbit breeds store the judging group as the variety.
+        final group = resolveRabbitGroup(e);
+        e['group_name'] = group.recognized ? group.displayName : null;
+        continue;
+      }
 
       final group =
           (e['group_name'] ??
@@ -296,7 +312,7 @@ class _QrResultsEntryScreenState extends State<QrResultsEntryScreen> {
   }
 
   Future<void> _loadEntries() async {
-    var entries = await _loadBreedEntries();
+    var entries = await _loadBreedEntries(includeOtherSpecies: true);
 
     final groupKey = (widget.groupKey ?? '').trim();
     if (groupKey.isNotEmpty) {
@@ -334,7 +350,28 @@ class _QrResultsEntryScreenState extends State<QrResultsEntryScreen> {
       }).toList();
     }
 
-    _entries = entries;
+    _speciesChoices = entries
+        .map((entry) => normalizeResultsSpeciesStrict(entry['species']))
+        .where((species) => species.isNotEmpty)
+        .toSet();
+    _entries = entries.where(_matchesSelectedSpecies).toList();
+  }
+
+  bool _matchesSelectedSpecies(Map<String, dynamic> entry) =>
+      _selectedSpecies == null ||
+      normalizeResultsSpeciesStrict(entry['species']) == _selectedSpecies;
+
+  void _selectSpecies(String species) {
+    setState(() {
+      _selectedSpecies = species;
+      _entries = _entries.where(_matchesSelectedSpecies).toList();
+      _updateJudgingLayers();
+    });
+  }
+
+  void _updateJudgingLayers() {
+    _showsByGroup = _computeShowsByGroup(_entries);
+    _showsByVariety = _computeShowsByVariety(_entries);
   }
 
   bool _computeShowsByGroup(List<Map<String, dynamic>> entries) {
@@ -407,18 +444,19 @@ class _QrResultsEntryScreenState extends State<QrResultsEntryScreen> {
       );
     }
 
-    final ids = entries
-        .map((e) => (e['entry_id'] ?? e['id'] ?? '').toString().trim())
-        .where((x) => x.isNotEmpty)
-        .toSet()
-        .toList();
+    String entryId(Map<String, dynamic> entry) =>
+        (entry['entry_id'] ?? entry['id'] ?? '').toString().trim();
 
-    if (ids.isEmpty) return;
+    final entriesById = {
+      for (final entry in entries)
+        if (entryId(entry).isNotEmpty) entryId(entry): entry,
+    };
+    if (entriesById.isEmpty) throw StateError('No entries found to update.');
 
-    final normalizedJudgeId = (judgeId == null || judgeId.trim().isEmpty)
-        ? null
-        : judgeId.trim();
-
+    final ids = entriesById.keys.toList();
+    final loadedEntriesById = {
+      for (final entry in _entries) entryId(entry): entry,
+    };
     for (var i = 0; i < ids.length; i += 100) {
       final chunk = ids.skip(i).take(100).toList();
 
@@ -429,17 +467,15 @@ class _QrResultsEntryScreenState extends State<QrResultsEntryScreen> {
           'p_section_id': widget.sectionId,
           'p_breed': widget.breedId.trim(),
           'p_entry_ids': chunk,
-          'p_judge_id': normalizedJudgeId,
+          'p_judge_id': judgeId,
           'p_writer_name': _writerName,
           'p_writer_phone': _writerPhone,
         },
       );
-    }
 
-    for (final e in _entries) {
-      final id = (e['entry_id'] ?? e['id'] ?? '').toString().trim();
-      if (ids.contains(id)) {
-        e['judged_by_show_judge_id'] = normalizedJudgeId;
+      for (final id in chunk) {
+        entriesById[id]!['judged_by_show_judge_id'] = judgeId;
+        loadedEntriesById[id]?['judged_by_show_judge_id'] = judgeId;
       }
     }
   }
@@ -447,8 +483,7 @@ class _QrResultsEntryScreenState extends State<QrResultsEntryScreen> {
   Future<List<Map<String, dynamic>>> _reloadEntriesForDrilldown() async {
     await _loadEntries();
 
-    _showsByGroup = _computeShowsByGroup(_entries);
-    _showsByVariety = _computeShowsByVariety(_entries);
+    _updateJudgingLayers();
 
     if (mounted) {
       setState(() {});
@@ -529,10 +564,48 @@ class _QrResultsEntryScreenState extends State<QrResultsEntryScreen> {
       );
     }
 
+    if (_speciesChoices.length > 1 && _selectedSpecies == null) {
+      return Scaffold(
+        backgroundColor: AppColors.bg,
+        appBar: AppBar(
+          backgroundColor: AppColors.header,
+          foregroundColor: AppColors.headerText,
+          title: const Text('QR Results Entry'),
+        ),
+        body: AppTheme.gradientTextScope(
+          context,
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              const Text('Select a species for this breed'),
+              const SizedBox(height: 12),
+              for (final species in ['rabbit', 'cavy'])
+                if (_speciesChoices.contains(species))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: FilledButton(
+                      onPressed: () => _selectSpecies(species),
+                      child: Text(
+                        '${widget.breedId} • ${species == 'rabbit' ? 'Rabbit' : 'Cavy'}',
+                      ),
+                    ),
+                  ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final sectionLabel = switch (_selectedSpecies) {
+      'rabbit' => '$_sectionLabel • Rabbit',
+      'cavy' => '$_sectionLabel • Cavy',
+      _ => _sectionLabel,
+    };
+
     if (_writerName == null || _writerPhone == null) {
       return _QrWriterInfoScreen(
         showName: _showName,
-        sectionLabel: _sectionLabel,
+        sectionLabel: sectionLabel,
         breed: widget.breedId,
         initialName: _rememberedWriterName,
         initialPhone: _rememberedWriterPhone,
@@ -551,10 +624,18 @@ class _QrResultsEntryScreenState extends State<QrResultsEntryScreen> {
     return _QrBreedDrilldownScreen(
       showId: widget.showId,
       showName: _showName,
-      sectionLabel: _sectionLabel,
+      sectionLabel: sectionLabel,
       breed: widget.breedId,
       entries: _entries,
       judges: _judges,
+      judgeScopeLabel:
+          [
+            widget.groupKey,
+            widget.varietyKey,
+            widget.classSexLabel,
+          ].any((filter) => filter?.trim().isNotEmpty == true)
+          ? 'Judge for this selection'
+          : 'Judge for this breed',
       breedClassSystems: _breedClassSystems,
       finalAwardMode: _finalAwardMode,
       showsByGroup: _showsByGroup,
@@ -575,6 +656,7 @@ class _QrBreedDrilldownScreen extends StatefulWidget {
   final String breed;
   final List<Map<String, dynamic>> entries;
   final List<Map<String, dynamic>> judges;
+  final String judgeScopeLabel;
   final Map<String, String> breedClassSystems;
   final String finalAwardMode;
   final bool showsByGroup;
@@ -596,6 +678,7 @@ class _QrBreedDrilldownScreen extends StatefulWidget {
     required this.breed,
     required this.entries,
     required this.judges,
+    required this.judgeScopeLabel,
     required this.breedClassSystems,
     required this.finalAwardMode,
     required this.showsByGroup,
@@ -614,7 +697,6 @@ class _QrBreedDrilldownScreen extends StatefulWidget {
 
 class _QrBreedDrilldownScreenState extends State<_QrBreedDrilldownScreen> {
   late List<Map<String, dynamic>> _entries;
-  bool _savingJudge = false;
   String? _msg;
 
   @override
@@ -675,14 +757,11 @@ class _QrBreedDrilldownScreenState extends State<_QrBreedDrilldownScreen> {
     return [if (cls.isNotEmpty) cls, if (sex.isNotEmpty) sex].join(' ');
   }
 
-  String? _singleJudgeIdFromEntries(List<Map<String, dynamic>> entries) {
-    final ids = entries
+  Set<String> _judgeIdsFromEntries(List<Map<String, dynamic>> entries) {
+    return entries
         .map((e) => (e['judged_by_show_judge_id'] ?? '').toString().trim())
         .where((x) => x.isNotEmpty)
         .toSet();
-
-    if (ids.length == 1) return ids.first;
-    return null;
   }
 
   String _judgeNameById(String? judgeId) {
@@ -704,10 +783,11 @@ class _QrBreedDrilldownScreenState extends State<_QrBreedDrilldownScreen> {
   }
 
   String _judgeSummary(List<Map<String, dynamic>> entries) {
-    final id = _singleJudgeIdFromEntries(entries);
-    if (id == null || id.isEmpty) return 'Judge: Not set';
+    final ids = _judgeIdsFromEntries(entries);
+    if (ids.isEmpty) return 'Judge: Not set';
+    if (ids.length > 1) return 'Judge: Mixed';
 
-    final name = _judgeNameById(id);
+    final name = _judgeNameById(ids.single);
     return name.isEmpty ? 'Judge: Not set' : 'Judge: $name';
   }
 
@@ -827,55 +907,6 @@ class _QrBreedDrilldownScreenState extends State<_QrBreedDrilldownScreen> {
     }
 
     return out;
-  }
-
-  void _applyJudgeToLocalEntries(Iterable<String> ids, String? judgeId) {
-    final idSet = ids.toSet();
-
-    for (final e in _entries) {
-      final id = (e['entry_id'] ?? e['id'] ?? '').toString().trim();
-      if (idSet.contains(id)) {
-        e['judged_by_show_judge_id'] = judgeId;
-      }
-    }
-  }
-
-  Future<void> _applyJudgeAndRefresh(
-    List<Map<String, dynamic>> entries,
-    String? judgeId,
-  ) async {
-    setState(() {
-      _savingJudge = true;
-      _msg = null;
-    });
-
-    try {
-      final ids = entries
-          .map((e) => (e['entry_id'] ?? e['id'] ?? '').toString().trim())
-          .where((x) => x.isNotEmpty)
-          .toSet()
-          .toList();
-
-      await widget.onBulkJudgeApply(entries, judgeId);
-
-      final normalizedJudgeId = (judgeId == null || judgeId.trim().isEmpty)
-          ? null
-          : judgeId.trim();
-
-      _applyJudgeToLocalEntries(ids, normalizedJudgeId);
-
-      if (!mounted) return;
-      setState(() {
-        _savingJudge = false;
-        _msg = 'Judge updated.';
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _savingJudge = false;
-        _msg = 'Judge update failed: $e';
-      });
-    }
   }
 
   Future<void> _openAwards(
@@ -1008,214 +1039,122 @@ class _QrBreedDrilldownScreenState extends State<_QrBreedDrilldownScreen> {
     if (mounted) setState(() {});
   }
 
-  Widget _judgeDropdown({
-    required String labelText,
-    required List<Map<String, dynamic>> entries,
-    required String keyPrefix,
-  }) {
-    final selectedJudgeId = _singleJudgeIdFromEntries(entries);
-
-    return DropdownButtonFormField<String>(
-      key: ValueKey(
-        '$keyPrefix-${selectedJudgeId ?? 'mixed'}-${entries.length}',
-      ),
-      initialValue: selectedJudgeId,
-      decoration: InputDecoration(labelText: labelText),
-      items: [
-        const DropdownMenuItem<String>(value: '', child: Text('(Not set)')),
-        ...widget.judges.map(
-          (j) => DropdownMenuItem<String>(
-            value: (j['id'] ?? '').toString(),
-            child: Text((j['name'] ?? '').toString()),
-          ),
-        ),
-      ],
-      onChanged: _savingJudge
-          ? null
-          : (v) {
-              _applyJudgeAndRefresh(
-                entries,
-                (v == null || v.isEmpty) ? null : v,
-              );
-            },
-    );
-  }
-
-  Widget _buildList({
+  Future<void> _openResultsList({
     required String title,
-    required Map<String, List<Map<String, dynamic>>> grouped,
-    required void Function(String label, List<Map<String, dynamic>> entries)
+    required List<Map<String, dynamic>> entries,
+    required String Function(Map<String, dynamic>) groupBy,
+    required Future<void> Function(
+      String label,
+      List<Map<String, dynamic>> rows,
+    )
     onTap,
-    String? judgeLabel,
-    Widget? footer,
-  }) {
-    final labels = grouped.keys.toList()
-      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    String? judgeScopeLabel,
+    _QrAwardLevel? awards,
+  }) async {
+    Object? entryId(Map<String, dynamic> entry) =>
+        entry['entry_id'] ?? entry['id'];
+    final ids = entries.map(entryId).toSet();
 
-    return Scaffold(
-      backgroundColor: AppColors.bg,
-      appBar: AppBar(
-        backgroundColor: AppColors.header,
-        foregroundColor: AppColors.headerText,
-        title: Text(title),
-      ),
-      body: ListView.builder(
-        padding: const EdgeInsets.all(16),
-        itemCount: labels.length + (footer == null ? 0 : 1),
-        itemBuilder: (context, i) {
-          if (i == labels.length) return footer!;
-          final label = labels[i];
-          final rows = grouped[label] ?? const <Map<String, dynamic>>[];
-          final completed = _completedCount(rows);
-          final statusColor = _statusColor(rows);
-
-          return Card(
-            elevation: 0,
-            color: AppColors.surface,
-            margin: const EdgeInsets.only(bottom: 12),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: CircleAvatar(
-                      backgroundColor: statusColor.withValues(alpha: 0.12),
-                      child: Icon(_statusIcon(rows), color: statusColor),
-                    ),
-                    title: Text(
-                      label,
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                    subtitle: Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: Text(
-                        '$completed/${rows.length} entered • ${_statusLabel(rows)}\n${_judgeSummary(rows)}',
-                      ),
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => onTap(label, rows),
-                  ),
-                  const SizedBox(height: 10),
-                  _judgeDropdown(
-                    labelText: judgeLabel ?? 'Judge for this item',
-                    entries: rows,
-                    keyPrefix: 'item-judge-$title-$label',
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  void _openNextLevel(List<Map<String, dynamic>> entries) {
-    if (widget.showsByGroup) {
-      final grouped = _groupBy(entries, _groupName);
-
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => _buildList(
-            title: widget.breed,
-            grouped: grouped,
-            judgeLabel: 'Judge for this group',
-            onTap: (label, rows) {
-              if (widget.showsByVariety) {
-                final byVariety = _groupBy(rows, _varietyName);
-
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => _buildList(
-                      title: label,
-                      grouped: byVariety,
-                      judgeLabel: 'Judge for this variety',
-                      footer: _classAwardsLink(
-                        context,
-                        _QrAwardLevel.group,
-                        label,
-                        rows,
-                      ),
-                      onTap: (varietyLabel, varietyRows) {
-                        _openClassList(
-                          varietyLabel,
-                          varietyRows,
-                          _QrAwardLevel.variety,
-                        );
-                      },
-                    ),
-                  ),
-                );
-              } else {
-                _openClassList(label, rows, _QrAwardLevel.group);
-              }
-            },
-          ),
-        ),
-      );
-      return;
-    }
-
-    if (widget.showsByVariety) {
-      final grouped = _groupBy(entries, _varietyName);
-
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => _buildList(
-            title: widget.breed,
-            grouped: grouped,
-            judgeLabel: 'Judge for this variety',
-            onTap: (label, rows) {
-              _openClassList(label, rows, _QrAwardLevel.variety);
-            },
-          ),
-        ),
-      );
-      return;
-    }
-
-    _openClassList(widget.breed, entries);
-  }
-
-  void _openClassList(
-    String title,
-    List<Map<String, dynamic>> entries, [
-    _QrAwardLevel? level,
-  ]) {
-    final entryIds = entries.map((entry) => entry['entry_id']).toSet();
-
-    Navigator.push(
+    await Navigator.push<void>(
       context,
       MaterialPageRoute(
         builder: (_) => StatefulBuilder(
-          builder: (context, setListState) {
+          builder: (context, refresh) {
             final currentEntries = _entries
-                .where((entry) => entryIds.contains(entry['entry_id']))
+                .where((entry) => ids.contains(entryId(entry)))
                 .toList();
-            return _buildList(
-              title: title,
-              grouped: _groupBy(currentEntries, _classSexLabelFromEntry),
-              judgeLabel: 'Judge for this class',
-              footer: level == null
-                  ? null
-                  : _classAwardsLink(context, level, title, currentEntries),
-              onTap: (label, rows) async {
-                await _openClass(
-                  label: label,
-                  entries: rows,
-                  showsByGroup: widget.showsByGroup,
-                  showsByVariety: widget.showsByVariety,
-                );
-                if (context.mounted) setListState(() {});
-              },
+            final grouped = _groupBy(currentEntries, groupBy);
+            final labels = grouped.keys.toList()
+              ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+            final headerCount = judgeScopeLabel == null ? 0 : 1;
+
+            return Scaffold(
+              backgroundColor: AppColors.bg,
+              appBar: AppBar(
+                backgroundColor: AppColors.header,
+                foregroundColor: AppColors.headerText,
+                title: Text(title),
+              ),
+              body: ListView.builder(
+                padding: const EdgeInsets.all(16),
+                itemCount:
+                    headerCount + labels.length + (awards == null ? 0 : 1),
+                itemBuilder: (context, index) {
+                  final i = index - headerCount;
+                  if (i < 0) {
+                    return AppTheme.surfaceTextScope(
+                      context,
+                      child: Card(
+                        elevation: 0,
+                        color: AppColors.surface,
+                        margin: const EdgeInsets.only(bottom: 12),
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: ResultsJudgePicker(
+                            label: judgeScopeLabel!,
+                            entries: currentEntries,
+                            judges: widget.judges,
+                            onApply: (judgeId) async {
+                              try {
+                                await widget.onBulkJudgeApply(
+                                  currentEntries,
+                                  judgeId,
+                                );
+                              } finally {
+                                if (context.mounted) refresh(() {});
+                                if (mounted) setState(() {});
+                              }
+                            },
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+                  if (i == labels.length) {
+                    return _classAwardsLink(
+                      context,
+                      awards!,
+                      title,
+                      currentEntries,
+                    );
+                  }
+
+                  final label = labels[i];
+                  final rows = grouped[label]!;
+                  final completed = _completedCount(rows);
+                  final statusColor = _statusColor(rows);
+                  return Card(
+                    elevation: 0,
+                    color: AppColors.surface,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: ListTile(
+                      contentPadding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+                      leading: CircleAvatar(
+                        backgroundColor: statusColor.withValues(alpha: 0.12),
+                        child: Icon(_statusIcon(rows), color: statusColor),
+                      ),
+                      title: Text(
+                        label,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          '$completed/${rows.length} entered • ${_statusLabel(rows)}\n${_judgeSummary(rows)}',
+                        ),
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () async {
+                        await onTap(label, rows);
+                        if (context.mounted) refresh(() {});
+                      },
+                    ),
+                  );
+                },
+              ),
             );
           },
         ),
@@ -1223,12 +1162,61 @@ class _QrBreedDrilldownScreenState extends State<_QrBreedDrilldownScreen> {
     );
   }
 
+  Future<void> _openNextLevel(List<Map<String, dynamic>> entries) {
+    if (widget.showsByGroup) {
+      return _openResultsList(
+        title: widget.breed,
+        entries: entries,
+        groupBy: _groupName,
+        onTap: (label, rows) => widget.showsByVariety
+            ? _openVarieties(label, rows, groupScope: true)
+            : _openClassList(label, rows, _QrAwardLevel.group),
+      );
+    }
+    if (widget.showsByVariety) {
+      return _openVarieties(widget.breed, entries);
+    }
+    return _openClassList(widget.breed, entries);
+  }
+
+  Future<void> _openVarieties(
+    String title,
+    List<Map<String, dynamic>> entries, {
+    bool groupScope = false,
+  }) => _openResultsList(
+    title: title,
+    entries: entries,
+    groupBy: (entry) {
+      final variety = _varietyName(entry);
+      return variety.isEmpty ? '(No Variety Assigned)' : variety;
+    },
+    judgeScopeLabel: groupScope ? 'Judge for this group' : null,
+    awards: groupScope ? _QrAwardLevel.group : null,
+    onTap: (label, rows) => _openClassList(label, rows, _QrAwardLevel.variety),
+  );
+
+  Future<void> _openClassList(
+    String title,
+    List<Map<String, dynamic>> entries, [
+    _QrAwardLevel? level,
+  ]) => _openResultsList(
+    title: title,
+    entries: entries,
+    groupBy: _classSexLabelFromEntry,
+    judgeScopeLabel: switch (level) {
+      _QrAwardLevel.group => 'Judge for this group',
+      _QrAwardLevel.variety => 'Judge for this variety',
+      _ => null,
+    },
+    awards: level,
+    onTap: (label, rows) => _openClass(label: label, entries: rows),
+  );
+
   Future<void> _openClass({
     required String label,
     required List<Map<String, dynamic>> entries,
-    required bool showsByGroup,
-    required bool showsByVariety,
   }) async {
+    final judgeIds = _judgeIdsFromEntries(entries);
     await Navigator.push(
       context,
       MaterialPageRoute(
@@ -1242,12 +1230,12 @@ class _QrBreedDrilldownScreenState extends State<_QrBreedDrilldownScreen> {
           isFurOrWoolClass: _isFurOrWoolClass(entries),
           entries: entries,
           judges: widget.judges,
-          onBulkJudgeApply: _applyJudgeAndRefresh,
-          initialJudgeId: _singleJudgeIdFromEntries(entries),
+          onBulkJudgeApply: widget.onBulkJudgeApply,
+          initialJudgeId: judgeIds.length == 1 ? judgeIds.single : null,
           breedClassSystems: widget.breedClassSystems,
           finalAwardMode: widget.finalAwardMode,
-          showsByGroup: showsByGroup,
-          showsByVariety: showsByVariety,
+          showsByGroup: widget.showsByGroup,
+          showsByVariety: widget.showsByVariety,
           writerName: widget.writerName,
           writerPhone: widget.writerPhone,
           isQrEntryMode: true,
@@ -1296,61 +1284,69 @@ class _QrBreedDrilldownScreenState extends State<_QrBreedDrilldownScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Card(
-            elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(24),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    widget.showName,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 22,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '${widget.sectionLabel} • ${widget.breed}',
-                    style: const TextStyle(
-                      color: Colors.black54,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      _pill('$completedCount/${_entries.length} entered'),
-                      _pill(_statusLabel(_entries)),
-                      _pill('$exhibitorCount exhibitors'),
-                      _pill(_judgeSummary(_entries)),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  _judgeDropdown(
-                    labelText: 'Judge for this breed',
-                    entries: _entries,
-                    keyPrefix: 'breed-judge-${widget.breed}',
-                  ),
-                  if (_msg != null) ...[
-                    const SizedBox(height: 12),
+          AppTheme.surfaceTextScope(
+            context,
+            child: Card(
+              elevation: 0,
+              color: AppColors.surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                     Text(
-                      _msg!,
-                      style: TextStyle(
-                        color: _msg == 'Judge updated.'
-                            ? Colors.green
-                            : Colors.red,
-                        fontWeight: FontWeight.w700,
+                      widget.showName,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 22,
                       ),
                     ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '${widget.sectionLabel} • ${widget.breed}',
+                      style: const TextStyle(
+                        color: Colors.black54,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        _pill('$completedCount/${_entries.length} entered'),
+                        _pill(_statusLabel(_entries)),
+                        _pill('$exhibitorCount exhibitors'),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    ResultsJudgePicker(
+                      label: widget.judgeScopeLabel,
+                      entries: _entries,
+                      judges: widget.judges,
+                      onApply: (judgeId) async {
+                        try {
+                          await widget.onBulkJudgeApply(_entries, judgeId);
+                        } finally {
+                          if (mounted) setState(() {});
+                        }
+                      },
+                    ),
+                    if (_msg != null) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        _msg!,
+                        style: TextStyle(
+                          color: AppColors.danger,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),

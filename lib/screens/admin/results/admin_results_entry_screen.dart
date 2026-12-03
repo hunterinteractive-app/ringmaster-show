@@ -27,9 +27,72 @@ import 'package:ringmaster_show/screens/admin/admin_entry_management_screen.dart
     show showAdminEntryEditSheet;
 
 import '../print_packs/control_sheet_labels.dart';
+import 'results_judge_picker.dart';
 import 'control_sheet_scan_dialog.dart';
 
 SupabaseClient get supabase => ringMasterClient;
+
+Future<void> _saveResultsJudge({
+  required String showId,
+  required List<Map<String, dynamic>> entries,
+  required String? judgeId,
+}) async {
+  final entriesById = {
+    for (final entry in entries)
+      if (resultsEntryId(entry).isNotEmpty) resultsEntryId(entry): entry,
+  };
+  if (entriesById.isEmpty) throw StateError('No entries found to update.');
+
+  await ShowLockService.assertShowUnlocked(showId);
+  final ids = entriesById.keys.toList();
+  for (var offset = 0; offset < ids.length; offset += 100) {
+    final batch = ids.skip(offset).take(100).toList();
+    final updated = await supabase
+        .from('entries')
+        .update({
+          'judged_by_show_judge_id': judgeId,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        })
+        .eq('show_id', showId)
+        .inFilter('id', batch)
+        .select('id');
+
+    for (final row in updated) {
+      entriesById[row['id']]?['judged_by_show_judge_id'] = judgeId;
+    }
+    if (updated.length != batch.length) {
+      throw StateError('Some entries could not be updated.');
+    }
+  }
+}
+
+Widget _staffResultsJudgePicker({
+  required String showId,
+  required List<Map<String, dynamic>> entries,
+  required List<Map<String, dynamic>> judges,
+  required bool canEdit,
+  required VoidCallback refresh,
+  String label = 'Judge for this breed',
+  Future<void> Function()? afterSave,
+}) => ResultsJudgePicker(
+  label: label,
+  entries: entries,
+  judges: judges,
+  onApply: canEdit && !AppSession.supportReadOnly
+      ? (judgeId) async {
+          try {
+            await _saveResultsJudge(
+              showId: showId,
+              entries: entries,
+              judgeId: judgeId,
+            );
+            await afterSave?.call();
+          } finally {
+            refresh();
+          }
+        }
+      : null,
+);
 
 const String kDefaultFinalAwardMode = 'four_six_bis';
 
@@ -37,19 +100,6 @@ const _resultSurfaceDropdownStyle = TextStyle(
   color: AppColors.text,
   fontWeight: FontWeight.w700,
 );
-
-List<Widget> _judgeSelectedItems(List<Map<String, dynamic>> judges) {
-  return [
-    const Text('(Not set)', style: _resultSurfaceDropdownStyle),
-    ...judges.map(
-      (j) => Text(
-        (j['name'] ?? '').toString(),
-        style: _resultSurfaceDropdownStyle,
-        overflow: TextOverflow.ellipsis,
-      ),
-    ),
-  ];
-}
 
 const List<String> kBestAgeAwardCodes = [
   'Best Junior',
@@ -3302,6 +3352,8 @@ class _AdminResultsEntryScreenState extends State<AdminResultsEntryScreen> {
                                           judges: _judges,
                                           breedClassSystems: _breedClassSystems,
                                           finalAwardMode: _finalAwardMode,
+                                          judgeScopeLabel:
+                                              'Judge for this breed',
                                           showsByGroup: false,
                                           showsByVariety: false,
                                           isQrEntryMode: widget.isQrEntryMode,
@@ -3365,8 +3417,6 @@ class _ResultsGroupScreen extends StatefulWidget {
 class _ResultsGroupScreenState extends State<_ResultsGroupScreen> {
   late List<Map<String, dynamic>> _entries;
   late List<_ValidationIssue> _validationIssues;
-  String? _msg;
-  bool _savingJudge = false;
 
   @override
   void initState() {
@@ -3480,16 +3530,6 @@ class _ResultsGroupScreenState extends State<_ResultsGroupScreen> {
     await widget.fixValidationIssue(issue);
   }
 
-  String? _singleJudgeId(List<Map<String, dynamic>> entries) {
-    final ids = entries
-        .map((e) => (e['judged_by_show_judge_id'] ?? '').toString().trim())
-        .where((x) => x.isNotEmpty)
-        .toSet();
-
-    if (ids.length == 1) return ids.first;
-    return null;
-  }
-
   Future<void> _reloadEntries() async {
     final ids = _entries
         .map((e) => (e['entry_id'] ?? e['id'] ?? '').toString().trim())
@@ -3570,70 +3610,6 @@ class _ResultsGroupScreenState extends State<_ResultsGroupScreen> {
         refreshedEntries: refreshed,
       );
     });
-  }
-
-  Future<void> _applyJudgeToEntries(
-    List<Map<String, dynamic>> entries,
-    String? judgeId,
-  ) async {
-    setState(() {
-      _savingJudge = true;
-      _msg = null;
-    });
-
-    try {
-      final ids = entries
-          .map((e) => (e['entry_id'] ?? e['id'] ?? '').toString().trim())
-          .where((x) => x.isNotEmpty)
-          .toSet()
-          .toList();
-
-      if (ids.isEmpty) {
-        if (!mounted) return;
-        setState(() {
-          _savingJudge = false;
-          _msg = 'No entries found to update.';
-        });
-        return;
-      }
-
-      if (!widget.isQrEntryMode) {
-        await ShowLockService.assertShowUnlocked(widget.showId);
-      }
-
-      final normalizedJudgeId = (judgeId == null || judgeId.trim().isEmpty)
-          ? null
-          : judgeId.trim();
-
-      for (var i = 0; i < ids.length; i += 100) {
-        final chunk = ids.skip(i).take(100).toList();
-
-        await supabase
-            .from('entries')
-            .update({
-              'judged_by_show_judge_id': normalizedJudgeId,
-              'updated_at': DateTime.now().toUtc().toIso8601String(),
-            })
-            .inFilter('id', chunk);
-      }
-
-      await _reloadEntries();
-      await _refreshValidation();
-
-      if (!mounted) return;
-
-      setState(() {
-        _savingJudge = false;
-        _msg = 'Judge updated.';
-      });
-    } catch (e) {
-      if (!mounted) return;
-
-      setState(() {
-        _savingJudge = false;
-        _msg = 'Judge update failed: $e';
-      });
-    }
   }
 
   @override
@@ -3742,39 +3718,15 @@ class _ResultsGroupScreenState extends State<_ResultsGroupScreen> {
                           ),
                           const SizedBox(height: 14),
                         ],
-                        DropdownButtonFormField<String>(
-                          initialValue: _singleJudgeId(_entries),
-                          style: const TextStyle(
-                            color: AppColors.text,
-                            fontWeight: FontWeight.w700,
-                          ),
-                          dropdownColor: AppColors.surface,
-                          iconEnabledColor: AppColors.text,
-                          decoration: const InputDecoration(
-                            labelText: 'Judge for this breed',
-                          ),
-                          items: [
-                            const DropdownMenuItem<String>(
-                              value: '',
-                              child: Text('(Not set)'),
-                            ),
-                            ...widget.judges.map(
-                              (j) => DropdownMenuItem<String>(
-                                value: (j['id'] ?? '').toString(),
-                                child: Text((j['name'] ?? '').toString()),
-                              ),
-                            ),
-                          ],
-                          selectedItemBuilder: (context) =>
-                              _judgeSelectedItems(widget.judges),
-                          onChanged: _savingJudge
-                              ? null
-                              : (v) {
-                                  _applyJudgeToEntries(
-                                    _entries,
-                                    (v == null || v.isEmpty) ? null : v,
-                                  );
-                                },
+                        _staffResultsJudgePicker(
+                          showId: widget.showId,
+                          entries: _entries,
+                          judges: widget.judges,
+                          canEdit: widget.canEditEntries,
+                          afterSave: _refreshValidation,
+                          refresh: () {
+                            if (mounted) setState(() {});
+                          },
                         ),
                         if (AppSession.supportReadOnly)
                           Padding(
@@ -3806,24 +3758,6 @@ class _ResultsGroupScreenState extends State<_ResultsGroupScreen> {
                               ),
                             ),
                           ),
-                        if (_msg != null) ...[
-                          const SizedBox(height: 12),
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: Semantics(
-                              liveRegion: true,
-                              child: Text(
-                                _msg!,
-                                style: TextStyle(
-                                  color: _msg == 'Judge updated.'
-                                      ? AppColors.success
-                                      : AppColors.danger,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
                       ],
                     ),
                   ),
@@ -3932,6 +3866,9 @@ class _ResultsGroupScreenState extends State<_ResultsGroupScreen> {
                                 breed: widget.breed,
                                 variety: '',
                                 contextLabel: groupName,
+                                judgeScopeLabel: groupName == 'Fur / Wool'
+                                    ? 'Judge for Fur / Wool'
+                                    : 'Judge for this group',
                                 entries: groupEntries,
                                 judges: widget.judges,
                                 breedClassSystems: widget.breedClassSystems,
@@ -3993,8 +3930,6 @@ class _ResultsVarietyScreen extends StatefulWidget {
 
 class _ResultsVarietyScreenState extends State<_ResultsVarietyScreen> {
   late List<Map<String, dynamic>> _entries;
-  String? _msg;
-  bool _savingJudge = false;
 
   @override
   void initState() {
@@ -4086,16 +4021,6 @@ class _ResultsVarietyScreenState extends State<_ResultsVarietyScreen> {
     return _resultScopeStatusColor(context, _completionFor(entries).status);
   }
 
-  String? _singleJudgeId(List<Map<String, dynamic>> entries) {
-    final ids = entries
-        .map((e) => (e['judged_by_show_judge_id'] ?? '').toString().trim())
-        .where((x) => x.isNotEmpty)
-        .toSet();
-
-    if (ids.length == 1) return ids.first;
-    return null;
-  }
-
   Future<void> _reloadEntries() async {
     final ids = _entries
         .map((e) => (e['entry_id'] ?? e['id'] ?? '').toString().trim())
@@ -4171,76 +4096,6 @@ class _ResultsVarietyScreenState extends State<_ResultsVarietyScreen> {
     });
   }
 
-  Future<void> _applyJudgeToEntries(
-    List<Map<String, dynamic>> entries,
-    String? judgeId,
-  ) async {
-    setState(() {
-      _savingJudge = true;
-      _msg = null;
-    });
-
-    try {
-      final ids = entries
-          .map((e) => (e['entry_id'] ?? e['id'] ?? '').toString().trim())
-          .where((x) => x.isNotEmpty)
-          .toSet()
-          .toList();
-
-      if (ids.isEmpty) {
-        if (!mounted) return;
-        setState(() {
-          _savingJudge = false;
-          _msg = 'No entries found to update.';
-        });
-        return;
-      }
-
-      if (!widget.isQrEntryMode) {
-        await ShowLockService.assertShowUnlocked(widget.showId);
-      }
-
-      final normalizedJudgeId = (judgeId == null || judgeId.trim().isEmpty)
-          ? null
-          : judgeId.trim();
-
-      for (var i = 0; i < ids.length; i += 100) {
-        final chunk = ids.skip(i).take(100).toList();
-
-        await supabase
-            .from('entries')
-            .update({
-              'judged_by_show_judge_id': normalizedJudgeId,
-              'updated_at': DateTime.now().toUtc().toIso8601String(),
-            })
-            .inFilter('id', chunk);
-      }
-
-      for (final e in _entries) {
-        final id = (e['entry_id'] ?? e['id'] ?? '').toString().trim();
-        if (ids.contains(id)) {
-          e['judged_by_show_judge_id'] = normalizedJudgeId;
-        }
-      }
-
-      await _reloadEntries();
-
-      if (!mounted) return;
-
-      setState(() {
-        _savingJudge = false;
-        _msg = 'Judge updated.';
-      });
-    } catch (e) {
-      if (!mounted) return;
-
-      setState(() {
-        _savingJudge = false;
-        _msg = 'Judge update failed: $e';
-      });
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final grouped = _groupByVariety();
@@ -4303,24 +4158,19 @@ class _ResultsVarietyScreenState extends State<_ResultsVarietyScreen> {
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ),
-                        if (_msg != null) ...[
-                          const SizedBox(height: 12),
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: Semantics(
-                              liveRegion: true,
-                              child: Text(
-                                _msg!,
-                                style: TextStyle(
-                                  color: _msg == 'Judge updated.'
-                                      ? AppColors.success
-                                      : AppColors.danger,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
+                        const SizedBox(height: 14),
+                        _staffResultsJudgePicker(
+                          showId: widget.showId,
+                          entries: _entries,
+                          judges: widget.judges,
+                          canEdit: widget.canEditEntries,
+                          label: widget.parentGroupLabel == null
+                              ? 'Judge for this breed'
+                              : 'Judge for this group',
+                          refresh: () {
+                            if (mounted) setState(() {});
+                          },
+                        ),
                       ],
                     ),
                   ),
@@ -4407,7 +4257,11 @@ class _ResultsVarietyScreenState extends State<_ResultsVarietyScreen> {
                                     contextLabel:
                                         _isFurEntry(varietyEntries.first)
                                         ? 'Fur / Wool'
-                                        : (widget.parentGroupLabel ?? variety),
+                                        : variety,
+                                    judgeScopeLabel:
+                                        _isFurEntry(varietyEntries.first)
+                                        ? 'Judge for Fur / Wool'
+                                        : 'Judge for this variety',
                                     entries: varietyEntries,
                                     judges: widget.judges,
                                     breedClassSystems: widget.breedClassSystems,
@@ -4454,55 +4308,6 @@ class _ResultsVarietyScreenState extends State<_ResultsVarietyScreen> {
                               await _reloadEntries();
                             },
                           ),
-                          const SizedBox(height: 10),
-                          AppTheme.surfaceTextScope(
-                            context,
-                            child: DropdownButtonFormField<String>(
-                              key: ValueKey(
-                                'variety-judge-$variety-${_singleJudgeId(varietyEntries) ?? 'mixed'}',
-                              ),
-                              initialValue: _singleJudgeId(varietyEntries),
-                              style: const TextStyle(
-                                color: AppColors.text,
-                                fontWeight: FontWeight.w700,
-                              ),
-                              dropdownColor: AppColors.surface,
-                              iconEnabledColor: AppColors.text,
-                              decoration: InputDecoration(
-                                labelText: 'Judge for this variety',
-                                labelStyle: const TextStyle(
-                                  color: AppColors.text,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                                floatingLabelStyle: const TextStyle(
-                                  color: AppColors.text,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              items: [
-                                const DropdownMenuItem<String>(
-                                  value: '',
-                                  child: Text('(Not set)'),
-                                ),
-                                ...widget.judges.map(
-                                  (j) => DropdownMenuItem<String>(
-                                    value: (j['id'] ?? '').toString(),
-                                    child: Text((j['name'] ?? '').toString()),
-                                  ),
-                                ),
-                              ],
-                              selectedItemBuilder: (context) =>
-                                  _judgeSelectedItems(widget.judges),
-                              onChanged: _savingJudge
-                                  ? null
-                                  : (v) {
-                                      _applyJudgeToEntries(
-                                        varietyEntries,
-                                        (v == null || v.isEmpty) ? null : v,
-                                      );
-                                    },
-                            ),
-                          ),
                         ],
                       ),
                     ),
@@ -4528,6 +4333,7 @@ class _ResultsClassSexScreen extends StatefulWidget {
   final List<Map<String, dynamic>> judges;
   final Map<String, String> breedClassSystems;
   final String finalAwardMode;
+  final String judgeScopeLabel;
   final bool showsByGroup;
   final bool showsByVariety;
   final bool isQrEntryMode;
@@ -4544,6 +4350,7 @@ class _ResultsClassSexScreen extends StatefulWidget {
     required this.judges,
     required this.breedClassSystems,
     required this.finalAwardMode,
+    required this.judgeScopeLabel,
     required this.showsByGroup,
     required this.showsByVariety,
     required this.isQrEntryMode,
@@ -4556,8 +4363,6 @@ class _ResultsClassSexScreen extends StatefulWidget {
 
 class _ResultsClassSexScreenState extends State<_ResultsClassSexScreen> {
   late List<Map<String, dynamic>> _entries;
-  String? _msg;
-  bool _savingJudge = false;
 
   @override
   void initState() {
@@ -4674,7 +4479,11 @@ class _ResultsClassSexScreenState extends State<_ResultsClassSexScreen> {
           isFurOrWoolClass: classEntries.any(_isFurEntry),
           entries: classEntries,
           judges: widget.judges,
-          onBulkJudgeApply: _applyJudgeToEntries,
+          onBulkJudgeApply: (entries, judgeId) => _saveResultsJudge(
+            showId: widget.showId,
+            entries: entries,
+            judgeId: judgeId,
+          ),
           initialJudgeId: _singleJudgeId(classEntries),
           breedClassSystems: widget.breedClassSystems,
           finalAwardMode: widget.finalAwardMode,
@@ -4915,77 +4724,6 @@ class _ResultsClassSexScreenState extends State<_ResultsClassSexScreen> {
     });
   }
 
-  Future<void> _applyJudgeToEntries(
-    List<Map<String, dynamic>> entries,
-    String? judgeId,
-  ) async {
-    setState(() {
-      _savingJudge = true;
-      _msg = null;
-    });
-
-    try {
-      final ids = entries
-          .map((e) => (e['entry_id'] ?? e['id'] ?? '').toString().trim())
-          .where((x) => x.isNotEmpty)
-          .toSet()
-          .toList();
-
-      if (ids.isEmpty) {
-        if (!mounted) return;
-        setState(() {
-          _savingJudge = false;
-          _msg = 'No entries found to update.';
-        });
-        return;
-      }
-
-      if (!widget.isQrEntryMode) {
-        await ShowLockService.assertShowUnlocked(widget.showId);
-      }
-
-      final normalizedJudgeId = (judgeId == null || judgeId.trim().isEmpty)
-          ? null
-          : judgeId.trim();
-
-      for (var i = 0; i < ids.length; i += 100) {
-        final chunk = ids.skip(i).take(100).toList();
-
-        await supabase
-            .from('entries')
-            .update({
-              'judged_by_show_judge_id': normalizedJudgeId,
-              'updated_at': DateTime.now().toUtc().toIso8601String(),
-            })
-            .inFilter('id', chunk);
-      }
-
-      // Immediate local update so child screens/modals inherit it right away.
-      for (final e in _entries) {
-        final id = (e['entry_id'] ?? e['id'] ?? '').toString().trim();
-        if (ids.contains(id)) {
-          e['judged_by_show_judge_id'] = normalizedJudgeId;
-        }
-      }
-
-      await _reloadEntries();
-
-      if (!mounted) return;
-
-      setState(() {
-        _savingJudge = false;
-        _msg = 'Judge updated.';
-      });
-    } catch (e) {
-      if (!mounted) return;
-
-      setState(() {
-        _savingJudge = false;
-        _msg = 'Judge update failed: $e';
-      });
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final grouped = _groupByClassSex();
@@ -5032,59 +4770,16 @@ class _ResultsClassSexScreenState extends State<_ResultsClassSexScreen> {
                         ),
 
                         const SizedBox(height: 14),
-
-                        DropdownButtonFormField<String>(
-                          initialValue: _singleJudgeId(_entries),
-                          style: const TextStyle(
-                            color: AppColors.text,
-                            fontWeight: FontWeight.w700,
-                          ),
-                          dropdownColor: AppColors.surface,
-                          iconEnabledColor: AppColors.text,
-                          decoration: const InputDecoration(
-                            labelText: 'Judge for this class',
-                          ),
-                          items: [
-                            const DropdownMenuItem<String>(
-                              value: '',
-                              child: Text('(Not set)'),
-                            ),
-                            ...widget.judges.map(
-                              (j) => DropdownMenuItem<String>(
-                                value: (j['id'] ?? '').toString(),
-                                child: Text((j['name'] ?? '').toString()),
-                              ),
-                            ),
-                          ],
-                          selectedItemBuilder: (context) =>
-                              _judgeSelectedItems(widget.judges),
-                          onChanged: _savingJudge
-                              ? null
-                              : (v) {
-                                  _applyJudgeToEntries(
-                                    _entries,
-                                    (v == null || v.isEmpty) ? null : v,
-                                  );
-                                },
+                        _staffResultsJudgePicker(
+                          showId: widget.showId,
+                          entries: _entries,
+                          judges: widget.judges,
+                          canEdit: widget.canEditEntries,
+                          label: widget.judgeScopeLabel,
+                          refresh: () {
+                            if (mounted) setState(() {});
+                          },
                         ),
-                        if (_msg != null) ...[
-                          const SizedBox(height: 12),
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: Semantics(
-                              liveRegion: true,
-                              child: Text(
-                                _msg!,
-                                style: TextStyle(
-                                  color: _msg == 'Judge updated.'
-                                      ? AppColors.success
-                                      : AppColors.danger,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
                       ],
                     ),
                   ),
@@ -5198,7 +4893,7 @@ class ResultsAnimalsScreen extends StatefulWidget {
   final Future<void> Function(
     List<Map<String, dynamic>> entries,
     String? judgeId,
-  )
+  )?
   onBulkJudgeApply;
   final Map<String, String> breedClassSystems;
   final String finalAwardMode;
@@ -5229,7 +4924,7 @@ class ResultsAnimalsScreen extends StatefulWidget {
     this.initialJudgeId,
     required this.entries,
     required this.judges,
-    required this.onBulkJudgeApply,
+    this.onBulkJudgeApply,
     required this.breedClassSystems,
     required this.finalAwardMode,
     required this.showsByGroup,
@@ -5250,7 +4945,6 @@ class ResultsAnimalsScreenState extends State<ResultsAnimalsScreen> {
   late List<Map<String, dynamic>> _entries;
   late final List<String> _entryNavigationOrder;
   String? _msg;
-  bool _savingJudge = false;
   String? _currentJudgeId;
   bool _didAutoOpenInitialEntry = false;
 
@@ -6328,34 +6022,19 @@ class ResultsAnimalsScreenState extends State<ResultsAnimalsScreen> {
   }
 
   Future<void> _applyJudgeToClass(String? judgeId) async {
-    setState(() {
-      _savingJudge = true;
-      _msg = null;
-    });
+    final apply = widget.onBulkJudgeApply;
+    if (apply == null) return;
 
     try {
-      await widget.onBulkJudgeApply(_entries, judgeId);
-
-      final normalizedJudgeId = _normalizeJudgeId(judgeId);
-
-      for (final e in _entries) {
-        e['judged_by_show_judge_id'] = normalizedJudgeId;
+      await apply(_entries, judgeId);
+      final normalized = _normalizeJudgeId(judgeId);
+      for (final entry in _entries) {
+        entry['judged_by_show_judge_id'] = normalized;
       }
-
-      _currentJudgeId = normalizedJudgeId;
-
+      _currentJudgeId = normalized;
       await _reloadAll();
-      if (!mounted) return;
-      setState(() {
-        _savingJudge = false;
-        _msg = 'Judge updated.';
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _savingJudge = false;
-        _msg = 'Judge update failed: $e';
-      });
+    } finally {
+      if (mounted) setState(() {});
     }
   }
 
@@ -6480,40 +6159,20 @@ class ResultsAnimalsScreenState extends State<ResultsAnimalsScreen> {
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ),
-                        const SizedBox(height: 14),
-                        DropdownButtonFormField<String>(
-                          initialValue: _currentJudgeId,
-                          style: const TextStyle(
-                            color: AppColors.text,
-                            fontWeight: FontWeight.w700,
+                        if (widget.onBulkJudgeApply != null) ...[
+                          const SizedBox(height: 14),
+                          ResultsJudgePicker(
+                            label: 'Judge for this class and sex',
+                            entries: _entries,
+                            judges: widget.judges,
+                            onApply:
+                                (widget.canEditEntries ||
+                                        widget.isQrEntryMode) &&
+                                    !AppSession.supportReadOnly
+                                ? _applyJudgeToClass
+                                : null,
                           ),
-                          dropdownColor: AppColors.surface,
-                          iconEnabledColor: AppColors.text,
-                          decoration: const InputDecoration(
-                            labelText: 'Judge for this class',
-                          ),
-                          items: [
-                            const DropdownMenuItem<String>(
-                              value: '',
-                              child: Text('(Not set)'),
-                            ),
-                            ...widget.judges.map(
-                              (j) => DropdownMenuItem<String>(
-                                value: (j['id'] ?? '').toString(),
-                                child: Text((j['name'] ?? '').toString()),
-                              ),
-                            ),
-                          ],
-                          selectedItemBuilder: (context) =>
-                              _judgeSelectedItems(widget.judges),
-                          onChanged: _savingJudge
-                              ? null
-                              : (v) {
-                                  _applyJudgeToClass(
-                                    (v == null || v.isEmpty) ? null : v,
-                                  );
-                                },
-                        ),
+                        ],
                         const SizedBox(height: 14),
                         Align(
                           alignment: Alignment.centerLeft,
@@ -6538,9 +6197,7 @@ class ResultsAnimalsScreenState extends State<ResultsAnimalsScreen> {
                               child: Text(
                                 _msg!,
                                 style: TextStyle(
-                                  color:
-                                      _msg == 'Judge updated.' ||
-                                          _msg == 'Results updated.'
+                                  color: _msg == 'Results updated.'
                                       ? AppColors.success
                                       : AppColors.danger,
                                   fontWeight: FontWeight.w600,
