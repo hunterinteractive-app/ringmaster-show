@@ -7,6 +7,19 @@ import {
   retrieveSquarePaymentForAttempt,
 } from "../_shared/square_payment_reconciler.ts";
 
+const attemptFields =
+  "id,cart_id,provider,attempt_status,failure_code,failure_message,provider_payment_id,metadata";
+const pendingStatuses = ["created", "pending", "processing"];
+
+function isSubmittedPaidCart(cart: {
+  status: unknown;
+  payment_status: unknown;
+  completed_payment_session_id: unknown;
+}): boolean {
+  return cart.status === "submitted" && cart.payment_status === "paid" &&
+    cart.completed_payment_session_id != null;
+}
+
 Deno.serve(async (request: Request) => {
   const options = handleOptions(request);
   if (options) return options;
@@ -41,9 +54,7 @@ Deno.serve(async (request: Request) => {
     await assertHouseholdAccess(actorClient, String(cart.user_id));
     let { data: attempt, error: attemptError } = await admin
       .from("show_payment_sessions")
-      .select(
-        "id,cart_id,provider,attempt_status,failure_message,provider_payment_id,metadata",
-      )
+      .select(attemptFields)
       .eq("id", paymentSessionId)
       .eq("cart_id", cartId)
       .eq("provider", "square")
@@ -54,9 +65,8 @@ Deno.serve(async (request: Request) => {
     let reconciliationAttempted = false;
     if (
       body.reconcile_if_pending === true &&
-      ["created", "pending", "processing"].includes(
-        String(attempt.attempt_status),
-      )
+      !isSubmittedPaidCart(cart) &&
+      pendingStatuses.includes(String(attempt.attempt_status))
     ) {
       reconciliationAttempted = true;
       try {
@@ -85,9 +95,7 @@ Deno.serve(async (request: Request) => {
             .eq("id", cartId).maybeSingle());
           ({ data: attempt, error: attemptError } = await admin
             .from("show_payment_sessions")
-            .select(
-              "id,cart_id,provider,attempt_status,failure_message,provider_payment_id,metadata",
-            )
+            .select(attemptFields)
             .eq("id", paymentSessionId).eq("cart_id", cartId)
             .eq("provider", "square").maybeSingle());
           if (cartError || attemptError || !cart || !attempt) {
@@ -114,18 +122,22 @@ Deno.serve(async (request: Request) => {
       ? currentAttempt.metadata as Record<string, unknown>
       : {};
     const status = String(currentAttempt.attempt_status);
+    const finalized = isSubmittedPaidCart(currentCart);
+    // Older webhook versions marked the checkout failed when only a single
+    // tender failed. A return to one of those orders must not invite repayment.
+    const needsReview = ["square_failed", "square_canceled"].includes(
+      String(currentAttempt.failure_code),
+    );
     return jsonResponse({
       payment_session_id: currentAttempt.id,
       show_id: currentCart.show_id,
       show_name: String(show?.name ?? "Show"),
       status,
       reconciliation_attempted: reconciliationAttempted,
-      finalized: status === "finalized" &&
-        currentCart.completed_payment_session_id === currentAttempt.id,
-      pending: ["created", "pending", "processing"].includes(status),
-      terminal: ["failed", "cancelled", "expired", "superseded"].includes(
-        status,
-      ),
+      finalized,
+      pending: !finalized && pendingStatuses.includes(status),
+      terminal: !finalized && !needsReview &&
+        ["failed", "cancelled", "expired", "superseded"].includes(status),
       failure_message: status === "failed" || status === "cancelled"
         ? String(currentAttempt.failure_message ?? "")
         : null,

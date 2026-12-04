@@ -16,6 +16,7 @@ import {
   SquareRequestError,
 } from "../_shared/square.ts";
 import { loadSquareAuthorization } from "../_shared/square_credentials.ts";
+import { cancelUnpaidSquareLink } from "../_shared/square_checkout_cancellation.ts";
 
 type RequestBody = { cart_id?: string; client_attempt_key?: string };
 type ActiveAttempt = {
@@ -286,45 +287,15 @@ async function retireHostedCheckout(
   active: ActiveAttempt,
   accessToken: string,
 ): Promise<void> {
-  let deactivated = false;
-  if (active.provider_order_id) {
-    const orderData = await squareRequest(
-      `/v2/orders/${encodeURIComponent(active.provider_order_id)}`,
-      accessToken,
-    );
-    const order = requireObject(orderData.order, "Square order");
-    if (
-      String(order.state ?? "") === "COMPLETED" ||
-      (Array.isArray(order.tenders) && order.tenders.length > 0)
-    ) {
-      throw new Error(
-        "The previous Square checkout is already processing. Refresh its status before trying again.",
-      );
-    }
-  }
-  if (active.provider_session_id) {
-    try {
-      await squareRequest(
-        `/v2/online-checkout/payment-links/${
-          encodeURIComponent(active.provider_session_id)
-        }`,
-        accessToken,
-        { method: "DELETE" },
-      );
-      deactivated = true;
-    } catch (error) {
-      if (
-        !(error instanceof SquareRequestError && error.code === "NOT_FOUND")
-      ) {
-        throw error;
-      }
-      deactivated = true;
-    }
-  }
+  await cancelUnpaidSquareLink(
+    active.provider_order_id ?? "",
+    active.provider_session_id ?? "",
+    accessToken,
+  );
   await supersedeProviderCheckout(serviceClient(), {
     paymentSessionId: active.id,
     provider: "square",
-    linkDeactivated: deactivated,
+    linkDeactivated: true,
   });
 }
 

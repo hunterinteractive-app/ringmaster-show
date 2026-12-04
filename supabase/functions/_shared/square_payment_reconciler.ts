@@ -1,10 +1,6 @@
 import { SupabaseClient } from "npm:@supabase/supabase-js@2";
 
-import {
-  finalizePaidCart,
-  markPaymentAttemptTerminal,
-  setProviderPaymentState,
-} from "./payment.ts";
+import { finalizePaidCart, setProviderPaymentState } from "./payment.ts";
 import { squareGet } from "./square.ts";
 import { loadSquareAuthorization } from "./square_credentials.ts";
 import type { SquareAuthorization } from "./square_credentials.ts";
@@ -158,6 +154,9 @@ export async function reconcileSquarePayment(
   },
 ): Promise<SquareReconciliationResult> {
   const { attempt, payment } = args;
+  if (attempt.provider !== "square" || !attempt.provider_order_id) {
+    throw new Error("Payment session is not a valid Square attempt.");
+  }
   if (
     ["failed", "cancelled", "expired", "superseded"].includes(
       attempt.attempt_status,
@@ -165,69 +164,55 @@ export async function reconcileSquarePayment(
   ) {
     throw new Error("Square payment attempt is terminal.");
   }
+  const providerPaymentId = requiredText(payment.id, "Square payment ID");
+  const paymentStatus = String(payment.status ?? "").toUpperCase();
+  const result = {
+    paymentSessionId: attempt.id,
+    cartId: attempt.cart_id,
+    providerOrderId: attempt.provider_order_id,
+    providerPaymentId,
+    paymentStatus,
+  };
+  // Square may retry the same hosted order with another Payment ID. Only
+  // bind the ID when Square confirms capture. A failed or canceled tender
+  // does not close the payment link or release the cart for another checkout.
+  if (paymentStatus !== "COMPLETED") {
+    if (args.requireCompleted) {
+      throw new Error("Square payment is not completed.");
+    }
+    return {
+      ...result,
+      processed: false,
+      finalized: false,
+      alreadyFinalized: false,
+    };
+  }
+
   const authorization = args.authorization ?? await loadSquareAuthorization(
     client,
     attempt.show_id,
     { requireReady: false },
   );
-  validateSquarePayment(
-    payment,
-    attempt,
-    authorization,
-    args.requireCompleted === true,
-  );
-  const providerPaymentId = requiredText(payment.id, "Square payment ID");
-  const paymentStatus = String(payment.status ?? "").toUpperCase();
-
-  let processed = true;
-  let finalized = false;
-  let alreadyFinalized = false;
-  if (paymentStatus === "COMPLETED") {
-    await setProviderPaymentState(client, {
-      paymentSessionId: attempt.id,
-      provider: "square",
-      providerPaymentId,
-      providerStatus: "COMPLETED",
-    });
-    const result = await finalizePaidCart(client, {
-      cartId: attempt.cart_id,
-      paymentSessionId: attempt.id,
-      provider: "square",
-      providerPaymentId,
-      amountCents: attempt.expected_amount_cents,
-      currency: attempt.expected_currency,
-    });
-    finalized = result.finalized === true;
-    alreadyFinalized = result.already_finalized === true;
-  } else if (paymentStatus === "PENDING" || paymentStatus === "APPROVED") {
-    await setProviderPaymentState(client, {
-      paymentSessionId: attempt.id,
-      provider: "square",
-      providerPaymentId,
-      providerStatus: paymentStatus,
-    });
-  } else if (paymentStatus === "FAILED" || paymentStatus === "CANCELED") {
-    await markPaymentAttemptTerminal(client, {
-      paymentSessionId: attempt.id,
-      provider: "square",
-      status: paymentStatus === "FAILED" ? "failed" : "cancelled",
-      failureCode: `square_${paymentStatus.toLowerCase()}`,
-      failureMessage: `Square payment ${paymentStatus.toLowerCase()}.`,
-      providerPaymentId,
-    });
-  } else {
-    processed = false;
-  }
-
-  return {
+  validateSquarePayment(payment, attempt, authorization, true);
+  await setProviderPaymentState(client, {
     paymentSessionId: attempt.id,
-    cartId: attempt.cart_id,
-    providerOrderId: attempt.provider_order_id!,
+    provider: "square",
     providerPaymentId,
-    paymentStatus,
-    processed,
-    finalized,
-    alreadyFinalized,
+    providerStatus: "COMPLETED",
+  });
+  const finalized = await finalizePaidCart(client, {
+    cartId: attempt.cart_id,
+    paymentSessionId: attempt.id,
+    provider: "square",
+    providerPaymentId,
+    amountCents: attempt.expected_amount_cents,
+    currency: attempt.expected_currency,
+  });
+  return {
+    ...result,
+    processed: true,
+    finalized: finalized.finalized === true,
+    alreadyFinalized: finalized.already_finalized === true,
   };
 }
 

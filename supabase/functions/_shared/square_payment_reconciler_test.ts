@@ -1,5 +1,8 @@
 import type { SquareAuthorization } from "./square_credentials.ts";
-import { validateSquarePayment } from "./square_payment_reconciler.ts";
+import {
+  reconcileSquarePayment,
+  validateSquarePayment,
+} from "./square_payment_reconciler.ts";
 import type { SquarePaymentAttempt } from "./square_payment_reconciler.ts";
 
 const attempt: SquarePaymentAttempt = {
@@ -35,6 +38,41 @@ const payment: Record<string, unknown> = {
   merchant_id: "MLSYDRF5M517Q",
   location_id: "LBYVFYDST1F6C",
 };
+
+Deno.test("a failed tender leaves the hosted checkout available for the successful retry", async () => {
+  const calls: { name: string; args: Record<string, unknown> }[] = [];
+  const client = {
+    rpc(name: string, args: Record<string, unknown>) {
+      calls.push({ name, args });
+      return Promise.resolve({ data: { finalized: true }, error: null });
+    },
+  } as unknown as Parameters<typeof reconcileSquarePayment>[0];
+
+  const retryableTender = { ...payment, id: "previous-payment" };
+  for (const status of ["PENDING", "APPROVED", "FAILED", "CANCELED"]) {
+    const result = await reconcileSquarePayment(client, {
+      attempt,
+      payment: { ...retryableTender, status },
+      authorization,
+    });
+    assertEquals(result.finalized, false);
+    assertEquals(result.processed, false);
+  }
+  assertEquals(calls.length, 0);
+
+  const completed = await reconcileSquarePayment(client, {
+    attempt,
+    payment,
+    authorization,
+  });
+  assertEquals(completed.finalized, true);
+  assertEquals(calls.length, 2);
+  assertEquals(calls[0].name, "set_provider_payment_state");
+  assertEquals(calls[0].args.p_provider_payment_id, payment.id);
+  assertEquals(calls[1].name, "finalize_entry_cart_paid");
+  assertEquals(calls[1].args.p_payment_session_id, attempt.id);
+  assertEquals(calls[1].args.p_provider_payment_id, payment.id);
+});
 
 Deno.test("reported completed Square sandbox payment matches its exact attempt", () => {
   validateSquarePayment(payment, attempt, authorization, true);

@@ -35,6 +35,7 @@ import 'show_addons_screen.dart';
 
 import 'enter_show_screen.dart';
 import 'my_entries_screen.dart';
+import 'square_payment_return_screen.dart';
 
 SupabaseClient get supabase => ringMasterClient;
 
@@ -741,6 +742,7 @@ class _CartScreenState extends State<CartScreen> {
 
   bool get _canPayOnline {
     return !_loading &&
+        !_hasActiveSquareCheckout &&
         !_cartBusy &&
         _pricingReady &&
         !_quotePreviewLoading &&
@@ -756,6 +758,9 @@ class _CartScreenState extends State<CartScreen> {
         _selectedOnlineProvider != null &&
         _providerReady(_selectedOnlineProvider!);
   }
+
+  bool get _hasActiveSquareCheckout =>
+      _activePaymentSessionId != null && _cartPaymentProvider == 'square';
 
   Map<String, dynamic> _calculateFeesForItems(
     List<Map<String, dynamic>> items,
@@ -1225,6 +1230,24 @@ class _CartScreenState extends State<CartScreen> {
     }
   }
 
+  void _checkSquareCheckout() {
+    final sessionId = _activePaymentSessionId;
+    if (sessionId == null || !mounted) return;
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(
+        builder: (_) => SquarePaymentReturnScreen(
+          uri: Uri(
+            path: '/square-payment-return',
+            queryParameters: {
+              'cart_id': widget.cartId,
+              'payment_session_id': sessionId,
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
   void _handleStripeReturnIfPresent() {
     if (_handledStripeReturn) return;
     _handledStripeReturn = true;
@@ -1270,6 +1293,10 @@ class _CartScreenState extends State<CartScreen> {
   }
 
   Future<void> _payOnline() async {
+    if (_hasActiveSquareCheckout) {
+      _checkSquareCheckout();
+      return;
+    }
     if (_editing || _cartReviewBlocksCheckout) return;
     if (_breedScopeErrors.isNotEmpty) {
       setState(() => _msg = _breedScopeErrors.first);
@@ -1938,12 +1965,24 @@ class _CartScreenState extends State<CartScreen> {
                             ),
                             const SizedBox(height: 8),
                             Text(
-                              _activePaymentSessionId != null
+                              _hasActiveSquareCheckout
+                                  ? 'Check your Square payment status before paying again. You can cancel an unpaid checkout to edit your cart.'
+                                  : _activePaymentSessionId != null
                                   ? 'An unfinished checkout is holding these items. Cancel the unpaid checkout before removing entries, contests, or add-ons.'
                                   : 'Submitted or paid entries cannot be removed from this cart.',
                             ),
-                            if (_activePaymentSessionId != null &&
-                                _cartPaymentProvider == 'square') ...[
+                            if (_hasActiveSquareCheckout) ...[
+                              const SizedBox(height: 12),
+                              FilledButton(
+                                onPressed:
+                                    _cancellingCheckout ||
+                                        AppSession.supportReadOnly
+                                    ? null
+                                    : _checkSquareCheckout,
+                                child: const Text(
+                                  'Check Square Payment Status',
+                                ),
+                              ),
                               const SizedBox(height: 12),
                               OutlinedButton.icon(
                                 onPressed:
@@ -2468,61 +2507,63 @@ class _CartScreenState extends State<CartScreen> {
                         ),
                       ),
                     ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: freeAddons || _freeCart
-                        ? FilledButton(
-                            onPressed:
-                                _confirming ||
-                                    !_pricingReady ||
-                                    _cartReviewBlocksCheckout ||
-                                    AppSession.supportReadOnly
-                                ? null
-                                : _confirmDayOf,
-                            child: Text(
-                              _confirming
-                                  ? 'Confirming…'
-                                  : 'Confirm Free Registration',
+                if (!_hasActiveSquareCheckout)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: freeAddons || _freeCart
+                          ? FilledButton(
+                              onPressed:
+                                  _confirming ||
+                                      !_pricingReady ||
+                                      _cartReviewBlocksCheckout ||
+                                      AppSession.supportReadOnly
+                                  ? null
+                                  : _confirmDayOf,
+                              child: Text(
+                                _confirming
+                                    ? 'Confirming…'
+                                    : 'Confirm Free Registration',
+                              ),
+                            )
+                          : _selectedPaymentTiming == 'online'
+                          ? FilledButton.icon(
+                              onPressed: _canPayOnline ? _payOnline : null,
+                              icon: const Icon(Icons.credit_card),
+                              label: Text(
+                                _payingOnline
+                                    ? 'Processing…'
+                                    : _quotePreview == null
+                                    ? 'Awaiting online total'
+                                    : _selectedOnlineProvider == 'square'
+                                    ? 'Continue to Secure Square Checkout'
+                                    : 'Pay ${_money(totalDue, currency: currency)} Online',
+                              ),
+                            )
+                          : FilledButton(
+                              onPressed:
+                                  (_confirming ||
+                                      !_pricingReady ||
+                                      _cartReviewBlocksCheckout ||
+                                      AppSession.supportReadOnly ||
+                                      (_items.isNotEmpty &&
+                                          _deadlinePassed()) ||
+                                      !_hasCheckoutItems)
+                                  ? null
+                                  : _confirmDayOf,
+                              child: Text(
+                                _confirming
+                                    ? 'Confirming…'
+                                    : _addons.isNotEmpty
+                                    ? 'Confirm Registration (Pay at Show)'
+                                    : _items.isEmpty
+                                    ? 'Confirm Fee (Pay at Show)'
+                                    : 'Confirm Entries (Pay at Show)',
+                              ),
                             ),
-                          )
-                        : _selectedPaymentTiming == 'online'
-                        ? FilledButton.icon(
-                            onPressed: _canPayOnline ? _payOnline : null,
-                            icon: const Icon(Icons.credit_card),
-                            label: Text(
-                              _payingOnline
-                                  ? 'Processing…'
-                                  : _quotePreview == null
-                                  ? 'Awaiting online total'
-                                  : _selectedOnlineProvider == 'square'
-                                  ? 'Continue to Secure Square Checkout'
-                                  : 'Pay ${_money(totalDue, currency: currency)} Online',
-                            ),
-                          )
-                        : FilledButton(
-                            onPressed:
-                                (_confirming ||
-                                    !_pricingReady ||
-                                    _cartReviewBlocksCheckout ||
-                                    AppSession.supportReadOnly ||
-                                    (_items.isNotEmpty && _deadlinePassed()) ||
-                                    !_hasCheckoutItems)
-                                ? null
-                                : _confirmDayOf,
-                            child: Text(
-                              _confirming
-                                  ? 'Confirming…'
-                                  : _addons.isNotEmpty
-                                  ? 'Confirm Registration (Pay at Show)'
-                                  : _items.isEmpty
-                                  ? 'Confirm Fee (Pay at Show)'
-                                  : 'Confirm Entries (Pay at Show)',
-                            ),
-                          ),
+                    ),
                   ),
-                ),
               ],
             ),
     );

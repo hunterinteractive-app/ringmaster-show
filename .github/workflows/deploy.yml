@@ -58,6 +58,9 @@ jobs:
           flutter test test/show_layout_rollout_test.dart test/submitted_balance_payment_test.dart
           flutter test --platform chrome test/show_layout_navigation_widget_test.dart
 
+      - name: Verify Square payment confirmation
+        run: flutter test --platform chrome test/square_payment_return_test.dart
+
       - name: Verify report email duplicate protection
         run: npx --yes deno@2.9.6 test --config supabase/functions/deno.json --allow-env supabase/functions/send-report-email/handler_test.ts supabase/functions/send-club-report-batch/handler_test.ts
 

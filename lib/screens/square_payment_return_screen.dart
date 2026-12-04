@@ -17,6 +17,9 @@ class SquarePaymentReturnScreen extends StatefulWidget {
 }
 
 class _SquarePaymentReturnScreenState extends State<SquarePaymentReturnScreen> {
+  static const _maxStatusChecks = 16;
+  static const _statusCheckInterval = Duration(seconds: 2);
+
   bool _loading = true;
   bool _navigating = false;
   String? _error;
@@ -45,43 +48,50 @@ class _SquarePaymentReturnScreenState extends State<SquarePaymentReturnScreen> {
       _loading = true;
       _error = null;
     });
-    try {
-      SquarePaymentAttemptStatus? latest;
-      for (var attempt = 0; attempt < 8; attempt++) {
-        latest = await SquareCheckoutService.loadAttemptStatus(
+    SquarePaymentAttemptStatus? latest;
+    for (var attempt = 0; attempt < _maxStatusChecks; attempt++) {
+      try {
+        final status = await SquareCheckoutService.loadAttemptStatus(
           cartId: _cartId,
           paymentSessionId: _paymentSessionId,
-          reconcileIfPending: attempt >= 3,
+          reconcileIfPending: attempt % 3 == 0,
         );
-        if (!latest.pending) break;
-        await Future<void>.delayed(const Duration(seconds: 1));
-        if (!mounted) return;
+        latest = status;
+        if (!status.pending) break;
+      } catch (_) {
+        // A temporary status lookup error does not settle the payment.
       }
       if (!mounted) return;
-      setState(() {
-        _status = latest;
-        _loading = false;
-      });
-      if (latest?.finalized == true) {
-        await Future<void>.delayed(const Duration(milliseconds: 900));
+      if (attempt + 1 < _maxStatusChecks) {
+        await Future<void>.delayed(_statusCheckInterval);
         if (!mounted) return;
-        setState(() => _navigating = true);
-        await Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const MyEntriesScreen()),
-        );
       }
-    } catch (error) {
+    }
+    if (!mounted) return;
+    setState(() {
+      _status = latest;
+      _loading = false;
+      if (latest == null) {
+        _error =
+            'We couldn’t check your payment. Refresh its status before paying again.';
+      } else if (!latest.finalized && !latest.terminal && !latest.pending) {
+        _error =
+            'This payment needs review. Contact support before paying again.';
+      }
+    });
+    if (latest?.finalized == true) {
+      await Future<void>.delayed(const Duration(milliseconds: 900));
       if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _error = 'Unable to confirm the Square payment: $error';
-      });
+      setState(() => _navigating = true);
+      await Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const MyEntriesScreen()),
+      );
     }
   }
 
   void _returnToCart() {
     final status = _status;
-    if (status == null) return;
+    if (status == null || !status.terminal || status.finalized) return;
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
         builder: (_) => CartScreen(
@@ -107,92 +117,99 @@ class _SquarePaymentReturnScreenState extends State<SquarePaymentReturnScreen> {
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 520),
-          child: Card(
-            margin: const EdgeInsets.all(24),
-            child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (_loading || _navigating) ...[
-                    const CircularProgressIndicator(),
-                    const SizedBox(height: 18),
-                    Text(
-                      _navigating
-                          ? 'Payment confirmed. Opening your submitted entries…'
-                          : 'Confirming your Square payment…',
-                      textAlign: TextAlign.center,
-                    ),
-                  ] else if (finalized) ...[
-                    const Icon(
-                      Icons.check_circle,
-                      color: Colors.green,
-                      size: 52,
-                    ),
-                    const SizedBox(height: 12),
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        'Payment confirmed. Your entries were submitted successfully.',
+          child: AppTheme.surfaceTextScope(
+            context,
+            child: Card(
+              margin: const EdgeInsets.all(24),
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_loading || _navigating) ...[
+                      const CircularProgressIndicator(),
+                      const SizedBox(height: 18),
+                      Text(
+                        _navigating
+                            ? 'Payment confirmed. Opening your submitted entries…'
+                            : 'Confirming your Square payment. Wait for confirmation before paying again.',
                         textAlign: TextAlign.center,
                       ),
-                    ),
-                  ] else if (terminal) ...[
-                    Semantics(
-                      liveRegion: true,
-                      child: Icon(
-                        Icons.error_outline,
-                        color: AppColors.danger,
+                    ] else if (finalized) ...[
+                      const Icon(
+                        Icons.check_circle,
+                        color: Colors.green,
                         size: 52,
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        status?.failureMessage ??
-                            'This Square payment was not completed. Your cart remains available.',
+                      const SizedBox(height: 12),
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          'Payment confirmed. Your entries were submitted successfully.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ] else if (terminal) ...[
+                      Semantics(
+                        liveRegion: true,
+                        child: Icon(
+                          Icons.error_outline,
+                          color: AppColors.danger,
+                          size: 52,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          status?.failureMessage ??
+                              'This Square payment was not completed. Your cart remains available.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      FilledButton(
+                        onPressed: _returnToCart,
+                        child: const Text('Return to Cart'),
+                      ),
+                    ] else if (_error != null) ...[
+                      Semantics(
+                        liveRegion: true,
+                        child: Icon(
+                          Icons.error_outline,
+                          color: AppColors.danger,
+                          size: 52,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Semantics(
+                        liveRegion: true,
+                        child: Text(_error!, textAlign: TextAlign.center),
+                      ),
+                      const SizedBox(height: 16),
+                      OutlinedButton(
+                        onPressed: _poll,
+                        child: const Text('Refresh Status'),
+                      ),
+                    ] else ...[
+                      const Icon(
+                        Icons.schedule,
+                        color: Colors.orange,
+                        size: 52,
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Square is still confirming this payment. Refresh its status before paying again.',
                         textAlign: TextAlign.center,
                       ),
-                    ),
-                    const SizedBox(height: 16),
-                    FilledButton(
-                      onPressed: _returnToCart,
-                      child: const Text('Return to Cart'),
-                    ),
-                  ] else if (_error != null) ...[
-                    Semantics(
-                      liveRegion: true,
-                      child: Icon(
-                        Icons.error_outline,
-                        color: AppColors.danger,
-                        size: 52,
+                      const SizedBox(height: 16),
+                      FilledButton(
+                        onPressed: _poll,
+                        child: const Text('Refresh Status'),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(_error!, textAlign: TextAlign.center),
-                    ),
-                    const SizedBox(height: 16),
-                    OutlinedButton(
-                      onPressed: _poll,
-                      child: const Text('Refresh Status'),
-                    ),
-                  ] else ...[
-                    const Icon(Icons.schedule, color: Colors.orange, size: 52),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'Square is still processing this payment. Do not start another checkout.',
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 16),
-                    FilledButton(
-                      onPressed: _poll,
-                      child: const Text('Refresh Status'),
-                    ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),

@@ -428,6 +428,8 @@ void main() {
   ) async {
     await openCart(tester, pendingCheckout: true);
     expect(find.text('Checkout in progress'), findsOneWidget);
+    expect(find.text('Check Square Payment Status'), findsOneWidget);
+    expect(find.text('Continue to Secure Square Checkout'), findsNothing);
     await tester.tap(find.text('Cancel Unpaid Checkout & Edit Cart'));
     await tester.pumpAndSettle();
     expect(find.text('Checkout in progress'), findsNothing);
