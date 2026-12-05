@@ -16,6 +16,7 @@ import {
   safe,
 } from "./pdf.ts";
 import { Buffer } from "node:buffer";
+import { loadShowCopyAddress, showCopyRecipients } from "../_shared/show_email_copy.ts";
 
 let supabase = createClient(
   Deno.env.get("SUPABASE_URL") ?? "",
@@ -234,6 +235,7 @@ async function sendEmail({
   filename,
   pdfBytes,
   replyTo,
+  copyEmail,
   showId,
   exhibitorId,
   waveId = null,
@@ -244,6 +246,7 @@ async function sendEmail({
   filename: string;
   pdfBytes: Uint8Array;
   replyTo?: string;
+  copyEmail: string | null;
   showId: string;
   exhibitorId: string;
   waveId?: string | null;
@@ -263,7 +266,7 @@ async function sendEmail({
     ? replyToCheck.valid
     : undefined;
 
-  const bccList = replyToList;
+  const bccList = showCopyRecipients(copyEmail, toCheck.valid);
 
   const payload: Record<string, unknown> = {
     from: fromEmail,
@@ -517,6 +520,7 @@ async function processShow(
       String(r.error)
     );
     const replyTo = await replyToForShow(show);
+    const copyEmail = await loadShowCopyAddress(supabase, showId, "checkin_sheets");
     const checkinUrl = await loadCheckinLink(showId);
     let attempted = 0;
     const started = Date.now();
@@ -555,6 +559,7 @@ async function processShow(
           to: email,
           subject: `Check-In Sheet — ${show.name}${wave ? ` — ${label}` : ""}`,
           replyTo,
+          copyEmail,
           pdfBytes,
           showId,
           exhibitorId,

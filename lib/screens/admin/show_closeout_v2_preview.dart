@@ -1,4 +1,7 @@
 import 'closeout/widgets/report_email_confirmation.dart';
+import '../../services/app_session.dart';
+import '../../services/show_email_copy_preference.dart';
+import '../../widgets/show_email_copy_field.dart';
 import 'closeout/data/loaders/ribbon_payout_report_loader.dart';
 import 'closeout/pdf/builders/ribbon_payout_report_pdf.dart';
 import 'closeout/data/loaders/payback_report_loader.dart';
@@ -3077,6 +3080,16 @@ class _PublishResultsPanelState extends State<_PublishResultsPanel> {
             ],
           )
         else ...[
+          SavedShowEmailCopyField(
+            key: ValueKey(widget.showId),
+            showId: widget.showId,
+            preference: ShowEmailCopyPreference.closeoutReports,
+            title: 'Please copy me when sending reports',
+            description:
+                'Receive a blind copy of exhibitor, club, and ARBA reports.',
+            enabled: !_sending && !AppSession.supportReadOnly,
+          ),
+          const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             initialValue: _scopeId,
             decoration: const InputDecoration(
@@ -3159,16 +3172,28 @@ class _PublishTargetTile extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => ListTile(
-    contentPadding: EdgeInsets.zero,
-    leading: Icon(icon),
-    title: Text(title),
-    subtitle: Text(detail),
-    trailing: OutlinedButton.icon(
-      onPressed: onPressed,
-      icon: const Icon(Icons.send_outlined),
-      label: Text(buttonLabel),
-    ),
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final button = OutlinedButton.icon(
+        onPressed: onPressed,
+        icon: const Icon(Icons.send_outlined),
+        label: Text(buttonLabel),
+      );
+      final narrow = constraints.maxWidth < 480;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(icon),
+            title: Text(title),
+            subtitle: Text(detail),
+            trailing: narrow ? null : button,
+          ),
+          if (narrow) button,
+        ],
+      );
+    },
   );
 }
 
@@ -5923,6 +5948,7 @@ class _LiveReportDownloadsState extends State<_LiveReportDownloads> {
       else ...[
         DropdownButtonFormField<String>(
           key: const ValueKey('closeout-v2-report-group'),
+          isExpanded: true,
           initialValue: _selectedGroup,
           decoration: const InputDecoration(
             labelText: 'Report Group',

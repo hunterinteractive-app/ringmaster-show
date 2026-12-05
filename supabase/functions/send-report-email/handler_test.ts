@@ -40,6 +40,8 @@ async function run(options: {
   sanctionNumber?: string;
   sanctionGeneration?: number;
   includeJson?: boolean;
+  copyEmail?: string;
+  reportName?: string;
 } = {}) {
   const savedFetch = globalThis.fetch;
   const env = {
@@ -116,7 +118,10 @@ async function run(options: {
           },
         })));
       }
-      return json([artifact("a"), artifact("b")]);
+      return json(["a", "b"].map((id) => ({
+        ...artifact(id),
+        report_name: options.reportName ?? "exhibitor_report",
+      })));
     }
     if (url.pathname.endsWith("/show_sanctions")) {
       return json([{
@@ -154,6 +159,11 @@ async function run(options: {
         name: "Test Show",
         secretary_email: "secretary@example.test",
       });
+    }
+    if (url.pathname.endsWith("/show_email_copy_preferences")) {
+      assert(url.searchParams.get("show_id") === "eq.show");
+      assert(url.searchParams.get("kind") === "eq.closeout_reports");
+      return json(options.copyEmail ? [{ email: options.copyEmail }] : []);
     }
     if (url.pathname.includes("/storage/v1/object/")) {
       downloads++;
@@ -228,15 +238,53 @@ Deno.test("new files in a partially sent bundle are sent without repeating old f
     result.inserted.length === 1 && result.inserted[0].artifact_id === "b",
   );
 });
+Deno.test("reports keep the secretary as reply-to with copies off by default", async () => {
+  const result = await run();
+  assert(result.status === 200 && result.providerCalls.length === 1);
+  const payload = result.providerCalls[0].body;
+  assert(payload.reply_to?.[0] === "secretary@example.test");
+  assert(!Object.hasOwn(payload, "bcc"));
+});
+
+for (
+  const reportName of ["exhibitor_report", "arba_report", "best_display_report"]
+) {
+  Deno.test(`${reportName} is copied to the saved address without changing reply-to`, async () => {
+    const result = await run({ copyEmail: "copies@example.test", reportName });
+    assert(result.status === 200 && result.providerCalls.length === 1);
+    const payload = result.providerCalls[0].body;
+    assert(payload.reply_to?.[0] === "secretary@example.test");
+    assert(
+      payload.bcc?.length === 1 && payload.bcc[0] === "copies@example.test",
+    );
+  });
+}
+
+Deno.test("check-in sheets do not pick up the closeout report copy address", async () => {
+  const result = await run({
+    copyEmail: "copies@example.test",
+    reportName: "check_in_sheet",
+  });
+  assert(result.status === 200 && result.providerCalls.length === 1);
+  assert(!Object.hasOwn(result.providerCalls[0].body, "bcc"));
+});
+
+Deno.test("a direct report recipient does not receive a second blind copy", async () => {
+  const result = await run({ copyEmail: "Reader@example.test" });
+  assert(result.status === 200 && result.providerCalls.length === 1);
+  assert(!Object.hasOwn(result.providerCalls[0].body, "bcc"));
+});
 Deno.test("sanction correction emails only the requested package and records its generation", async () => {
   const options = {
     sanctionGeneration: 2,
+    copyEmail: "copies@example.test",
     body: { sanction_generations: { a: 2, b: 2 } },
     history: [delivery("a", "delivered", undefined, 1), delivery("b")],
   };
   const first = await run(options);
   assert(first.status === 200 && first.providerCalls.length === 1);
   assert(first.providerCalls[0].body.attachments.length === 2);
+  assert(first.providerCalls[0].body.bcc?.[0] === "copies@example.test");
   assert(
     first.inserted.length === 2 &&
       first.inserted.every((row) => row.artifact_generation === 2),

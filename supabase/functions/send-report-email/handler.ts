@@ -3,6 +3,7 @@ import { observedFetch, authErrorStatus } from "../_shared/request_fetch.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.110.2";
 import { prepareReportEmailFiles, reportAttachmentBase64 } from "../_shared/report_email_files.ts";
 import { matchesSanctionReportGeneration, selectUnsentReportArtifacts, reportEmailAttemptIdentity } from "../_shared/report_email_delivery.ts";
+import { isCloseoutReportPackage, loadShowCopyAddress, showCopyRecipients } from "../_shared/show_email_copy.ts";
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -311,8 +312,10 @@ export async function handleReportEmail(req: Request) {
     }
     const replyTo = await replyToForShow(adminClient, showId, requestedReplyTo);
     const replyToList = emailList(replyTo);
-    // BCC the show secretary or fallback show owner.
-    const bccList = replyToList;
+    const copyEmail = isCloseoutReportPackage(artifacts.map((artifact) => artifact.report_name))
+      ? await loadShowCopyAddress(adminClient, showId, "closeout_reports")
+      : null;
+    const bccList = showCopyRecipients(copyEmail, recipients);
     const { files, skippedArtifactIds } = await prepareReportEmailFiles(artifacts, async (artifact) => {
       const storageBucket = artifact.storage_bucket;
       const storagePath = artifact.storage_path;

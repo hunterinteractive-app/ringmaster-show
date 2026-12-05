@@ -8,7 +8,9 @@ import 'package:ringmaster_show/widgets/ringmaster_page_shell.dart';
 
 import '../services/app_session.dart';
 import '../services/club_service.dart';
+import '../services/show_email_copy_preference.dart';
 import '../widgets/rm_timezone_notice_banner.dart';
+import '../widgets/show_email_copy_field.dart';
 
 SupabaseClient get supabase => ringMasterClient;
 
@@ -30,6 +32,7 @@ class _CreateShowScreenState extends State<CreateShowScreen> {
   bool _isNationalShow = false;
   String? _nationalShowSectionKey;
   bool _autoEmailCheckInSheets = false;
+  String? _checkInCopyEmail;
 
   int _openCount = 1;
   int _youthCount = 0;
@@ -301,6 +304,12 @@ class _CreateShowScreenState extends State<CreateShowScreen> {
 
   Future<void> _create() async {
     if (!_validate()) return;
+    final copyAddress = _autoEmailCheckInSheets ? _checkInCopyEmail : null;
+    final copyError = ShowEmailCopyPreference.validationError(copyAddress);
+    if (copyError != null) {
+      setState(() => _msg = copyError);
+      return;
+    }
 
     setState(() {
       _saving = true;
@@ -341,6 +350,10 @@ class _CreateShowScreenState extends State<CreateShowScreen> {
       );
 
       final showId = rpcResult.toString();
+
+      if (copyAddress != null) {
+        await ShowEmailCopyPreference.checkInSheets.save(showId, copyAddress);
+      }
 
       await supabase
           .from('shows')
@@ -664,6 +677,21 @@ class _CreateShowScreenState extends State<CreateShowScreen> {
                                       () => _autoEmailCheckInSheets = v,
                                     ),
                             ),
+                            if (_autoEmailCheckInSheets)
+                              ShowEmailCopyField(
+                                title:
+                                    'Please copy me when emailing check-in sheets',
+                                description:
+                                    'Confirm the email address that should receive a blind copy.',
+                                address: _checkInCopyEmail,
+                                suggestedAddress:
+                                    supabase.auth.currentUser?.email,
+                                onChanged: _saving
+                                    ? null
+                                    : (email) => setState(
+                                        () => _checkInCopyEmail = email,
+                                      ),
+                              ),
                           ],
                         ),
                       ),
@@ -691,6 +719,7 @@ class _CreateShowScreenState extends State<CreateShowScreen> {
                             const SizedBox(height: 10),
                             DropdownButtonFormField<int>(
                               initialValue: _openCount,
+                              isExpanded: true,
                               style: _dropdownItemTextStyle,
                               dropdownColor: AppColors.surface,
                               iconEnabledColor: AppColors.muted,
@@ -735,6 +764,7 @@ class _CreateShowScreenState extends State<CreateShowScreen> {
                             const SizedBox(height: 12),
                             DropdownButtonFormField<int>(
                               initialValue: _youthCount,
+                              isExpanded: true,
                               style: _dropdownItemTextStyle,
                               dropdownColor: AppColors.surface,
                               iconEnabledColor: AppColors.muted,

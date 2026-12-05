@@ -31,6 +31,8 @@ import 'package:ringmaster_show/screens/admin/closeout/services/report_upload_se
 import 'package:ringmaster_show/screens/admin/closeout/utils/club_report_grouping.dart';
 import 'package:ringmaster_show/screens/admin/closeout/widgets/closeout_scope_widgets.dart';
 import 'package:ringmaster_show/services/report_email_service.dart';
+import '../../services/show_email_copy_preference.dart';
+import '../../widgets/show_email_copy_field.dart';
 import 'package:ringmaster_show/services/app_session.dart';
 import 'package:ringmaster_show/utils/file_download.dart';
 import 'package:ringmaster_show/utils/species_sex.dart';
@@ -7422,6 +7424,7 @@ class _ShowCloseoutPageState extends State<ShowCloseoutPage>
                     ),
 
                   _ArbaCloseoutCard(
+                    showId: widget.showId,
                     secretaryNameController: _secretaryNameController,
                     secretaryAddressController: _secretaryAddressController,
                     secretaryEmailController: _secretaryEmailController,
@@ -8077,6 +8080,7 @@ class _MissingPlacementItem {
 }
 
 class _ArbaCloseoutCard extends StatelessWidget {
+  final String showId;
   final TextEditingController secretaryNameController;
   final TextEditingController secretaryAddressController;
   final TextEditingController secretaryEmailController;
@@ -8102,6 +8106,7 @@ class _ArbaCloseoutCard extends StatelessWidget {
   final Future<void> Function() onSave;
 
   const _ArbaCloseoutCard({
+    required this.showId,
     required this.secretaryNameController,
     required this.secretaryAddressController,
     required this.secretaryEmailController,
@@ -8154,6 +8159,19 @@ class _ArbaCloseoutCard extends StatelessWidget {
             border: OutlineInputBorder(),
           ),
           keyboardType: TextInputType.emailAddress,
+        ),
+        ValueListenableBuilder(
+          valueListenable: secretaryEmailController,
+          builder: (context, secretaryEmail, child) => SavedShowEmailCopyField(
+            key: ValueKey(showId),
+            showId: showId,
+            preference: ShowEmailCopyPreference.closeoutReports,
+            title: 'Please copy me when sending reports',
+            description:
+                'Receive a blind copy of exhibitor, club, and ARBA reports.',
+            suggestedAddress: secretaryEmail.text,
+            enabled: !AppSession.supportReadOnly,
+          ),
         ),
         const SizedBox(height: 12),
         TextField(

@@ -1,6 +1,12 @@
 [functions.run-closeout]
 verify_jwt = true
 
+[functions.send-checkin-sheet-email]
+verify_jwt = false
+
+[functions.send-exhibitor-report-email]
+verify_jwt = false
+
 [functions.sweepstakes-request-code]
 verify_jwt = false
 

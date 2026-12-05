@@ -7,6 +7,8 @@ import 'package:ringmaster_show/services/ringmaster_backend.dart';
 import 'package:ringmaster_show/widgets/ringmaster_page_shell.dart';
 import 'package:ringmaster_show/services/app_session.dart';
 import 'package:ringmaster_show/services/show_role_contact_defaults.dart';
+import '../../services/show_email_copy_preference.dart';
+import '../../widgets/show_email_copy_field.dart';
 
 import 'print_packs/check_in_generator_sheet.dart';
 import 'print_packs/control_sheet_judging_order.dart';
@@ -1058,6 +1060,22 @@ class _AdminPrintPacksScreenState extends State<AdminPrintPacksScreen> {
                             : 'Entry deadline: ${_entryCloseAt!.toLocal()}',
                       ),
                     ),
+                    if (_autoEmailCheckInSheets)
+                      SavedShowEmailCopyField(
+                        key: ValueKey(widget.showId),
+                        showId: widget.showId,
+                        preference: ShowEmailCopyPreference.checkInSheets,
+                        title: 'Please copy me when emailing check-in sheets',
+                        description:
+                            'Confirm the email address that should receive a blind copy.',
+                        suggestedAddress:
+                            _secretaryEmailController.text.trim().isNotEmpty
+                            ? _secretaryEmailController.text
+                            : supabase.auth.currentUser?.email,
+                        enabled:
+                            !AppSession.supportReadOnly &&
+                            !_savingAutoEmailCheckInSheets,
+                      ),
                     if (_checkInSheetsAutoEmailError != null) ...[
                       const SizedBox(height: 4),
                       Text(
