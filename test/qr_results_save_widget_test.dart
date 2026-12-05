@@ -15,6 +15,7 @@ void main() {
   var expired = false;
   var furChecks = 0;
   var sessionCalls = 0;
+  Map<String, String> awardJudgeDefaults = {};
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
     await Supabase.initialize(
@@ -29,7 +30,8 @@ void main() {
         final path = request.url.path.split('/').last;
         Object response;
         var status = 200;
-        if (path == 'save_results_entry') {
+        if (path == 'save_results_entry' ||
+            path == 'save_results_entry_with_award_judges') {
           final body = Map<String, dynamic>.from(
             jsonDecode(request.body) as Map,
           );
@@ -46,6 +48,12 @@ void main() {
               {'id': 'entry', 'placement': 1, 'result_status': 'Shown'},
             ];
           }
+        } else if (path == 'get_results_award_judges') {
+          response = awardJudgeDefaults;
+        } else if (path == 'shows') {
+          response = {'is_locked': false};
+        } else if (path == 'logout') {
+          response = {};
         } else if (path == 'record_judging_session_entry') {
           sessionCalls++;
           status = 403;
@@ -74,6 +82,7 @@ void main() {
     saves.clear();
     furChecks = 0;
     sessionCalls = 0;
+    awardJudgeDefaults = {};
   });
 
   Future<void> openSheet(
@@ -83,8 +92,12 @@ void main() {
     bool group = false,
     bool placements = false,
     bool assignedJudge = false,
+    bool finals = false,
+    bool staff = false,
   }) async {
-    tester.view.physicalSize = const Size(430, 1000);
+    tester.view.physicalSize = finals
+        ? const Size(390, 844)
+        : const Size(430, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -105,10 +118,14 @@ void main() {
       'is_fur': fur,
       'tattoo': '67',
       if (assignedJudge) 'judged_by_show_judge_id': 'judge',
-      '_awards': <String>[if (cod) 'BOV'],
+      '_awards': <String>[
+        if (cod) 'BOV',
+        if (finals) ...['BOB', if (!staff) 'Best In Show'],
+      ],
     };
     await tester.pumpWidget(
       MaterialApp(
+        theme: AppTheme.lightTheme,
         home: Builder(
           builder: (context) => Scaffold(
             body: AppTheme.surfaceTextScope(
@@ -118,7 +135,7 @@ void main() {
                   onPressed: () => showModalBottomSheet<void>(
                     context: context,
                     isScrollControlled: true,
-                    builder: (context) => fur || placements
+                    builder: (context) => fur || placements || staff
                         ? ResultsEntrySheet(
                             showId: 'show',
                             entry: entry,
@@ -126,6 +143,8 @@ void main() {
                             judges: [
                               if (assignedJudge)
                                 {'id': 'judge', 'name': 'Synthetic Judge'},
+                              if (staff)
+                                {'id': 'finals', 'name': 'Finals Judge'},
                             ],
                             availablePlacements: const ['1'],
                             shownCount: 1,
@@ -140,21 +159,28 @@ void main() {
                             isFurOrWoolClass: fur,
                             writerName: 'Test Writer',
                             writerPhone: '3175550100',
-                            isQrEntryMode: true,
-                            placementsOnly: true,
+                            isQrEntryMode: !staff,
+                            placementsOnly: !staff,
                           )
                         : ResultsEntrySheet.qrAwards(
                             showId: 'show',
                             entry: entry,
                             breedEntries: [entry],
-                            judges: const [],
+                            judges: finals
+                                ? const [
+                                    {'id': 'judge', 'name': 'Class Judge'},
+                                    {'id': 'finals', 'name': 'Finals Judge'},
+                                  ]
+                                : const [],
                             breedClassSystems: const {
                               'standard chinchilla': 'four',
                             },
                             finalAwardMode: 'bis_ris',
                             writerName: 'Test Writer',
                             writerPhone: '3175550100',
-                            awardCodes: const {'BOB', 'BOSB'},
+                            awardCodes: finals
+                                ? const {'Best In Show'}
+                                : const {'BOB', 'BOSB'},
                           ),
                   ),
                   child: const Text('Open'),
@@ -168,6 +194,78 @@ void main() {
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'final award requires a judge and can explicitly use the class judge',
+    (tester) async {
+      await openSheet(tester, finals: true, assignedJudge: true);
+      final picker = find.byWidgetPredicate(
+        (widget) =>
+            widget is DropdownButtonFormField<String> &&
+            widget.key.toString().contains('award-judge-BIS'),
+      );
+      expect(picker, findsOneWidget);
+      final save = find.widgetWithText(FilledButton, 'Save');
+      await tester.ensureVisible(save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(saves, isEmpty);
+      expect(find.textContaining('Select an Award Judge'), findsOneWidget);
+      final useClass = find.text('Use class judge');
+      await tester.ensureVisible(useClass);
+      await tester.tap(useClass);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(saves.single['p_award_judges'], {'BIS': 'judge'});
+      expect(saves.single['p_judged_by_show_judge_id'], 'judge');
+    },
+  );
+
+  testWidgets(
+    'final award prefills its own judge without changing the class judge',
+    (tester) async {
+      awardJudgeDefaults = {'BIS': 'finals'};
+      final auth = Supabase.instance.client.auth;
+      await tester.runAsync(
+        () => auth.recoverSession(
+          jsonEncode({
+            'access_token': 'staff-fixture',
+            'token_type': 'bearer',
+            'user': {
+              'id': 'staff',
+              'aud': 'authenticated',
+              'created_at': '2026-01-01T00:00:00Z',
+            },
+          }),
+        ),
+      );
+      addTearDown(() => auth.signOut(scope: SignOutScope.local));
+      await openSheet(tester, finals: true, assignedJudge: true, staff: true);
+      expect(find.textContaining('Award Judge'), findsNothing);
+      final award = find.widgetWithText(CheckboxListTile, 'Best In Show');
+      await tester.ensureVisible(award);
+      await tester.tap(award);
+      await tester.pumpAndSettle();
+      final picker = find.byKey(const ValueKey('award-judge-BIS-finals'));
+      expect(picker, findsOneWidget);
+      await tester.ensureVisible(picker);
+      expect(tester.getRect(picker).width, lessThanOrEqualTo(390));
+      expect(tester.takeException(), isNull);
+      final theme = Theme.of(tester.element(picker));
+      final foreground = theme.textTheme.bodyLarge!.color!.computeLuminance();
+      final surface = AppColors.surface.computeLuminance();
+      expect((surface + .05) / (foreground + .05), greaterThanOrEqualTo(4.5));
+      final save = find.widgetWithText(FilledButton, 'Save');
+      await tester.ensureVisible(save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(saves.single['p_award_judges'], {'BIS': 'finals'});
+      expect(saves.single['p_judged_by_show_judge_id'], 'judge');
+      expect(saves.single['p_is_qr_entry_mode'], isFalse);
+    },
+  );
 
   testWidgets(
     'class counter includes weight DQ and unworthy but excludes wrong class',

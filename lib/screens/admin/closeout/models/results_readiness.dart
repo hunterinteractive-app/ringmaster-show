@@ -6,6 +6,7 @@ class ResultsReadinessDto {
   final int missingFinalAwardCount;
   final int duplicateFinalAwardCount;
   final List<MissingFinalAward> missingFinalAwards;
+  final List<MissingFinalAward> missingFinalAwardJudges;
   final int suggestedFinalAwardCount;
   final List<MissingFinalAward> suggestedFinalAwards;
 
@@ -17,6 +18,7 @@ class ResultsReadinessDto {
     required this.missingFinalAwardCount,
     required this.duplicateFinalAwardCount,
     this.missingFinalAwards = const [],
+    this.missingFinalAwardJudges = const [],
     this.suggestedFinalAwardCount = 0,
     this.suggestedFinalAwards = const [],
   });
@@ -40,6 +42,14 @@ class ResultsReadinessDto {
                 MissingFinalAward.fromJson(Map<String, dynamic>.from(item)),
           )
           .toList(),
+      missingFinalAwardJudges:
+          (json['missing_final_award_judges'] as List? ?? const [])
+              .whereType<Map>()
+              .map(
+                (item) =>
+                    MissingFinalAward.fromJson(Map<String, dynamic>.from(item)),
+              )
+              .toList(),
       suggestedFinalAwardCount:
           (json['suggested_final_award_count'] as num?)?.toInt() ?? 0,
       suggestedFinalAwards:
@@ -60,6 +70,7 @@ class MissingFinalAward {
   final String awardCode;
   final String awardLabel;
   final String species;
+  final String entryId;
 
   String get scopeLabel =>
       species.isEmpty ? sectionLabel : '$sectionLabel • $species';
@@ -70,6 +81,7 @@ class MissingFinalAward {
     required this.awardCode,
     required this.awardLabel,
     this.species = '',
+    this.entryId = '',
   });
 
   factory MissingFinalAward.fromJson(Map<String, dynamic> json) {
@@ -80,6 +92,7 @@ class MissingFinalAward {
       awardCode: awardCode,
       awardLabel: (json['award_label'] ?? awardCode).toString(),
       species: (json['species'] ?? '').toString(),
+      entryId: (json['entry_id'] ?? '').toString(),
     );
   }
 }

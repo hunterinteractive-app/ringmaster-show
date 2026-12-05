@@ -37,7 +37,7 @@ Future<Map<String, String>> loadFinalAwardJudgeRefs(
   );
   final refs = resolveFinalAwardJudgeRefs(plans, markers);
   for (final alias in cavyAliases.entries) {
-    for (final award in ['BIS', 'RIS', 'FINALS']) {
+    for (final award in ['BIS', 'RIS', 'FINALS', 'BEST4', 'BEST6']) {
       final sourceKey = finalAwardJudgeKey(alias.key, award);
       if (refs.containsKey(sourceKey)) {
         refs[finalAwardJudgeKey(alias.value, award, species: 'cavy')] =

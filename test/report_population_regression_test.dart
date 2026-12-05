@@ -309,6 +309,22 @@ void main() {
       expect(fixture.finalJudgeReads, 0);
     });
   }
+  for (final award in ['BIS', 'RIS', 'B4C', 'B6C']) {
+    test(
+      '$award leg uses its confirmed judge without a superintendent plan',
+      () async {
+        final fixture = _Fixture(
+          _qualificationRows(),
+          award: '$award,BOB',
+          awardJudge: 'corey',
+        );
+        addTearDown(fixture.client.dispose);
+        final legs = await LegsReportLoader(fixture.repo).load(_request);
+        expect(legs.single.winCode, award);
+        expect(legs.single.judgeName, 'Corey San Jose');
+      },
+    );
+  }
   test('missing finals judge never becomes the breed judge', () async {
     final fixture = _Fixture(_qualificationRows(), award: 'BIS');
     addTearDown(fixture.client.dispose);
@@ -888,6 +904,7 @@ class _Fixture {
     bool failAwards = false,
     bool failPoints = false,
     bool failFinals = false,
+    String? awardJudge,
     List<Map<String, dynamic>> finalPlans = const [],
     List<Map<String, dynamic>> judgeMarkers = const [],
     List<Map<String, dynamic>> finalSections = const [],
@@ -940,6 +957,8 @@ class _Fixture {
                 'show_id': 'show',
                 'entry_id': 'a',
                 'award_code': awardCode,
+                if (awardJudge != null && awardCode != 'BOB')
+                  'award_judge_id': awardJudge,
                 'entries': {
                   'id': 'a',
                   'show_id': 'show',

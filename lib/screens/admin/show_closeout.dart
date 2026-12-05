@@ -1906,6 +1906,7 @@ class _ShowCloseoutPageState extends State<ShowCloseoutPage>
                 missingJudgeCount == 0 &&
                 current.duplicatePlacementGroupCount == 0 &&
                 current.missingFinalAwardCount == 0 &&
+                current.missingFinalAwardJudges.isEmpty &&
                 current.duplicateFinalAwardCount == 0,
             missingPlacementCount: current.missingPlacementCount,
             missingJudgeCount: missingJudgeCount,
@@ -1913,6 +1914,7 @@ class _ShowCloseoutPageState extends State<ShowCloseoutPage>
             missingFinalAwardCount: current.missingFinalAwardCount,
             duplicateFinalAwardCount: current.duplicateFinalAwardCount,
             missingFinalAwards: current.missingFinalAwards,
+            missingFinalAwardJudges: current.missingFinalAwardJudges,
             suggestedFinalAwardCount: current.suggestedFinalAwardCount,
             suggestedFinalAwards: current.suggestedFinalAwards,
           );
@@ -2711,6 +2713,23 @@ class _ShowCloseoutPageState extends State<ShowCloseoutPage>
                   )
                   .toList(),
       ),
+    );
+  }
+
+  Widget _buildMissingFinalAwardJudgesPanel() {
+    final items =
+        _dashboard?.resultsReadiness.missingFinalAwardJudges ?? const [];
+    return Column(
+      children: [
+        for (final item in items)
+          _CloseoutWarningDetailTile(
+            title: 'Missing final award judge • ${item.awardLabel}',
+            subtitle: item.scopeLabel,
+            onTap: item.entryId.isEmpty
+                ? null
+                : () => _openResultsEntryFix(item.entryId),
+          ),
+      ],
     );
   }
 
@@ -4174,6 +4193,11 @@ class _ShowCloseoutPageState extends State<ShowCloseoutPage>
         '${readiness.duplicateFinalAwardCount} duplicate final award${readiness.duplicateFinalAwardCount == 1 ? '' : 's'}',
       );
     }
+    if (readiness.missingFinalAwardJudges.isNotEmpty) {
+      parts.add(
+        '${readiness.missingFinalAwardJudges.length} missing final award judges',
+      );
+    }
 
     if (parts.isEmpty) {
       return 'Results are ready for reports.';
@@ -4359,6 +4383,11 @@ class _ShowCloseoutPageState extends State<ShowCloseoutPage>
       parts.add(
         '${effectiveReadiness.duplicateFinalAwardCount} duplicate final award'
         '${effectiveReadiness.duplicateFinalAwardCount == 1 ? '' : 's'}',
+      );
+    }
+    if (effectiveReadiness.missingFinalAwardJudges.isNotEmpty) {
+      parts.add(
+        '${effectiveReadiness.missingFinalAwardJudges.length} missing final award judges',
       );
     }
 
@@ -7522,6 +7551,7 @@ class _ShowCloseoutPageState extends State<ShowCloseoutPage>
                     _buildMissingPlacementsPanel(),
                     _buildMissingJudgesPanel(),
                     _buildMissingFinalAwardsPanel(),
+                    _buildMissingFinalAwardJudgesPanel(),
                     _buildSuggestedFinalAwardsPanel(),
                     _buildDuplicatePlacementGroupsPanel(),
                     _buildDuplicateFinalAwardsPanel(),

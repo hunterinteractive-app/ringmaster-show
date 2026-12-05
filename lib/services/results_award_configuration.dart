@@ -121,6 +121,18 @@ String canonicalResultsAwardCode(Object? award) {
   return aliases[value] ?? raw.toUpperCase();
 }
 
+String? finalAwardJudgeCode(String award) =>
+    switch (canonicalResultsAwardCode(award)) {
+      'Best In Show' || 'BIS' => 'BIS',
+      'Reserve In Show' || 'RIS' => 'RIS',
+      'Best 4-Class' => 'B4C',
+      'Best 6-Class' => 'B6C',
+      '1RIS' => '1RIS',
+      '2RIS' => '2RIS',
+      bestOppositeAwardCode => bestOppositeAwardCode,
+      _ => null,
+    };
+
 Set<String> normalizedResultsAwardCodes(Iterable<Object?> awards) {
   return awards
       .map(canonicalResultsAwardCode)

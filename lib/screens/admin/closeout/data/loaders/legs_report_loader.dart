@@ -217,7 +217,7 @@ class LegsReportLoader {
       ids: contextEntryIds,
       idColumn: 'entry_id',
       columns: '''
-        id,show_id,entry_id,award_code,
+        id,show_id,entry_id,award_code,award_judge_id,
         entries!entry_awards_entry_id_fkey (
           id,show_id,exhibitor_id,tattoo,breed,class_name,sex,species,is_shown
         )
@@ -225,8 +225,12 @@ class LegsReportLoader {
     );
 
     final hasFinals = awards.any((row) {
+      if (_str(row['award_judge_id']).isNotEmpty) return false;
       final code = _normalizeAwardCode(_str(row['award_code']));
-      return _isBestInShowAward(code) || _isReserveInShowAward(code);
+      return _isBestInShowAward(code) ||
+          _isReserveInShowAward(code) ||
+          code == 'B4C' ||
+          code == 'B6C';
     });
     final finalJudgeRefs = hasFinals
         ? await loadFinalAwardJudgeRefs(
@@ -238,6 +242,7 @@ class LegsReportLoader {
     final judgeRefs = entryContext.values
         .map((e) => e.showJudgeRowId)
         .followedBy(finalJudgeRefs.values)
+        .followedBy(awards.map((row) => _str(row['award_judge_id'])))
         .where((e) => e.isNotEmpty)
         .toSet()
         .toList();
@@ -339,25 +344,37 @@ class LegsReportLoader {
       final ruleMatch = _determineLegRule(awardCode: awardCode, ctx: ctx);
       if (ruleMatch == null) continue;
 
-      // A BIS/RIS certificate belongs to the finals judge, not the judge
-      // who placed this animal in its breed. Never silently substitute one.
+      final lineupAward = switch (ruleMatch.rule) {
+        8 => 'BIS',
+        9 => awardCode == 'B4C' ? 'BEST4' : 'BEST6',
+        10 => 'RIS',
+        _ => null,
+      };
       final String judgeRef;
-      if (ruleMatch.rule == 8 || ruleMatch.rule == 10) {
-        final award = ruleMatch.rule == 8 ? 'BIS' : 'RIS';
-        judgeRef =
-            finalJudgeRefs[finalAwardJudgeKey(
-              ctx.sectionId,
-              award,
-              species: species,
-            )] ??
-            finalJudgeRefs[finalAwardJudgeKey(
-              ctx.sectionId,
-              'FINALS',
-              species: species,
-            )] ??
-            finalJudgeRefs[finalAwardJudgeKey(ctx.sectionId, award)] ??
-            finalJudgeRefs[finalAwardJudgeKey(ctx.sectionId, 'FINALS')] ??
-            '';
+      if (lineupAward case final award?) {
+        final recordedJudge = _str(row['award_judge_id']);
+        judgeRef = recordedJudge.isNotEmpty
+            ? recordedJudge
+            : finalJudgeRefs[finalAwardJudgeKey(
+                    ctx.sectionId,
+                    award,
+                    species: species,
+                  )] ??
+                  (ruleMatch.rule == 9
+                      ? null
+                      : finalJudgeRefs[finalAwardJudgeKey(
+                          ctx.sectionId,
+                          'FINALS',
+                          species: species,
+                        )]) ??
+                  finalJudgeRefs[finalAwardJudgeKey(ctx.sectionId, award)] ??
+                  (ruleMatch.rule == 9
+                      ? null
+                      : finalJudgeRefs[finalAwardJudgeKey(
+                          ctx.sectionId,
+                          'FINALS',
+                        )]) ??
+                  '';
       } else {
         judgeRef = ctx.showJudgeRowId;
       }

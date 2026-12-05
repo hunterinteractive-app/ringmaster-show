@@ -6487,6 +6487,102 @@ class ResultsEntrySheetState extends State<ResultsEntrySheet> {
   String? _placement;
   String? _judgeId;
   late Set<String> _selectedAwards;
+  final _awardJudgeSelections = <String, String?>{};
+  Map<String, String> _awardJudgeDefaults = {};
+  bool _requestedAwardJudges = false;
+
+  String? _availableAwardJudge(Object? reference) {
+    if (reference == null) return null;
+    for (final judge in widget.judges) {
+      if ([
+        judge['id'],
+        judge['judge_id'],
+        judge['assignment_id'],
+      ].contains(reference)) {
+        return judge['id']?.toString();
+      }
+    }
+    return null;
+  }
+
+  String? _awardJudge(String code) => _awardJudgeSelections.containsKey(code)
+      ? _awardJudgeSelections[code]
+      : _availableAwardJudge(_awardJudgeDefaults[code]);
+
+  Future<void> _loadAwardJudgeDefaults() async {
+    if (_requestedAwardJudges ||
+        widget.placementsOnly ||
+        widget.isFurOrWoolClass) {
+      return;
+    }
+    _requestedAwardJudges = true;
+    try {
+      final defaults = await supabase.rpc(
+        'get_results_award_judges',
+        params: {
+          'p_show_id': widget.showId,
+          'p_entry_id': _entryUuid,
+          'p_is_qr_entry_mode': widget.isQrEntryMode,
+        },
+      );
+      if (!mounted) return;
+      if (defaults is Map) {
+        setState(
+          () => _awardJudgeDefaults = Map<String, String>.from(defaults),
+        );
+      }
+    } catch (_) {
+      // Manual selection is still available when the lineup cannot be loaded.
+      _requestedAwardJudges = false;
+    }
+  }
+
+  Widget _awardJudgePicker(String code, String awardLabel) {
+    final selected = _awardJudge(code);
+    final classJudge = _availableAwardJudge(_judgeId);
+    final editable = !_saving && !AppSession.supportReadOnly;
+    return AppTheme.surfaceTextScope(
+      context,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            DropdownButtonFormField<String>(
+              key: ValueKey('award-judge-$code-$selected'),
+              isExpanded: true,
+              initialValue: selected,
+              decoration: InputDecoration(
+                labelText: 'Award Judge — $awardLabel',
+              ),
+              items: [
+                for (final judge in widget.judges)
+                  DropdownMenuItem(
+                    value: judge['id'].toString(),
+                    child: Text(
+                      judge['name'].toString(),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onChanged: editable
+                  ? (id) => setState(() => _awardJudgeSelections[code] = id)
+                  : null,
+            ),
+            if (classJudge != null && classJudge != selected)
+              TextButton(
+                onPressed: editable
+                    ? () => setState(
+                        () => _awardJudgeSelections[code] = classJudge,
+                      )
+                    : null,
+                child: const Text('Use class judge'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 
   String get _entryUuid {
     final raw = widget.entry['entry_id'] ?? widget.entry['id'] ?? '';
@@ -6599,6 +6695,9 @@ class ResultsEntrySheetState extends State<ResultsEntrySheet> {
                   .map((x) => x.toString().trim())
                   .where((x) => x.isNotEmpty))
               .toSet();
+    }
+    if (_selectedAwards.any((award) => finalAwardJudgeCode(award) != null)) {
+      _loadAwardJudgeDefaults();
     }
   }
 
@@ -7362,6 +7461,29 @@ class ResultsEntrySheetState extends State<ResultsEntrySheet> {
       final awardsToSave = isFurOrWoolResult || clearRecordedAwards
           ? <String>[]
           : (_rules.normalizeStoredAwards(_selectedAwards).toList()..sort());
+      final awardJudges = <String, String>{};
+      final editableFinals = widget.awardCodes
+          ?.map(finalAwardJudgeCode)
+          .toSet();
+      if (!widget.placementsOnly) {
+        for (final award in awardsToSave) {
+          final code = finalAwardJudgeCode(award);
+          if (code == null ||
+              (editableFinals != null && !editableFinals.contains(code))) {
+            continue;
+          }
+          final judge = _awardJudge(code);
+          if (judge == null) {
+            setState(() {
+              _saving = false;
+              _msg =
+                  'Select an Award Judge for ${_awardDisplayLabel(award, widget.entry)}.';
+            });
+            return;
+          }
+          awardJudges[code] = judge;
+        }
+      }
 
       if (isFurOrWoolResult) {
         final updated = await supabase.rpc(
@@ -7411,7 +7533,9 @@ class ResultsEntrySheetState extends State<ResultsEntrySheet> {
         widget.entry['_awards'] = awardsToSave;
       } else {
         final updated = await supabase.rpc(
-          'save_results_entry',
+          awardJudges.isEmpty
+              ? 'save_results_entry'
+              : 'save_results_entry_with_award_judges',
           params: {
             'p_show_id': widget.showId,
             'p_entry_id': entryId,
@@ -7429,6 +7553,7 @@ class ResultsEntrySheetState extends State<ResultsEntrySheet> {
                 : null,
             'p_awards': widget.isFurOrWoolClass ? <String>[] : awardsToSave,
             'p_is_qr_entry_mode': widget.isQrEntryMode,
+            if (awardJudges.isNotEmpty) 'p_award_judges': awardJudges,
           },
         );
 
@@ -7744,47 +7869,65 @@ class ResultsEntrySheetState extends State<ResultsEntrySheet> {
                 final awardCode = _canonicalAwardCode(award);
                 final allowed = _canUseAward(award);
                 final checked = _selectedAwards.contains(awardCode);
+                final judgeCode = finalAwardJudgeCode(award);
+                final awardLabel = _awardDisplayLabel(award, widget.entry);
 
-                return CheckboxListTile(
-                  dense: true,
-                  controlAffinity: widget.awardsOnly
-                      ? ListTileControlAffinity.leading
-                      : ListTileControlAffinity.platform,
-                  contentPadding: EdgeInsets.zero,
-                  value: checked,
-                  title: Text(_awardDisplayLabel(award, widget.entry)),
-                  subtitle: !allowed && canAward
-                      ? Text(_awardDisabledReason(award))
-                      : null,
-                  onChanged:
-                      (scratched ||
-                          _saving ||
-                          AppSession.supportReadOnly ||
-                          (!checked && (!canAward || !allowed)))
-                      ? null
-                      : (v) {
-                          setState(() {
-                            final pair = _pairedAwardsFor(award);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    CheckboxListTile(
+                      dense: true,
+                      controlAffinity: widget.awardsOnly
+                          ? ListTileControlAffinity.leading
+                          : ListTileControlAffinity.platform,
+                      contentPadding: EdgeInsets.zero,
+                      value: checked,
+                      title: Text(awardLabel),
+                      subtitle: !allowed && canAward
+                          ? Text(_awardDisabledReason(award))
+                          : null,
+                      onChanged:
+                          (scratched ||
+                              _saving ||
+                              AppSession.supportReadOnly ||
+                              (!checked && (!canAward || !allowed)))
+                          ? null
+                          : (v) {
+                              setState(() {
+                                final pair = _pairedAwardsFor(award);
 
-                            if (v == true) {
-                              for (final other in pair) {
-                                final otherCode = _canonicalAwardCode(other);
-                                if (otherCode != awardCode) {
-                                  _selectedAwards.remove(otherCode);
+                                if (v == true) {
+                                  for (final other in pair) {
+                                    final otherCode = _canonicalAwardCode(
+                                      other,
+                                    );
+                                    if (otherCode != awardCode) {
+                                      _selectedAwards.remove(otherCode);
+                                    }
+                                  }
+                                  _selectedAwards.add(awardCode);
+                                  if (!_selectedAwards.contains('BOSB')) {
+                                    _selectedAwards.remove(
+                                      bestOppositeAwardCode,
+                                    );
+                                  }
+                                } else {
+                                  _selectedAwards.remove(awardCode);
+                                  if (awardCode == 'BOSB') {
+                                    _selectedAwards.remove(
+                                      bestOppositeAwardCode,
+                                    );
+                                  }
                                 }
+                              });
+                              if (v == true && judgeCode != null) {
+                                _loadAwardJudgeDefaults();
                               }
-                              _selectedAwards.add(awardCode);
-                              if (!_selectedAwards.contains('BOSB')) {
-                                _selectedAwards.remove(bestOppositeAwardCode);
-                              }
-                            } else {
-                              _selectedAwards.remove(awardCode);
-                              if (awardCode == 'BOSB') {
-                                _selectedAwards.remove(bestOppositeAwardCode);
-                              }
-                            }
-                          });
-                        },
+                            },
+                    ),
+                    if (checked && judgeCode != null)
+                      _awardJudgePicker(judgeCode, awardLabel),
+                  ],
                 );
               }),
               const SizedBox(height: 16),

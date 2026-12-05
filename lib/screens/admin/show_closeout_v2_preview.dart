@@ -1087,6 +1087,16 @@ class _MustFixPanelState extends State<_MustFixPanel> {
           issues.add(_ResultsReadinessIssue.fromRow(row, type: type));
         }
       }
+      for (final raw
+          in (readiness['missing_final_award_judges'] as List? ?? const [])
+              .whereType<Map>()) {
+        issues.add(
+          _ResultsReadinessIssue.fromRow(
+            Map<String, dynamic>.from(raw),
+            type: _ResultsReadinessIssueType.missingAwardJudge,
+          ),
+        );
+      }
       issues.sort((a, b) {
         final description = a.description.compareTo(b.description);
         return description != 0
@@ -1261,7 +1271,9 @@ class _MustFixPanelState extends State<_MustFixPanel> {
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.error_outline, color: Colors.red),
               title: Text(
-                '${issue.label}: ${issue.tattoo.isEmpty ? '(No ear #)' : issue.tattoo}',
+                issue.tattoo.isEmpty
+                    ? issue.label
+                    : '${issue.label}: ${issue.tattoo}',
               ),
               subtitle: Text(issue.description),
               trailing: TextButton.icon(
@@ -1277,7 +1289,11 @@ class _MustFixPanelState extends State<_MustFixPanel> {
   );
 }
 
-enum _ResultsReadinessIssueType { missingPlacement, missingJudge }
+enum _ResultsReadinessIssueType {
+  missingPlacement,
+  missingJudge,
+  missingAwardJudge,
+}
 
 class _ResultsReadinessIssue {
   final String entryId;
@@ -1294,6 +1310,7 @@ class _ResultsReadinessIssue {
   String get label => switch (type) {
     _ResultsReadinessIssueType.missingPlacement => 'Missing placement',
     _ResultsReadinessIssueType.missingJudge => 'Missing judge assignment',
+    _ResultsReadinessIssueType.missingAwardJudge => 'Missing final award judge',
   };
 
   factory _ResultsReadinessIssue.fromRow(
@@ -1306,6 +1323,10 @@ class _ResultsReadinessIssue {
       tattoo: value('tattoo'),
       description: [
         value('section_label'),
+        if (type == _ResultsReadinessIssueType.missingAwardJudge) ...[
+          value('species'),
+          value('award_label'),
+        ],
         value('breed_name'),
         value('group_name'),
         value('variety_name'),
@@ -2569,6 +2590,7 @@ class _ReportGenerationState {
       'missing_judge_count': 'missing judges',
       'duplicate_placement_group_count': 'duplicate placements',
       'missing_final_award_count': 'missing final awards',
+      'missing_final_award_judge_count': 'missing final award judges',
       'duplicate_final_award_count': 'duplicate final awards',
       'invalid_final_award_count': 'invalid final awards',
     }.entries) {
@@ -4071,6 +4093,7 @@ class _FinalCloseoutReadiness {
       'missing_judge_count': 'missing judge assignments',
       'duplicate_placement_group_count': 'duplicate placements',
       'missing_final_award_count': 'missing final awards',
+      'missing_final_award_judge_count': 'missing final award judges',
       'duplicate_final_award_count': 'duplicate final awards',
       'invalid_final_award_count': 'invalid final awards',
     }.entries) {
