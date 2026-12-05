@@ -628,6 +628,40 @@ class _PreviewCard extends StatelessWidget {
   );
 }
 
+String _closeoutSecretaryEmail(
+  Map<String, dynamic>? show,
+  Map<String, dynamic>? arba,
+  ShowRoleContactDefaults? roleDefaults,
+) {
+  for (final value in [
+    show?['secretary_email'],
+    arba?['secretary_email'],
+    roleDefaults?.secretaryEmail,
+  ]) {
+    final email = value?.toString().trim() ?? '';
+    if (email.isNotEmpty) return email;
+  }
+  return '';
+}
+
+Future<String> _loadCloseoutSecretaryEmail(String showId) async {
+  final client = ringMasterClient;
+  final (show, arba, roleDefaults) = await (
+    client
+        .from('shows')
+        .select('secretary_email')
+        .eq('id', showId)
+        .maybeSingle(),
+    client
+        .from('show_arba_report_details')
+        .select('secretary_email')
+        .eq('show_id', showId)
+        .maybeSingle(),
+    ShowRoleContactDefaults.load(showId),
+  ).wait;
+  return _closeoutSecretaryEmail(show, arba, roleDefaults);
+}
+
 class _ArbaDetailsPreviewPanel extends StatefulWidget {
   final String showId;
   final Future<void> Function() onSaved;
@@ -706,11 +740,7 @@ class _ArbaDetailsPreviewPanelState extends State<_ArbaDetailsPreviewPanel> {
             arba['secretary_address'],
             roleDefaults?.secretaryAddress,
           ]),
-          'Secretary Email': first([
-            show['secretary_email'],
-            arba['secretary_email'],
-            roleDefaults?.secretaryEmail,
-          ]),
+          'Secretary Email': _closeoutSecretaryEmail(show, arba, roleDefaults),
           'Secretary Phone': first([
             show['secretary_phone'],
             arba['secretary_phone'],
@@ -3087,6 +3117,7 @@ class _PublishResultsPanelState extends State<_PublishResultsPanel> {
             title: 'Please copy me when sending reports',
             description:
                 'Receive a blind copy of exhibitor, club, and ARBA reports.',
+            loadSuggestedAddress: _loadCloseoutSecretaryEmail,
             enabled: !_sending && !AppSession.supportReadOnly,
           ),
           const SizedBox(height: 12),

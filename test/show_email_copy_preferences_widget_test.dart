@@ -16,10 +16,14 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 void main() {
   const secretaryEmail = 'secretary@example.test';
+  const roleSecretaryEmail = 'assigned-secretary@example.test';
   const reportCopies = 'Please copy me when sending reports';
   const checkInCopies = 'Please copy me when emailing check-in sheets';
   final preferences = <String, String?>{};
   var automaticCheckIn = true;
+  String? showSecretaryEmail;
+  String? arbaSecretaryEmail;
+  String? assignedSecretaryEmail;
 
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
@@ -55,12 +59,20 @@ void main() {
             data = [
               {
                 'id': 'fixture-show',
-                'secretary_email': secretaryEmail,
+                'secretary_email': showSecretaryEmail,
                 'entry_close_at': '2027-01-01T18:00:00Z',
                 'auto_email_checkin_sheets': automaticCheckIn,
               },
             ];
           }
+        } else if (path == 'show_arba_report_details') {
+          data = [
+            {'secretary_email': arbaSecretaryEmail},
+          ];
+        } else if (path == 'show_role_contact_defaults') {
+          data = [
+            {'secretary_email': assignedSecretaryEmail},
+          ];
         }
         return http.Response(
           jsonEncode(data),
@@ -77,6 +89,9 @@ void main() {
   setUp(() {
     preferences.clear();
     automaticCheckIn = true;
+    showSecretaryEmail = secretaryEmail;
+    arbaSecretaryEmail = null;
+    assignedSecretaryEmail = null;
     SharedPreferences.setMockInitialValues({});
   });
 
@@ -99,9 +114,12 @@ void main() {
   final copyEmail = find.widgetWithText(TextFormField, 'Email for copies');
   final save = find.widgetWithText(OutlinedButton, 'Save copy preference');
 
-  testWidgets('Step 6 saves and clears the report copy address', (
+  testWidgets('Step 6 prefills the ARBA email from Step 1 and saves edits', (
     tester,
   ) async {
+    showSecretaryEmail = '  ';
+    arbaSecretaryEmail = secretaryEmail;
+    assignedSecretaryEmail = roleSecretaryEmail;
     preferences['checkin_sheets'] = 'checkin@example.test';
     await open(
       tester,
@@ -111,6 +129,7 @@ void main() {
         canFinalizeShow: true,
       ),
     );
+    expect(find.text(secretaryEmail), findsOneWidget);
     await tester.tap(find.text('Send Results'));
     await tester.pumpAndSettle();
     final toggle = find.widgetWithText(SwitchListTile, reportCopies);
@@ -156,6 +175,39 @@ void main() {
     expect(preferences['closeout_reports'], isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'Step 6 keeps an override and prefills the role email on re-enable',
+    (tester) async {
+      showSecretaryEmail = null;
+      assignedSecretaryEmail = roleSecretaryEmail;
+      preferences['closeout_reports'] = 'archive@example.test';
+      await open(
+        tester,
+        const ShowCloseoutV2PreviewPage(
+          showId: 'fixture-show',
+          showName: 'Fixture Show',
+          canFinalizeShow: true,
+        ),
+      );
+      expect(find.text(roleSecretaryEmail), findsOneWidget);
+      await tester.tap(find.text('Send Results'));
+      await tester.pumpAndSettle();
+      final toggle = find.widgetWithText(SwitchListTile, reportCopies);
+      await makeVisible(tester, copyEmail);
+      expect(find.text('archive@example.test'), findsOneWidget);
+      await makeVisible(tester, toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(copyEmail, findsNothing);
+      await makeVisible(tester, toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      await makeVisible(tester, copyEmail);
+      expect(find.text(roleSecretaryEmail), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets('Print Packs offers copies when automatic email is enabled', (
     tester,

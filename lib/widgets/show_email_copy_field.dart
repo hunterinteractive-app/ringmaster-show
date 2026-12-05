@@ -67,6 +67,7 @@ class SavedShowEmailCopyField extends StatefulWidget {
     required this.title,
     required this.description,
     this.suggestedAddress,
+    this.loadSuggestedAddress,
     this.enabled = true,
   });
 
@@ -75,6 +76,7 @@ class SavedShowEmailCopyField extends StatefulWidget {
   final String title;
   final String description;
   final String? suggestedAddress;
+  final Future<String> Function(String showId)? loadSuggestedAddress;
   final bool enabled;
 
   @override
@@ -101,7 +103,9 @@ class _SavedShowEmailCopyFieldState extends State<SavedShowEmailCopyField> {
     try {
       final address = await widget.preference.load(widget.showId);
       String? suggestedAddress;
-      if (widget.suggestedAddress == null && address == null) {
+      if (widget.loadSuggestedAddress case final loadSuggestedAddress?) {
+        suggestedAddress = await loadSuggestedAddress(widget.showId);
+      } else if (widget.suggestedAddress == null && address == null) {
         final show = await ringMasterClient
             .from('shows')
             .select('secretary_email')
