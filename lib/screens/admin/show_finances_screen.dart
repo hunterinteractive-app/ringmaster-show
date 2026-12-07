@@ -84,6 +84,7 @@ class _ShowFinancesScreenState extends State<ShowFinancesScreen> {
   }
 
   Future<void> _history(ShowFinanceRow row) async {
+    var corrected = false;
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => Theme(
@@ -91,9 +92,14 @@ class _ShowFinancesScreenState extends State<ShowFinancesScreen> {
         child: _FinanceHistoryDialog(
           row: row,
           load: () => _gateway.history(widget.showId, row.id),
+          save: (values) async {
+            await _gateway.record(widget.showId, row.id, values);
+            corrected = true;
+          },
         ),
       ),
     );
+    if (corrected && mounted) await _load();
   }
 
   OutstandingBalanceFilter get _outstandingFilter => switch (_filter) {
@@ -267,6 +273,8 @@ class _ShowFinancesScreenState extends State<ShowFinancesScreen> {
                                 'Online fees charged': 'online_fee_cents',
                                 'Refunded': 'refunded_cents',
                                 'Outstanding': 'due_cents',
+                                if (financeCents(summary['overpaid_cents']) > 0)
+                                  'Overpayments held': 'overpaid_cents',
                                 'Discounts': 'discount_cents',
                                 'Club earned (estimate)': 'club_earned_cents',
                               }.entries)
@@ -312,7 +320,7 @@ class _ShowFinancesScreenState extends State<ShowFinancesScreen> {
                         Text(
                           summary['club_earned_cents'] == null
                               ? 'Club earnings are unavailable because some payment or fee details are missing.'
-                              : 'Club earned estimates money collected online and externally, less refunds and payment fees. It excludes unpaid balances and is before paybacks, show expenses, and any fees on external payments.',
+                              : 'Club earned estimates money collected online and externally, less refunds, payment fees, and overpayments held. It excludes unpaid balances and is before paybacks, show expenses, and any fees on external payments.',
                         ),
                       ],
                     ),
@@ -342,6 +350,7 @@ class _ShowFinancesScreenState extends State<ShowFinancesScreen> {
                             'Unpaid',
                             'Partial',
                             'Paid',
+                            'Overpaid',
                           ])
                             ChoiceChip(
                               label: Text(status),
@@ -393,12 +402,16 @@ class _ShowFinancesScreenState extends State<ShowFinancesScreen> {
                           'Balance due: ${financeMoney(row.due, row.currency)}',
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
+                        if (row.overpaid > 0)
+                          Text(
+                            'Overpayment held: ${financeMoney(row.overpaid, row.currency)}',
+                          ),
                         const SizedBox(height: 12),
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
                           children: [
-                            if (row.due > 0)
+                            if (row.canRecordPayment)
                               FilledButton.icon(
                                 onPressed: () => _record(row),
                                 icon: const Icon(Icons.add_card),
@@ -445,8 +458,13 @@ class _ShowFinanceRecordDialogState extends State<ShowFinanceRecordDialog> {
   String _method = 'cash';
   DateTime _date = DateTime.now();
   bool _saving = false;
+  bool _confirmOverpayment = false;
   String? _error;
   Map<String, dynamic>? _submitted;
+
+  int get _excess => widget.credit
+      ? 0
+      : math.max(0, (parseFinanceAmount(_amount.text) ?? 0) - widget.row.due);
   @override
   void initState() {
     super.initState();
@@ -472,6 +490,7 @@ class _ShowFinanceRecordDialogState extends State<ShowFinanceRecordDialog> {
         'p_method': _method,
         'p_paid_at': _date.toUtc().toIso8601String(),
         'p_reference': _reference.text.trim(),
+        if (_excess > 0) 'p_allow_overpayment': true,
       },
     };
     setState(() {
@@ -530,15 +549,33 @@ class _ShowFinanceRecordDialogState extends State<ShowFinanceRecordDialog> {
                   decoration: InputDecoration(
                     labelText: 'Amount (${widget.row.currency.toUpperCase()})',
                   ),
+                  onChanged: widget.credit
+                      ? null
+                      : (_) => setState(() => _confirmOverpayment = false),
                   validator: (value) {
                     final cents = parseFinanceAmount(value ?? '');
                     return cents == null
                         ? 'Enter an amount greater than zero, with up to 2 decimal places.'
-                        : cents > widget.row.due
+                        : widget.credit && cents > widget.row.due
                         ? 'Amount cannot exceed the balance due.'
+                        : _excess > 0 && !_confirmOverpayment
+                        ? 'Confirm the overpayment below.'
                         : null;
                   },
                 ),
+                if (_excess > 0)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      'Record ${financeMoney(_excess, widget.row.currency)} as an overpayment',
+                    ),
+                    value: _confirmOverpayment,
+                    onChanged: _saving || _submitted != null
+                        ? null
+                        : (value) => setState(
+                            () => _confirmOverpayment = value == true,
+                          ),
+                  ),
                 const SizedBox(height: 12),
                 if (!widget.credit) ...[
                   DropdownButtonFormField<String>(
@@ -640,15 +677,50 @@ class _ShowFinanceRecordDialogState extends State<ShowFinanceRecordDialog> {
 }
 
 class _FinanceHistoryDialog extends StatefulWidget {
-  const _FinanceHistoryDialog({required this.row, required this.load});
+  const _FinanceHistoryDialog({
+    required this.row,
+    required this.load,
+    required this.save,
+  });
   final ShowFinanceRow row;
   final Future<Map<String, dynamic>> Function() load;
+  final Future<void> Function(Map<String, dynamic>) save;
   @override
   State<_FinanceHistoryDialog> createState() => _FinanceHistoryDialogState();
 }
 
 class _FinanceHistoryDialogState extends State<_FinanceHistoryDialog> {
   late Future<Map<String, dynamic>> _future = widget.load();
+
+  Future<void> _correct({
+    required String id,
+    required int amount,
+    required String currency,
+    required bool isCredit,
+  }) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => Theme(
+        data: AppTheme.surfaceDialogTheme(Theme.of(dialogContext)),
+        child: _FinanceCorrectionDialog(
+          exhibitor: widget.row.name,
+          currency: currency,
+          id: id,
+          originalAmount: amount,
+          isCredit: isCredit,
+          save: widget.save,
+        ),
+      ),
+    );
+    if (saved == true && mounted) {
+      final refreshed = widget.load();
+      setState(() {
+        _future = refreshed;
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: Text('Payment history · ${widget.row.name}'),
@@ -671,7 +743,8 @@ class _FinanceHistoryDialogState extends State<_FinanceHistoryDialog> {
               ],
             );
           }
-          if (!snapshot.hasData) {
+          if (snapshot.connectionState == ConnectionState.waiting ||
+              !snapshot.hasData) {
             return const Center(child: CircularProgressIndicator());
           }
           final data = snapshot.data!;
@@ -697,22 +770,64 @@ class _FinanceHistoryDialogState extends State<_FinanceHistoryDialog> {
                   title: Text(
                     'Original receipt: ${financeMoney(financeCents(p['amount_cents']), p['currency'] as String? ?? widget.row.currency)}',
                   ),
-                  subtitle: Text(
-                    '${p['payer_name'] ?? ''}\n${p['method'] ?? ''} · ${p['status']}\n${formatLocalDateTime((p['paid_at'] ?? p['created_at'])?.toString())}\n${p['reference'] ?? ''}',
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${p['payer_name'] ?? ''}\n${p['method'] ?? ''} · ${p['status']}\n${formatLocalDateTime((p['paid_at'] ?? p['created_at'])?.toString())}\n${p['reference'] ?? ''}',
+                      ),
+                      if (p['can_reverse'] == true)
+                        TextButton(
+                          onPressed: () => _correct(
+                            id: p['id'] as String,
+                            amount: financeCents(p['amount_cents']),
+                            currency:
+                                p['currency'] as String? ?? widget.row.currency,
+                            isCredit: false,
+                          ),
+                          child: const Text('Reverse payment'),
+                        ),
+                    ],
                   ),
                 ),
               for (final e in events)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text(
-                    e['kind'] == 'credit'
-                        ? 'Credit: ${financeMoney(financeCents(e['amount_cents']), widget.row.currency)}'
-                        : e['kind'] == 'allocation'
-                        ? 'Balance allocation updated'
-                        : 'External payment recorded',
-                  ),
-                  subtitle: Text(
-                    '${e['reason'] ?? ''}\n${formatLocalDateTime(e['created_at']?.toString())}',
+                  title: Text(switch (e['kind']) {
+                    'credit' =>
+                      'Credit: ${financeMoney(financeCents(e['current_amount_cents'] ?? e['amount_cents']), widget.row.currency)}',
+                    'credit_adjustment' =>
+                      'Credit adjusted from ${financeMoney(financeCents(e['previous_amount_cents']), widget.row.currency)} to ${financeMoney(financeCents(e['amount_cents']), widget.row.currency)}',
+                    'payment_reversal' =>
+                      'Payment reversed: ${financeMoney(financeCents(e['amount_cents']), widget.row.currency)}',
+                    'allocation' => 'Balance allocation updated',
+                    _ => 'External payment recorded',
+                  }),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        [
+                          if (e['reason'] case final String reason
+                              when reason.isNotEmpty)
+                            reason,
+                          if (e['actor_name'] case final String actor)
+                            'By $actor',
+                          formatLocalDateTime(e['created_at']?.toString()),
+                        ].join('\n'),
+                      ),
+                      if (e['kind'] == 'credit' &&
+                          e['current_amount_cents'] != null)
+                        TextButton(
+                          onPressed: () => _correct(
+                            id: e['id'] as String,
+                            amount: financeCents(e['current_amount_cents']),
+                            currency: widget.row.currency,
+                            isCredit: true,
+                          ),
+                          child: const Text('Adjust credit'),
+                        ),
+                    ],
                   ),
                 ),
               if (payments.isEmpty && events.isEmpty && allocations.isEmpty)
@@ -732,4 +847,186 @@ class _FinanceHistoryDialogState extends State<_FinanceHistoryDialog> {
       ),
     ],
   );
+}
+
+class _FinanceCorrectionDialog extends StatefulWidget {
+  const _FinanceCorrectionDialog({
+    required this.exhibitor,
+    required this.currency,
+    required this.id,
+    required this.originalAmount,
+    required this.isCredit,
+    required this.save,
+  });
+
+  final String exhibitor, currency, id;
+  final int originalAmount;
+  final bool isCredit;
+  final Future<void> Function(Map<String, dynamic>) save;
+
+  @override
+  State<_FinanceCorrectionDialog> createState() =>
+      _FinanceCorrectionDialogState();
+}
+
+class _FinanceCorrectionDialogState extends State<_FinanceCorrectionDialog> {
+  final _form = GlobalKey<FormState>();
+  final _reason = TextEditingController();
+  late final _amount = TextEditingController(
+    text: (widget.originalAmount / 100).toStringAsFixed(2),
+  );
+  Map<String, dynamic>? _submitted;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _reason.dispose();
+    _amount.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (!_form.currentState!.validate()) return;
+    _submitted ??= {
+      'p_request_id': const Uuid().v4(),
+      'p_reason': _reason.text.trim(),
+      if (widget.isCredit) ...{
+        'correction': 'credit_adjustment',
+        'p_credit_id': widget.id,
+        'p_amount_cents': parseFinanceAmount(_amount.text, allowZero: true),
+        'p_previous_amount_cents': widget.originalAmount,
+      } else ...{
+        'correction': 'payment_reversal',
+        'p_payment_id': widget.id,
+      },
+    };
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.save(_submitted!);
+      if (mounted) Navigator.of(context).pop(true);
+    } on PostgrestException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        if (error.code == '22023') {
+          _submitted = null;
+          _error = error.message;
+        } else {
+          _error =
+              'Could not confirm the correction. Retry uses the same request.';
+        }
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _error =
+              'Could not confirm the correction. Retry uses the same request.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final action = widget.isCredit ? 'Adjust credit' : 'Reverse payment';
+    final editable = !_saving && _submitted == null;
+    final amount = financeMoney(widget.originalAmount, widget.currency);
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        title: Text(action),
+        scrollable: true,
+        content: SizedBox(
+          width: 430,
+          child: Form(
+            key: _form,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.exhibitor,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                Text(
+                  widget.isCredit
+                      ? 'Current credit: $amount'
+                      : 'Recorded payment: $amount',
+                ),
+                if (!widget.isCredit)
+                  const Text(
+                    'This corrects the recorded balance. Any money returned to the exhibitor is handled separately.',
+                  ),
+                const SizedBox(height: 16),
+                if (widget.isCredit) ...[
+                  TextFormField(
+                    controller: _amount,
+                    enabled: editable,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: InputDecoration(
+                      labelText:
+                          'New credit (${widget.currency.toUpperCase()})',
+                      helperText: 'Enter 0 to remove the credit.',
+                    ),
+                    validator: (value) {
+                      final cents = parseFinanceAmount(
+                        value ?? '',
+                        allowZero: true,
+                      );
+                      if (cents == null) {
+                        return 'Enter zero or a positive amount with up to 2 decimal places.';
+                      }
+                      if (cents == widget.originalAmount) {
+                        return 'Enter a different amount.';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                TextFormField(
+                  controller: _reason,
+                  enabled: editable,
+                  decoration: const InputDecoration(labelText: 'Reason'),
+                  maxLength: 500,
+                  maxLines: 3,
+                  minLines: 1,
+                  validator: (value) => (value?.trim().length ?? 0) < 5
+                      ? 'Enter a reason of at least 5 characters.'
+                      : null,
+                ),
+                if (_error != null)
+                  Text(
+                    _error!,
+                    style: const TextStyle(color: AppColors.danger),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: _saving ? null : _save,
+            child: Text(
+              _saving
+                  ? 'Saving…'
+                  : _submitted != null
+                  ? 'Retry'
+                  : action,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

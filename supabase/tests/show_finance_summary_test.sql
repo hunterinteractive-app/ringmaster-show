@@ -65,7 +65,7 @@ insert into show_payments(id,show_id,exhibitor_id,currency,provider,status,payme
 select is((pg_temp.summary()->>'club_earned_cents')::int,12003,'duplicates, cancelled, pending excluded and manual receipt not counted twice');
 -- A failed refund is not money returned. Successful fee refunds are additional
 -- to the principal refunds already in exhibitor balances.
-insert into entry_refunds_private.requests values
+insert into entry_refunds_private.requests(show_id,currency,online_fee_cents,status) values
  (pg_temp.id('summary show'),'usd',90,'failed'),(pg_temp.id('summary show'),'usd',55,'succeeded');
 update summary_rows set data=jsonb_set(data,'{0,refunded_cents}','1000');
 update show_payments set application_fee_refunded_cents=21 where id=pg_temp.id('receipt1');

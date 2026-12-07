@@ -35,6 +35,25 @@ def run(container, database):
     assert row['due']==0 and row['received']==row['charges']
     print('PASS payment and credit cannot spend the same outstanding cents')
 
+    receipt = execute(f"select id from show_payments where show_id='{show}' and amount_cents=500").stdout.strip()
+    def reversal():
+        return f"select public.reverse_show_finance_payment('{show}','{exhibitor}','{receipt}','Wrong exhibitor','{uuid.uuid4()}');"
+    results = race([reversal(), reversal()])
+    assert sum(r.returncode == 0 for r in results) == 1, [r.stderr for r in results]
+    assert 'no longer eligible' in next(r.stderr for r in results if r.returncode)
+    assert execute(f"select count(*) from show_finances_private.events where payment_id='{receipt}' and kind='payment_reversal'").stdout.strip() == '1'
+    print('PASS competing reversals cancel only one receipt')
+
+    credit_id = execute(f"""set request.jwt.claims='{{"sub":"00000000-0000-4000-8000-000000000001","role":"authenticated"}}';
+    select public.credit_show_finance_balance('{show}','{exhibitor}',100,'Concurrent adjustment','{uuid.uuid4()}')->>'credit_id';""").stdout.splitlines()[-1]
+    def adjustment(amount):
+        return f"select public.adjust_show_finance_credit('{show}','{exhibitor}','{credit_id}',{amount},100,'Concurrent correction','{uuid.uuid4()}');"
+    results = race([adjustment(30), adjustment(50)])
+    assert sum(r.returncode == 0 for r in results) == 1, [r.stderr for r in results]
+    assert 'The credit changed' in next(r.stderr for r in results if r.returncode)
+    assert execute(f"select count(*) from show_finances_private.events where adjusts_event_id='{credit_id}'").stdout.strip() == '1'
+    print('PASS competing credit edits reject the stale amount')
+
     # Two additions can race for one original paid scratch. The balance lock
     # must preserve both additions while allowing only one automatic offset.
     from pathlib import Path

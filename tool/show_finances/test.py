@@ -23,7 +23,8 @@ try:
  add is_show_addon_carrier boolean,add is_checkin_fee_carrier boolean,add is_exhibitor_fee_carrier boolean;
  create table show_payment_sessions(id uuid,cart_id uuid,status text,quote_snapshot jsonb,created_at timestamptz default now());
  create schema entry_refunds_private;
- create table entry_refunds_private.requests(show_id uuid,currency text,online_fee_cents integer,status text);
+ create table entry_refunds_private.requests(show_id uuid,currency text,online_fee_cents integer,status text,payment_id uuid);
+ create table public.profiles(user_id uuid primary key, display_name text);
  create table show_checkin_audit_events(show_id uuid,exhibitor_id uuid,event_type text,actor_type text,actor_user_id uuid,details jsonb);
  ''')
  sql((root/'supabase/migrations/20261112014121_maintain_manual_entry_balances.sql').read_text())
@@ -36,6 +37,7 @@ try:
  sql((root/'supabase/migrations/20261118030022_automatic_scratch_replacement_offsets.sql').read_text())
  sql((root/'supabase/migrations/20261121015533_reviewed_unpaid_cart_quote_corrections.sql').read_text())
  sql((root/'supabase/migrations/20261121020058_preserve_replacement_credits_for_corrected_quotes.sql').read_text())
+ sql((root/'supabase/migrations/20261207071155_show_finance_receipt_and_credit_corrections.sql').read_text())
  report=(root/'supabase/migrations/20260910213930_attribute_checkin_fees_to_report_sections.sql').read_text()
  marker='create or replace function public.report_show_exhibitor_balances_scoped('
  start=report.index(marker,report.index(marker)+len(marker));end=report.index('\n$$;',start)+len('\n$$;')
@@ -50,6 +52,8 @@ try:
  if 'not ok ' in output or '1..' not in output: raise RuntimeError('Tests failed')
  output=sql((root/'supabase/tests/show_finance_summary_test.sql').read_text());print(output)
  if 'not ok ' in output or '1..' not in output: raise RuntimeError('Summary tests failed')
+ output=sql((root/'supabase/tests/show_finance_corrections_test.sql').read_text());print(output)
+ if 'not ok ' in output or '1..' not in output: raise RuntimeError('Finance correction tests failed')
  output=sql((root/'supabase/tests/reviewed_cart_quote_corrections_test.sql').read_text());print(output)
  if 'not ok ' in output or '1..14' not in output: raise RuntimeError('Reviewed quote tests failed')
  output=sql((root/'supabase/tests/scratch_replacement_offsets_test.sql').read_text());print(output)

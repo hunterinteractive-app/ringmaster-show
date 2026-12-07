@@ -335,11 +335,11 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
     switch (field) {
       case 'class_name':
       case 'sex':
-        return Colors.orange.withValues(alpha: .14);
+        return AppColors.warningBg;
       case 'tattoo':
-        return Colors.red.withValues(alpha: .12);
+        return AppColors.dangerBg;
       default:
-        return Colors.blueGrey.withValues(alpha: .10);
+        return AppColors.surface;
     }
   }
 
@@ -352,9 +352,13 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
       initialDate: initial,
       firstDate: DateTime(2020),
       lastDate: DateTime(now.year + 5),
+      builder: (context, child) => Theme(
+        data: AppTheme.surfaceDialogTheme(Theme.of(context)),
+        child: child!,
+      ),
     );
 
-    if (picked == null) return;
+    if (picked == null || !mounted) return;
 
     setState(() {
       if (isStart) {
@@ -471,9 +475,25 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
     html.Url.revokeObjectUrl(url);
   }
 
-  Widget _filters({required bool showCorrectionFilters}) {
-    return Card(
+  Widget _surfaceCard(
+    BuildContext context, {
+    required Widget child,
+    EdgeInsetsGeometry? margin,
+    ShapeBorder? shape,
+  }) => AppTheme.surfaceTextScope(
+    context,
+    child: Card(
       elevation: 0,
+      color: AppColors.surface,
+      margin: margin,
+      shape: shape,
+      child: child,
+    ),
+  );
+
+  Widget _filters(BuildContext context, {required bool showCorrectionFilters}) {
+    return _surfaceCard(
+      context,
       margin: const EdgeInsets.fromLTRB(16, 16, 16, 8),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       child: Padding(
@@ -530,6 +550,7 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
                   SizedBox(
                     width: 190,
                     child: DropdownButtonFormField<String>(
+                      isExpanded: true,
                       initialValue: _fieldFilter,
                       decoration: const InputDecoration(
                         labelText: 'Field',
@@ -556,6 +577,7 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
                   SizedBox(
                     width: 220,
                     child: DropdownButtonFormField<String>(
+                      isExpanded: true,
                       initialValue: _roleFilter,
                       decoration: const InputDecoration(
                         labelText: 'Approved role',
@@ -630,12 +652,14 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
         children: [
           Icon(icon, size: 14, color: Colors.black54),
           const SizedBox(width: 5),
-          Text(
-            label,
-            style: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: Colors.black54,
+          Flexible(
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: AppColors.muted,
+              ),
             ),
           ),
         ],
@@ -644,14 +668,15 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
   }
 
   Widget _statusCard(
+    BuildContext context,
     String text, {
     bool loading = false,
     String? error,
     VoidCallback? onRetry,
   }) {
     return Center(
-      child: Card(
-        elevation: 0,
+      child: _surfaceCard(
+        context,
         margin: const EdgeInsets.all(24),
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -682,19 +707,22 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
       margin: const EdgeInsets.fromLTRB(16, 16, 16, 0),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Colors.amber.shade100,
+        color: AppColors.warningBg,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.amber.shade300),
+        border: Border.all(color: AppColors.warningBorder),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.support_agent, size: 18),
+          const Icon(Icons.support_agent, size: 18, color: AppColors.warning),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               message,
-              style: const TextStyle(fontWeight: FontWeight.w700),
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                color: AppColors.warning,
+              ),
             ),
           ),
         ],
@@ -702,13 +730,14 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
     );
   }
 
-  Widget _correctionsTab() {
+  Widget _correctionsTab(BuildContext context) {
     if (_loadingCorrections) {
-      return _statusCard('Loading QR overrides...', loading: true);
+      return _statusCard(context, 'Loading QR overrides...', loading: true);
     }
 
     if (_correctionsError != null) {
       return _statusCard(
+        context,
         'Failed to load QR overrides.',
         error: _correctionsError,
         onRetry: _loadCorrections,
@@ -724,21 +753,27 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
             'Support Mode — Viewing QR correction overrides as an admin while viewing another user.',
           ),
         ],
-        _filters(showCorrectionFilters: true),
+        _filters(context, showCorrectionFilters: true),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-          child: Row(
-            children: [
-              Text('${rows.length} override${rows.length == 1 ? '' : 's'}'),
-              const Spacer(),
-              OutlinedButton.icon(
-                onPressed: rows.isEmpty
-                    ? null
-                    : () => _downloadCsv(corrections: true),
-                icon: const Icon(Icons.download_outlined),
-                label: const Text('Download CSV'),
-              ),
-            ],
+          child: SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                Text('${rows.length} override${rows.length == 1 ? '' : 's'}'),
+                OutlinedButton.icon(
+                  onPressed: rows.isEmpty
+                      ? null
+                      : () => _downloadCsv(corrections: true),
+                  icon: const Icon(Icons.download_outlined),
+                  label: const Text('Download CSV'),
+                ),
+              ],
+            ),
           ),
         ),
         if (rows.isNotEmpty)
@@ -752,88 +787,100 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
         Expanded(
           child: rows.isEmpty
               ? _statusCard(
+                  context,
                   'No QR correction overrides match the current filters.',
                 )
               : SingleChildScrollView(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                   child: SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
-                    child: DataTable(
-                      columns: const [
-                        DataColumn(label: Text('')),
-                        DataColumn(label: Text('When')),
-                        DataColumn(label: Text('Animal')),
-                        DataColumn(label: Text('Ear #')),
-                        DataColumn(label: Text('Exhibitor')),
-                        DataColumn(label: Text('Breed / Variety / Class')),
-                        DataColumn(label: Text('Field')),
-                        DataColumn(label: Text('Old')),
-                        DataColumn(label: Text('New')),
-                        DataColumn(label: Text('Reason')),
-                        DataColumn(label: Text('Writer')),
-                        DataColumn(label: Text('Phone')),
-                        DataColumn(label: Text('Approved Role')),
-                        DataColumn(label: Text('PIN')),
-                      ],
-                      rows: rows.map((row) {
-                        final field = _text(row, 'field_name');
-                        return DataRow(
-                          color: WidgetStatePropertyAll(_severityColor(field)),
-                          cells: [
-                            DataCell(Icon(_severityIcon(field), size: 18)),
-                            DataCell(Text(_fmtDateTime(row['created_at']))),
-                            DataCell(
-                              Text(
-                                _text(row, 'animal_name').isEmpty
-                                    ? '(Unnamed)'
-                                    : _text(row, 'animal_name'),
-                              ),
+                    child: _surfaceCard(
+                      context,
+                      margin: EdgeInsets.zero,
+                      child: DataTable(
+                        headingTextStyle: const TextStyle(
+                          color: AppColors.text,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        dataTextStyle: const TextStyle(color: AppColors.text),
+                        columns: const [
+                          DataColumn(label: Text('')),
+                          DataColumn(label: Text('When')),
+                          DataColumn(label: Text('Animal')),
+                          DataColumn(label: Text('Ear #')),
+                          DataColumn(label: Text('Exhibitor')),
+                          DataColumn(label: Text('Breed / Variety / Class')),
+                          DataColumn(label: Text('Field')),
+                          DataColumn(label: Text('Old')),
+                          DataColumn(label: Text('New')),
+                          DataColumn(label: Text('Reason')),
+                          DataColumn(label: Text('Writer')),
+                          DataColumn(label: Text('Phone')),
+                          DataColumn(label: Text('Approved Role')),
+                          DataColumn(label: Text('PIN')),
+                        ],
+                        rows: rows.map((row) {
+                          final field = _text(row, 'field_name');
+                          return DataRow(
+                            color: WidgetStatePropertyAll(
+                              _severityColor(field),
                             ),
-                            DataCell(Text(_text(row, 'tattoo'))),
-                            DataCell(
-                              SizedBox(
-                                width: 180,
-                                child: Text(_text(row, 'exhibitor_label')),
-                              ),
-                            ),
-                            DataCell(
-                              SizedBox(
-                                width: 260,
-                                child: Text(
-                                  [
-                                    _text(row, 'breed'),
-                                    _text(row, 'variety'),
-                                    [
-                                      _text(row, 'class_name'),
-                                      _text(row, 'sex'),
-                                    ].where((x) => x.isNotEmpty).join(' '),
-                                  ].where((x) => x.isNotEmpty).join(' • '),
+                            cells: [
+                              DataCell(Icon(_severityIcon(field), size: 18)),
+                              DataCell(Text(_fmtDateTime(row['created_at']))),
+                              DataCell(
+                                Text(
+                                  _text(row, 'animal_name').isEmpty
+                                      ? '(Unnamed)'
+                                      : _text(row, 'animal_name'),
                                 ),
                               ),
-                            ),
-                            DataCell(Text(_fieldLabel(field))),
-                            DataCell(Text(_text(row, 'old_value'))),
-                            DataCell(Text(_text(row, 'new_value'))),
-                            DataCell(
-                              SizedBox(
-                                width: 260,
-                                child: Text(_text(row, 'reason')),
+                              DataCell(Text(_text(row, 'tattoo'))),
+                              DataCell(
+                                SizedBox(
+                                  width: 180,
+                                  child: Text(_text(row, 'exhibitor_label')),
+                                ),
                               ),
-                            ),
-                            DataCell(Text(_text(row, 'writer_name'))),
-                            DataCell(Text(_text(row, 'writer_phone'))),
-                            DataCell(
-                              Text(
-                                _text(
-                                  row,
-                                  'approved_by_role',
-                                ).replaceAll('_', ' '),
+                              DataCell(
+                                SizedBox(
+                                  width: 260,
+                                  child: Text(
+                                    [
+                                      _text(row, 'breed'),
+                                      _text(row, 'variety'),
+                                      [
+                                        _text(row, 'class_name'),
+                                        _text(row, 'sex'),
+                                      ].where((x) => x.isNotEmpty).join(' '),
+                                    ].where((x) => x.isNotEmpty).join(' • '),
+                                  ),
+                                ),
                               ),
-                            ),
-                            DataCell(Text(_text(row, 'approved_by_pin'))),
-                          ],
-                        );
-                      }).toList(),
+                              DataCell(Text(_fieldLabel(field))),
+                              DataCell(Text(_text(row, 'old_value'))),
+                              DataCell(Text(_text(row, 'new_value'))),
+                              DataCell(
+                                SizedBox(
+                                  width: 260,
+                                  child: Text(_text(row, 'reason')),
+                                ),
+                              ),
+                              DataCell(Text(_text(row, 'writer_name'))),
+                              DataCell(Text(_text(row, 'writer_phone'))),
+                              DataCell(
+                                Text(
+                                  _text(
+                                    row,
+                                    'approved_by_role',
+                                  ).replaceAll('_', ' '),
+                                ),
+                              ),
+                              DataCell(Text(_text(row, 'approved_by_pin'))),
+                            ],
+                          );
+                        }).toList(),
+                      ),
                     ),
                   ),
                 ),
@@ -842,13 +889,14 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
     );
   }
 
-  Widget _writersTab() {
+  Widget _writersTab(BuildContext context) {
     if (_loadingWriters) {
-      return _statusCard('Loading QR writers...', loading: true);
+      return _statusCard(context, 'Loading QR writers...', loading: true);
     }
 
     if (_writersError != null) {
       return _statusCard(
+        context,
         'Failed to load QR writers.',
         error: _writersError,
         onRetry: _loadWriters,
@@ -868,21 +916,22 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
             'Support Mode — Viewing QR writer activity as an admin while viewing another user.',
           ),
         ],
-        _filters(showCorrectionFilters: false),
+        _filters(context, showCorrectionFilters: false),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-          child: Row(
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               _summaryPill(
                 icon: Icons.edit_note_outlined,
                 label: '${rows.length} writer${rows.length == 1 ? '' : 's'}',
               ),
-              const SizedBox(width: 8),
               _summaryPill(
                 icon: Icons.check_circle_outline,
                 label: '$totalEntriesWritten entries written',
               ),
-              const Spacer(),
               OutlinedButton.icon(
                 onPressed: rows.isEmpty
                     ? null
@@ -896,6 +945,7 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
         Expanded(
           child: rows.isEmpty
               ? _statusCard(
+                  context,
                   'No QR writer activity matches the current filters.',
                 )
               : ListView.separated(
@@ -920,9 +970,14 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
                     final previewTattoos = tattoos.take(20).join(', ');
                     final extraTattooCount =
                         tattoos.length - tattoos.take(20).length;
+                    final writerTheme = AppTheme.surfaceTheme(
+                      Theme.of(context),
+                    );
+                    final detailHeading = writerTheme.textTheme.titleSmall
+                        ?.copyWith(fontWeight: FontWeight.w800);
 
-                    return Card(
-                      elevation: 0,
+                    return _surfaceCard(
+                      context,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(18),
                         side: BorderSide(
@@ -930,9 +985,9 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
                         ),
                       ),
                       child: Theme(
-                        data: Theme.of(
-                          context,
-                        ).copyWith(dividerColor: Colors.transparent),
+                        data: writerTheme.copyWith(
+                          dividerColor: Colors.transparent,
+                        ),
                         child: ExpansionTile(
                           tilePadding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
                           childrenPadding: const EdgeInsets.fromLTRB(
@@ -977,11 +1032,7 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
                           children: [
                             Align(
                               alignment: Alignment.centerLeft,
-                              child: Text(
-                                'Wrote for',
-                                style: Theme.of(context).textTheme.titleSmall
-                                    ?.copyWith(fontWeight: FontWeight.w800),
-                              ),
+                              child: Text('Wrote for', style: detailHeading),
                             ),
                             const SizedBox(height: 8),
                             if (classes.isEmpty)
@@ -1013,11 +1064,7 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
                             const SizedBox(height: 14),
                             Align(
                               alignment: Alignment.centerLeft,
-                              child: Text(
-                                'Ear numbers',
-                                style: Theme.of(context).textTheme.titleSmall
-                                    ?.copyWith(fontWeight: FontWeight.w800),
-                              ),
+                              child: Text('Ear numbers', style: detailHeading),
                             ),
                             const SizedBox(height: 6),
                             Align(
@@ -1047,6 +1094,8 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
       child: Scaffold(
         backgroundColor: AppColors.bg,
         appBar: AppBar(
+          backgroundColor: AppColors.header,
+          foregroundColor: AppColors.headerText,
           title: Text('Audit Log — ${widget.showName}'),
           actions: [
             IconButton(
@@ -1056,9 +1105,9 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
             ),
           ],
           bottom: const TabBar(
-            labelColor: Colors.white,
-            unselectedLabelColor: Colors.white70,
-            indicatorColor: Colors.white,
+            labelColor: AppColors.headerText,
+            unselectedLabelColor: AppColors.headerText,
+            indicatorColor: AppColors.headerText,
             labelStyle: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
             unselectedLabelStyle: TextStyle(
               fontWeight: FontWeight.w600,
@@ -1070,7 +1119,14 @@ class _AdminAuditLogScreenState extends State<AdminAuditLogScreen> {
             ],
           ),
         ),
-        body: TabBarView(children: [_correctionsTab(), _writersTab()]),
+        body: AppTheme.gradientTextScope(
+          context,
+          child: Builder(
+            builder: (context) => TabBarView(
+              children: [_correctionsTab(context), _writersTab(context)],
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:supabase/supabase.dart';
 import 'package:intl/intl.dart';
 
@@ -5,7 +7,7 @@ int financeCents(Object? value) => int.tryParse('$value') ?? 0;
 final _financeNumberFormat = NumberFormat('#,##0.00', 'en_US');
 String financeMoney(int cents, String currency) =>
     '${currency.toUpperCase()} ${_financeNumberFormat.format(cents / 100)}';
-int? parseFinanceAmount(String text) {
+int? parseFinanceAmount(String text, {bool allowZero = false}) {
   final value = text.trim();
   if (!RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(value)) return null;
   final parts = value.split('.');
@@ -14,7 +16,7 @@ int? parseFinanceAmount(String text) {
   final cents =
       whole * 100 +
       (parts.length == 2 ? int.parse(parts[1].padRight(2, '0')) : 0);
-  return cents > 0 && cents <= 2147483647 ? cents : null;
+  return cents >= (allowZero ? 0 : 1) && cents <= 2147483647 ? cents : null;
 }
 
 class ShowFinanceRow {
@@ -44,7 +46,17 @@ class ShowFinanceRow {
   int cents(String key) => financeCents(data[key]);
   int get due => cents('due_cents');
   int get received => cents('online_cents') + cents('manual_cents');
-  String get status => due == 0
+  int get overpaid =>
+      math.max(0, received - cents('refunded_cents') - cents('charges_cents'));
+  bool get canRecordPayment =>
+      due > 0 ||
+      cents('charges_cents') > 0 ||
+      cents('entry_count') > 0 ||
+      cents('fur_count') > 0 ||
+      received > 0;
+  String get status => overpaid > 0
+      ? 'Overpaid'
+      : due == 0
       ? 'Paid'
       : received > cents('refunded_cents')
       ? 'Partial'
@@ -74,11 +86,14 @@ List<Map<String, dynamic>> showFinanceSummaries(Map<String, dynamic>? data) {
         'charges_cents': 0,
         'refunded_cents': 0,
         'due_cents': 0,
+        'overpaid_cents': 0,
       },
     );
     for (final key in ['charges_cents', 'refunded_cents', 'due_cents']) {
       totals[key] = financeCents(totals[key]) + row.cents(key);
     }
+    totals['overpaid_cents'] =
+        financeCents(totals['overpaid_cents']) + row.overpaid;
   }
   return currencies.values.toList()
     ..sort((a, b) => '${a['currency']}'.compareTo('${b['currency']}'));
@@ -129,14 +144,18 @@ class ShowFinancesService implements ShowFinanceGateway {
     String exhibitorId,
     Map<String, dynamic> values,
   ) async {
-    final credit = values['credit'] == true;
+    final params = Map<String, dynamic>.of(values);
+    final correction = params.remove('correction');
+    final credit = params.remove('credit') == true;
+    final function = switch (correction) {
+      'payment_reversal' => 'reverse_show_finance_payment',
+      'credit_adjustment' => 'adjust_show_finance_credit',
+      _ =>
+        credit ? 'credit_show_finance_balance' : 'record_show_finance_payment',
+    };
     await client.rpc(
-      credit ? 'credit_show_finance_balance' : 'record_show_finance_payment',
-      params: {
-        'p_show_id': showId,
-        'p_exhibitor_id': exhibitorId,
-        ...Map<String, dynamic>.from(values)..remove('credit'),
-      },
+      function,
+      params: {'p_show_id': showId, 'p_exhibitor_id': exhibitorId, ...params},
     );
   }
 }

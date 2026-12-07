@@ -69,8 +69,43 @@ class FakeFinance extends ShowFinanceGateway {
   ) async {
     saved.add(Map.of(values));
     if (failSave) throw Exception('response lost');
-    rows.first['due_cents'] = 1000 - (values['p_amount_cents'] as int);
-    rows.first['manual_cents'] = values['p_amount_cents'];
+    final row = rows.firstWhere((r) => r['exhibitor_id'] == exhibitor);
+    final payments = historyData['payments'] as List? ?? [];
+    final events = historyData['events'] as List? ?? [];
+    switch (values['correction']) {
+      case 'payment_reversal':
+        final payment = payments.firstWhere(
+          (p) => p['id'] == values['p_payment_id'],
+        );
+        payment['status'] = 'reversed';
+        payment['can_reverse'] = false;
+        row['manual_cents'] =
+            financeCents(row['manual_cents']) -
+            financeCents(payment['amount_cents']);
+      case 'credit_adjustment':
+        final credit = events.firstWhere(
+          (e) => e['id'] == values['p_credit_id'],
+        );
+        final previous = financeCents(credit['current_amount_cents']);
+        row['charges_cents'] =
+            financeCents(row['charges_cents']) +
+            previous -
+            financeCents(values['p_amount_cents']);
+        credit['current_amount_cents'] = values['p_amount_cents'];
+      default:
+        if (values['credit'] == true) {
+          row['charges_cents'] =
+              financeCents(row['charges_cents']) -
+              financeCents(values['p_amount_cents']);
+        } else {
+          row['manual_cents'] =
+              financeCents(row['manual_cents']) +
+              financeCents(values['p_amount_cents']);
+        }
+    }
+    final due =
+        financeCents(row['charges_cents']) - ShowFinanceRow(row).received;
+    row['due_cents'] = due < 0 ? 0 : due;
   }
 }
 
@@ -97,8 +132,16 @@ Future<void> reveal(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
+Finder exhibitorAction(String label) => find.descendant(
+  of: find.ancestor(
+    of: find.text('Demo Exhibitor'),
+    matching: find.byType(Card),
+  ),
+  matching: find.text(label),
+);
+
 void checkDialogTheme(WidgetTester tester) {
-  final theme = Theme.of(tester.element(find.byType(AlertDialog)));
+  final theme = Theme.of(tester.element(find.byType(AlertDialog).last));
   expect(theme.dialogTheme.backgroundColor, AppColors.surface);
   final bg = AppColors.surface.computeLuminance();
   for (final color in [
@@ -281,17 +324,14 @@ void main() {
     (tester) async {
       final gateway = FakeFinance()..failSave = true;
       await start(tester, gateway);
-      await reveal(tester, find.text('Record payment'));
-      await tester.tap(find.text('Record payment'));
+      await reveal(tester, exhibitorAction('Record payment'));
+      await tester.tap(exhibitorAction('Record payment'));
       await tester.pumpAndSettle();
       checkDialogTheme(tester);
       await tester.enterText(find.byType(TextFormField).first, '11');
       await tester.tap(find.text('Record payment').last);
       await tester.pumpAndSettle();
-      expect(
-        find.text('Amount cannot exceed the balance due.'),
-        findsOneWidget,
-      );
+      expect(find.text('Confirm the overpayment below.'), findsOneWidget);
       expect(gateway.saved, isEmpty);
       await tester.enterText(find.byType(TextFormField).first, '4.25');
       await tester.tap(find.byType(DropdownButtonFormField<String>));
@@ -351,6 +391,121 @@ void main() {
     expect(gateway.saved.single.containsKey('p_method'), isFalse);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('overpayment requires confirmation and displays the excess', (
+    tester,
+  ) async {
+    final gateway = FakeFinance();
+    await start(tester, gateway);
+    await reveal(tester, exhibitorAction('Record payment'));
+    await tester.tap(exhibitorAction('Record payment'));
+    await tester.pumpAndSettle();
+    checkDialogTheme(tester);
+    await tester.enterText(find.byType(TextFormField).first, '11.25');
+    await tester.pumpAndSettle();
+    final confirm = find.widgetWithText(
+      CheckboxListTile,
+      'Record USD 1.25 as an overpayment',
+    );
+    await tester.ensureVisible(confirm);
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Record payment').last);
+    await tester.pumpAndSettle();
+    expect(gateway.saved.single['p_amount_cents'], 1125);
+    expect(gateway.saved.single['p_allow_overpayment'], true);
+    await reveal(tester, find.text('Overpayment held: USD 1.25'));
+    expect(find.text('Overpaid · 2 entries · 0 fur'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('phone history reverses a manual payment and adjusts a credit', (
+    tester,
+  ) async {
+    final gateway = FakeFinance();
+    gateway.rows.first['manual_cents'] = 500;
+    gateway.historyData = {
+      'payments': [
+        {
+          'id': 'manual',
+          'amount_cents': 500,
+          'status': 'paid',
+          'can_reverse': true,
+        },
+        {
+          'id': 'online',
+          'amount_cents': 900,
+          'status': 'paid',
+          'can_reverse': false,
+        },
+      ],
+      'events': [
+        {
+          'id': 'credit',
+          'kind': 'credit',
+          'amount_cents': 250,
+          'current_amount_cents': 250,
+        },
+      ],
+    };
+    await start(tester, gateway);
+    await reveal(tester, exhibitorAction('Payment history'));
+    await tester.tap(exhibitorAction('Payment history'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reverse payment'), findsOneWidget);
+    await tester.tap(find.text('Reverse payment'));
+    await tester.pumpAndSettle();
+    checkDialogTheme(tester);
+    final dialog = find.byType(AlertDialog).last;
+    Finder action(String label) => find.descendant(
+      of: dialog,
+      matching: find.widgetWithText(FilledButton, label),
+    );
+    await tester.tap(action('Reverse payment'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Enter a reason of at least 5 characters.'),
+      findsOneWidget,
+    );
+    expect(gateway.saved, isEmpty);
+    await tester.enterText(find.byType(TextFormField).last, 'Wrong exhibitor');
+    await tester.tap(action('Reverse payment'));
+    await tester.pumpAndSettle();
+    expect(gateway.saved.single['p_payment_id'], 'manual');
+    expect(find.textContaining('reversed'), findsOneWidget);
+    expect(find.text('Reverse payment'), findsNothing);
+
+    final adjust = find.widgetWithText(TextButton, 'Adjust credit');
+    final historyList = find.descendant(
+      of: dialog,
+      matching: find.byType(ListView),
+    );
+    await tester.dragUntilVisible(
+      adjust.hitTestable(),
+      historyList,
+      const Offset(0, -170),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(adjust);
+    await tester.pumpAndSettle();
+    checkDialogTheme(tester);
+    final creditAmount = find.widgetWithText(TextFormField, 'New credit (USD)');
+    await tester.enterText(creditAmount, '0.50');
+    await tester.enterText(
+      find.byType(TextFormField).last,
+      'Four entries scratched',
+    );
+    await tester.tap(action('Adjust credit'));
+    await tester.pumpAndSettle();
+    expect(gateway.saved.last['p_credit_id'], 'credit');
+    expect(gateway.saved.last['p_previous_amount_cents'], 250);
+    expect(gateway.saved.last['p_amount_cents'], 50);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(gateway.loads, 2);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('the outstanding report follows the payment status filter', (
     tester,
   ) async {
@@ -398,7 +553,7 @@ void main() {
     await tester.pumpAndSettle();
     await reveal(tester, find.text('Paid Exhibitor'));
     expect(find.text('Demo Exhibitor'), findsNothing);
-    expect(find.text('Record payment'), findsNothing);
+    expect(find.text('Record payment'), findsOneWidget);
     gateway.failHistory = true;
     await reveal(tester, find.text('Payment history'));
     await tester.tap(find.text('Payment history'));
