@@ -1,3 +1,4 @@
+import '../catalog/recognition_timeline.dart';
 import 'results_rules.dart';
 
 enum RabbitBreedStructure {
@@ -68,7 +69,9 @@ ResolvedRabbitVariety resolveRabbitVariety(Map<String, dynamic> entry) {
     stableKey: identity.isEmpty
         ? 'variety:$breed:unassigned'
         : 'variety:$breed:$identity',
-    displayName: name.isEmpty ? '(No Variety Assigned)' : name,
+    displayName: name.isEmpty
+        ? '(No Variety Assigned)'
+        : resultsRecognitionDisplayName(name, entry),
     recognized: identity.isNotEmpty,
   );
 }

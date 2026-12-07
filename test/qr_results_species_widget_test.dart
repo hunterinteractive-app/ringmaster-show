@@ -67,9 +67,25 @@ void main() {
         } else if (path == 'get_qr_results_entry_rows') {
           final params = jsonDecode(request.body) as Map;
           expect(params['p_section_id'], 'open');
-          expect(params['p_breed'], 'American');
+          final breed = params['p_breed'];
+          expect(breed, anyOf('American', 'Velveteen Lop (COD)'));
           response = params['p_after_entry_id'] != null
               ? []
+              : breed == 'Velveteen Lop (COD)'
+              ? [
+                  for (final (index, variety, status) in [
+                    (0, 'Broken (COD)', 'cod'),
+                    (2, 'Solid (COD)', 'recognized'),
+                  ])
+                    {
+                      ...projection[index],
+                      'species': 'rabbit',
+                      'breed': breed,
+                      'variety': variety,
+                      'breed_recognition_status': 'recognized',
+                      'recognition_status': status,
+                    },
+                ]
               : groupedRabbit
               ? [
                   for (final (index, group, variety, awards) in [
@@ -151,11 +167,36 @@ void main() {
       expect(screen.entries.map((e) => e['sex']), ['Boar', 'Boar']);
       expect(projection.first['sex'], 'Buck');
       expect(projection.last['sex'], 'Doe');
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pumpAndSettle();
+      final search = find.widgetWithText(
+        TextField,
+        'Search ear, coop, or exhibitor',
+      );
+      final searchTheme = Theme.of(tester.element(search));
+      final input = tester.widget<TextField>(search).decoration!;
+      final fill = searchTheme.inputDecorationTheme.fillColor!
+          .computeLuminance();
+      for (final style in [input.labelStyle, input.floatingLabelStyle]) {
+        expect(
+          (fill + .05) / (style!.color!.computeLuminance() + .05),
+          greaterThanOrEqualTo(4.5),
+        );
+      }
+      await tester.enterText(search, 'missing');
+      await tester.pumpAndSettle();
+      expect(find.text('No matching entries in this class.'), findsOneWidget);
+      await tester.enterText(search, ' cavy1 ');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('CAVY2'), findsNothing);
+      expect(find.text('2 entries'), findsOneWidget);
       await tester.tap(find.textContaining('CAVY1').last);
       await tester.pumpAndSettle();
       expect(find.byType(ResultsEntrySheet), findsOneWidget);
       expect(find.text('Placement'), findsOneWidget);
       expect(find.byType(CheckboxListTile), findsNothing);
+      tester.view.physicalSize = const Size(1200, 1000);
+      await tester.pumpAndSettle();
 
       final navigator = tester.state<NavigatorState>(find.byType(Navigator));
       projection[1]['placement'] = '2';
@@ -307,6 +348,50 @@ void main() {
     expect(find.textContaining('Already awarded: BOV'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'QR shows recognized Velveteen Lop and Solid but keeps Broken COD',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: const QrResultsEntryScreen(
+            showId: 'show',
+            sectionId: 'open',
+            breedId: 'Velveteen Lop (COD)',
+            token: '',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final writerForm = find.text('Continue to Results');
+      if (writerForm.evaluate().isNotEmpty) {
+        await tester.enterText(
+          find.byType(TextFormField).at(0),
+          'Synthetic Clerk',
+        );
+        await tester.enterText(find.byType(TextFormField).at(1), '3175550100');
+        await tester.tap(writerForm);
+        await tester.pumpAndSettle();
+      }
+      expect(find.textContaining('Velveteen Lop (COD)'), findsNothing);
+      await tester.tap(find.text('Class placements'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(AppBar, 'Velveteen Lop'), findsOneWidget);
+      expect(find.text('Solid'), findsOneWidget);
+      expect(find.text('Broken (COD)'), findsOneWidget);
+      expect(find.text('Solid (COD)'), findsNothing);
+      final appBar = tester.widget<AppBar>(find.byType(AppBar));
+      final light = appBar.backgroundColor!.computeLuminance();
+      final dark = appBar.foregroundColor!.computeLuminance();
+      expect((light + .05) / (dark + .05), greaterThanOrEqualTo(4.5));
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('expired QR shows lock instead of writer form', (tester) async {
     locked = true;

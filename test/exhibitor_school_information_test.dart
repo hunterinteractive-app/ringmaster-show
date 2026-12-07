@@ -6,8 +6,9 @@ import 'package:ringmaster_show/theme/app_theme.dart';
 void main() {
   Future<void> open(
     WidgetTester tester,
-    Future<Map<String, dynamic>> Function() loader,
-  ) async {
+    Future<Map<String, dynamic>> Function() loader, {
+    bool readOnly = true,
+  }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -28,8 +29,10 @@ void main() {
                   exhibitor: const {
                     'id': 'kid',
                     'showing_name': 'Youth Exhibitor',
+                    'type': 'adult',
                   },
                   showId: 'show',
+                  readOnly: readOnly,
                   schoolInformationLoader: loader,
                 ),
               ),
@@ -51,6 +54,29 @@ void main() {
       'state': 'TX',
     },
   };
+
+  testWidgets('Edit Exhibitor can select Youth on a phone', (tester) async {
+    await open(tester, () async => {'applicable': false}, readOnly: false);
+    final field = find.widgetWithText(
+      DropdownButtonFormField<String>,
+      'Exhibitor Type',
+    );
+    expect(find.text('Open'), findsOneWidget);
+    await tester.tap(field);
+    await tester.pumpAndSettle();
+    final youth = find.text('Youth').last;
+    final textStyle = DefaultTextStyle.of(tester.element(youth)).style;
+    final background = AppColors.surface.computeLuminance();
+    final foreground = textStyle.color!.computeLuminance();
+    expect((background + .05) / (foreground + .05), greaterThanOrEqualTo(4.5));
+    await tester.tap(youth);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: field, matching: find.text('Youth')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'View Exhibitor shows readable, read-only school details on phone',

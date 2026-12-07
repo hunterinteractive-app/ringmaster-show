@@ -85,7 +85,11 @@ class ExhibitorMailingLabelsPdf {
                           crossAxisAlignment: pw.CrossAxisAlignment.start,
                           children: [
                             pw.Text(
-                              page[i].name,
+                              [
+                                page[i].name,
+                                if (page[i].division.isNotEmpty)
+                                  page[i].division,
+                              ].join(' • '),
                               style: pw.TextStyle(
                                 fontSize: 10,
                                 fontWeight: pw.FontWeight.bold,

@@ -102,3 +102,17 @@ String recognitionDisplayName(String name, RecognitionStatus status) {
       .replaceAll(RegExp(r'\s+'), ' ');
   return status == RecognitionStatus.cod ? '$plain (COD)' : plain;
 }
+
+String resultsRecognitionDisplayName(String name, Map<String, dynamic> entry) {
+  return entry['recognition_status'] == RecognitionStatus.recognized.name
+      ? recognitionDisplayName(name, RecognitionStatus.recognized)
+      : name;
+}
+
+String resultsBreedDisplayName(String name, Map<String, dynamic>? entry) {
+  final status =
+      entry?['breed_recognition_status'] ?? entry?['recognition_status'];
+  return status == RecognitionStatus.recognized.name
+      ? recognitionDisplayName(name, RecognitionStatus.recognized)
+      : name;
+}

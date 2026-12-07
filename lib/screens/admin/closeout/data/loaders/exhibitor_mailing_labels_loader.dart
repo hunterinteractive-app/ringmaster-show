@@ -13,10 +13,16 @@ class ExhibitorMailingLabel {
     required this.number,
     required this.address,
     this.hasMailingAddress = true,
+    this.hasOpenEntries = false,
+    this.hasYouthEntries = false,
   });
   final String id, name, lastName, number;
   final List<String> address;
   final bool hasMailingAddress;
+  final bool hasOpenEntries, hasYouthEntries;
+
+  String get division =>
+      [if (hasOpenEntries) 'Open', if (hasYouthEntries) 'Youth'].join(' / ');
 }
 
 class ExhibitorMailingLabelsLoader {
@@ -31,7 +37,7 @@ class ExhibitorMailingLabelsLoader {
       final page = await supabase
           .from('entries')
           .select('''
-        id,exhibitor_id,
+        id,exhibitor_id,show_sections(kind),
         exhibitors!entries_exhibitor_id_fkey(
           id,display_name,first_name,last_name,exhibitor_number,
           address_line1,address_line2,city,state,zip
@@ -71,11 +77,16 @@ List<ExhibitorMailingLabel> buildExhibitorMailingLabels(
       cityState,
       text(raw['zip']),
     ].where((v) => v.isNotEmpty).join(' ');
+    final section = entry['show_sections'];
+    final kind = section is Map ? text(section['kind']).toLowerCase() : '';
+    final existing = labels[id];
     labels[id] = ExhibitorMailingLabel(
       id: id,
       name: name,
       lastName: text(raw['last_name']),
       number: text(raw['exhibitor_number']),
+      hasOpenEntries: kind == 'open' || existing?.hasOpenEntries == true,
+      hasYouthEntries: kind == 'youth' || existing?.hasYouthEntries == true,
       hasMailingAddress:
           text(raw['address_line1']).isNotEmpty &&
           text(raw['city']).isNotEmpty &&

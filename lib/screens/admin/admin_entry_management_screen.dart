@@ -2369,6 +2369,7 @@ class _EditExhibitorSheet extends StatefulWidget {
 class _EditExhibitorSheetState extends State<_EditExhibitorSheet> {
   bool _saving = false;
   String? _msg;
+  String? _exhibitorType;
 
   late final TextEditingController _showingName;
   late final TextEditingController _firstName;
@@ -2386,6 +2387,8 @@ class _EditExhibitorSheetState extends State<_EditExhibitorSheet> {
   void initState() {
     super.initState();
 
+    final type = widget.exhibitor['type']?.toString().trim().toLowerCase();
+    if (type == 'adult' || type == 'youth') _exhibitorType = type;
     _showingName = TextEditingController(
       text:
           (widget.exhibitor['showing_name'] ??
@@ -2518,6 +2521,9 @@ class _EditExhibitorSheetState extends State<_EditExhibitorSheet> {
             'state': state,
             'zip': zip,
             'arba_number': arbaNumber.isEmpty ? null : arbaNumber,
+            if (_exhibitorType != null &&
+                _exhibitorType != widget.exhibitor['type'])
+              'type': _exhibitorType,
           })
           .eq('id', exhibitorId)
           .filter('owner_user_id', 'is', 'null');
@@ -2600,6 +2606,24 @@ class _EditExhibitorSheetState extends State<_EditExhibitorSheet> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (_exhibitorType != null) ...[
+                    DropdownButtonFormField<String>(
+                      initialValue: _exhibitorType,
+                      dropdownColor: AppColors.surface,
+                      decoration: const InputDecoration(
+                        labelText: 'Exhibitor Type',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: const [
+                        DropdownMenuItem(value: 'adult', child: Text('Open')),
+                        DropdownMenuItem(value: 'youth', child: Text('Youth')),
+                      ],
+                      onChanged: _saving || widget.readOnly
+                          ? null
+                          : (value) => setState(() => _exhibitorType = value),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                   TextField(
                     controller: _showingName,
                     enabled: !_saving && !widget.readOnly,

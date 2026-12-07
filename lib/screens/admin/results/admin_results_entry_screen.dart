@@ -1,3 +1,4 @@
+import 'package:ringmaster_show/services/catalog/recognition_timeline.dart';
 import 'package:ringmaster_show/services/results/class_population.dart';
 import 'package:ringmaster_show/services/results/cod_eligibility.dart';
 import 'package:ringmaster_show/services/final_award_format.dart';
@@ -3270,7 +3271,10 @@ class _AdminResultsEntryScreenState extends State<AdminResultsEntryScreen> {
                                   ),
                                 ),
                                 title: Text(
-                                  breed,
+                                  resultsBreedDisplayName(
+                                    breed,
+                                    breedEntries.first,
+                                  ),
                                   style: const TextStyle(
                                     color: AppColors.headerForeground,
                                     fontWeight: FontWeight.w700,
@@ -3615,6 +3619,10 @@ class _ResultsGroupScreenState extends State<_ResultsGroupScreen> {
   @override
   Widget build(BuildContext context) {
     final grouped = _groupByGroupName();
+    final breedLabel = resultsBreedDisplayName(
+      widget.breed,
+      _entries.firstOrNull,
+    );
     final groups = (grouped.keys.toList()
       ..sort((a, b) {
         int sortFor(String key) {
@@ -3642,7 +3650,7 @@ class _ResultsGroupScreenState extends State<_ResultsGroupScreen> {
         elevation: 0,
         backgroundColor: AppColors.header,
         foregroundColor: AppColors.headerText,
-        title: Text(widget.breed),
+        title: Text(breedLabel),
       ),
       body: AppTheme.gradientTextScope(
         context,
@@ -3688,7 +3696,7 @@ class _ResultsGroupScreenState extends State<_ResultsGroupScreen> {
                                 style: TextStyle(fontWeight: FontWeight.w700),
                               ),
                               subtitle: Text(
-                                '${_validationIssues.length} ${widget.breed} award issue${_validationIssues.length == 1 ? '' : 's'} need review',
+                                '${_validationIssues.length} $breedLabel award issue${_validationIssues.length == 1 ? '' : 's'} need review',
                               ),
                               children: _validationIssues.map((issue) {
                                 final sectionIssue =
@@ -4099,6 +4107,10 @@ class _ResultsVarietyScreenState extends State<_ResultsVarietyScreen> {
   @override
   Widget build(BuildContext context) {
     final grouped = _groupByVariety();
+    final breedLabel = resultsBreedDisplayName(
+      widget.breed,
+      _entries.firstOrNull,
+    );
     final varieties = grouped.keys.toList()
       ..sort((a, b) {
         final aRows = grouped[a] ?? const <Map<String, dynamic>>[];
@@ -4130,7 +4142,7 @@ class _ResultsVarietyScreenState extends State<_ResultsVarietyScreen> {
         elevation: 0,
         backgroundColor: AppColors.header,
         foregroundColor: AppColors.headerText,
-        title: Text(widget.parentGroupLabel ?? widget.breed),
+        title: Text(widget.parentGroupLabel ?? breedLabel),
       ),
       body: AppTheme.gradientTextScope(
         context,
@@ -4153,8 +4165,8 @@ class _ResultsVarietyScreenState extends State<_ResultsVarietyScreen> {
                           alignment: Alignment.centerLeft,
                           child: Text(
                             widget.parentGroupLabel == null
-                                ? '${widget.showName} • ${widget.sectionLabel} • ${widget.breed}'
-                                : '${widget.showName} • ${widget.sectionLabel} • ${widget.breed} • ${widget.parentGroupLabel}',
+                                ? '${widget.showName} • ${widget.sectionLabel} • $breedLabel'
+                                : '${widget.showName} • ${widget.sectionLabel} • $breedLabel • ${widget.parentGroupLabel}',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ),
@@ -4728,6 +4740,10 @@ class _ResultsClassSexScreenState extends State<_ResultsClassSexScreen> {
   Widget build(BuildContext context) {
     final grouped = _groupByClassSex();
     final labels = _sortedLabels(grouped);
+    final breedLabel = resultsBreedDisplayName(
+      widget.breed,
+      _entries.firstOrNull,
+    );
 
     return Scaffold(
       backgroundColor: AppColors.bg,
@@ -4735,7 +4751,11 @@ class _ResultsClassSexScreenState extends State<_ResultsClassSexScreen> {
         elevation: 0,
         backgroundColor: AppColors.header,
         foregroundColor: AppColors.headerText,
-        title: Text(widget.contextLabel),
+        title: Text(
+          widget.contextLabel == widget.breed
+              ? breedLabel
+              : widget.contextLabel,
+        ),
       ),
       body: AppTheme.gradientTextScope(
         context,
@@ -4760,7 +4780,7 @@ class _ResultsClassSexScreenState extends State<_ResultsClassSexScreen> {
                             [
                               widget.showName,
                               widget.sectionLabel,
-                              widget.breed,
+                              breedLabel,
                               if (widget.contextLabel != widget.breed &&
                                   widget.contextLabel.trim().isNotEmpty)
                                 widget.contextLabel,
@@ -4944,6 +4964,7 @@ class ResultsAnimalsScreen extends StatefulWidget {
 class ResultsAnimalsScreenState extends State<ResultsAnimalsScreen> {
   late List<Map<String, dynamic>> _entries;
   late final List<String> _entryNavigationOrder;
+  String _entrySearch = '';
   String? _msg;
   String? _currentJudgeId;
   bool _didAutoOpenInitialEntry = false;
@@ -6115,6 +6136,24 @@ class ResultsAnimalsScreenState extends State<ResultsAnimalsScreen> {
   @override
   Widget build(BuildContext context) {
     final entryCount = _entries.length;
+    final breedLabel = resultsBreedDisplayName(
+      widget.breed,
+      _entries.firstOrNull,
+    );
+    final visibleIndexes = <int>[
+      for (var i = 0; i < entryCount; i++)
+        if (_entrySearch.isEmpty ||
+            [
+              _entries[i]['tattoo'],
+              _entries[i]['coop_number'],
+              _exhibitorName(_entries[i]),
+            ].any(
+              (value) =>
+                  value?.toString().toLowerCase().contains(_entrySearch) ??
+                  false,
+            ))
+          i,
+    ];
     final exhibitorCount = _entries
         .map((e) => (e['exhibitor_id'] ?? '').toString())
         .where((x) => x.isNotEmpty)
@@ -6152,7 +6191,7 @@ class ResultsAnimalsScreenState extends State<ResultsAnimalsScreen> {
                             [
                               widget.showName,
                               widget.sectionLabel,
-                              widget.breed,
+                              breedLabel,
                               if (widget.variety.trim().isNotEmpty)
                                 widget.variety,
                             ].join(' • '),
@@ -6188,6 +6227,23 @@ class ResultsAnimalsScreenState extends State<ResultsAnimalsScreen> {
                             ],
                           ),
                         ),
+                        if (widget.isQrEntryMode) ...[
+                          const SizedBox(height: 12),
+                          TextField(
+                            decoration: const InputDecoration(
+                              prefixIcon: Icon(Icons.search),
+                              labelText: 'Search ear, coop, or exhibitor',
+                              labelStyle: TextStyle(color: AppColors.muted),
+                              floatingLabelStyle: TextStyle(
+                                color: AppColors.secondaryButton,
+                              ),
+                              border: OutlineInputBorder(),
+                            ),
+                            onChanged: (value) => setState(
+                              () => _entrySearch = value.trim().toLowerCase(),
+                            ),
+                          ),
+                        ],
                         if (_msg != null) ...[
                           const SizedBox(height: 12),
                           Align(
@@ -6213,11 +6269,17 @@ class ResultsAnimalsScreenState extends State<ResultsAnimalsScreen> {
               ),
             ),
             const SizedBox(height: 12),
+            if (visibleIndexes.isEmpty && _entrySearch.isNotEmpty)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('No matching entries in this class.'),
+              ),
             Expanded(
               child: ListView.builder(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                itemCount: _entries.length,
-                itemBuilder: (context, i) {
+                itemCount: visibleIndexes.length,
+                itemBuilder: (context, visibleIndex) {
+                  final i = visibleIndexes[visibleIndex];
                   final e = _entries[i];
                   final coopNumber = (e['coop_number'] ?? '').toString().trim();
                   final animalName = (e['animal_name'] ?? '').toString().trim();
@@ -7613,9 +7675,15 @@ class ResultsEntrySheetState extends State<ResultsEntrySheet> {
     final coopNumber = (widget.entry['coop_number'] ?? '').toString().trim();
     final animalName = (widget.entry['animal_name'] ?? '').toString().trim();
     final tattoo = (widget.entry['tattoo'] ?? '').toString().trim();
-    final breed = (widget.entry['breed'] ?? '').toString();
+    final breed = resultsBreedDisplayName(
+      (widget.entry['breed'] ?? '').toString(),
+      widget.entry,
+    );
     final groupName = _entryGroupDisplayName(widget.entry);
-    final variety = (widget.entry['variety'] ?? '').toString();
+    final variety = resultsRecognitionDisplayName(
+      (widget.entry['variety'] ?? '').toString(),
+      widget.entry,
+    );
     final sex = (widget.entry['sex'] ?? '').toString();
     final className = (widget.entry['class_name'] ?? '').toString();
     final scratched = _isScratched(widget.entry);

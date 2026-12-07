@@ -124,9 +124,23 @@ void main() {
         'zip': '46201',
       },
     };
-    final rows = buildExhibitorMailingLabels([entry, entry]);
+    final rows = buildExhibitorMailingLabels([
+      {
+        ...entry,
+        'show_sections': {'kind': 'open'},
+      },
+      {
+        ...entry,
+        'show_sections': {'kind': 'youth'},
+      },
+      {
+        ...entry,
+        'show_sections': {'kind': 'open'},
+      },
+    ]);
     expect(rows.length, 1);
     expect(rows.first.name, 'Amy Brown');
+    expect(rows.first.division, 'Open / Youth');
     expect(rows.first.address, [
       '123 Main St',
       'Apt 4',
@@ -199,6 +213,8 @@ void main() {
               : 'Exhibitor $i Sample',
           lastName: 'Sample',
           number: '$i',
+          hasOpenEntries: true,
+          hasYouthEntries: i.isOdd,
           address: [
             '123 Long Meadow Drive',
             'Apartment 456',

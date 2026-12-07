@@ -40,6 +40,20 @@ void main() {
     expect(resolve(DateTime(2027, 12, 31)), RecognitionStatus.recognized);
     expect(resolve(DateTime(2028, 1, 1)), RecognitionStatus.retired);
   });
+  test('recognized breed and COD variety get independent labels', () {
+    const breed = 'Velveteen Lop (COD)';
+    const broken = 'Broken (COD)';
+    const december = {
+      'breed_recognition_status': 'recognized',
+      'recognition_status': 'cod',
+    };
+    expect(resultsBreedDisplayName(breed, december), 'Velveteen Lop');
+    expect(resultsRecognitionDisplayName(broken, december), broken);
+    expect(
+      resultsBreedDisplayName(breed, const {'recognition_status': 'cod'}),
+      breed,
+    );
+  });
   test(
     'canonical identity survives COD suffix and capitalization differences',
     () {
@@ -64,6 +78,18 @@ void main() {
           'recognition_status': status.name,
           'uses_variety_awards': true,
         };
+        final variety = const RabbitResultsRules().varietyIdentity(entry);
+        expect(
+          variety.displayName,
+          status == RecognitionStatus.recognized ? 'Brindle' : 'Brindle (COD)',
+        );
+        expect(
+          variety.stableKey,
+          const RabbitResultsRules().varietyIdentity({
+            ...entry,
+            'recognition_status': 'cod',
+          }).stableKey,
+        );
         for (final award in ['BOB', 'BOSB', 'Best 4-Class', 'Best In Show']) {
           expect(
             const RabbitResultsRules().canUseAward(

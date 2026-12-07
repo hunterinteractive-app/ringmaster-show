@@ -2,6 +2,7 @@ import 'package:ringmaster_show/screens/admin/closeout/data/results_entry_reader
 // lib/screens/admin/judging/mobile/qr_results_entry_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:ringmaster_show/services/catalog/recognition_timeline.dart';
 import 'package:ringmaster_show/services/results/rabbit_results_structure.dart';
 import 'package:ringmaster_show/services/results/results_rules.dart';
 import 'package:ringmaster_show/services/results/results_rules_router.dart';
@@ -606,7 +607,7 @@ class _QrResultsEntryScreenState extends State<QrResultsEntryScreen> {
       return _QrWriterInfoScreen(
         showName: _showName,
         sectionLabel: sectionLabel,
-        breed: widget.breedId,
+        breed: resultsBreedDisplayName(widget.breedId, _entries.firstOrNull),
         initialName: _rememberedWriterName,
         initialPhone: _rememberedWriterPhone,
         onContinue: (name, phone) {
@@ -1048,6 +1049,7 @@ class _QrBreedDrilldownScreenState extends State<_QrBreedDrilldownScreen> {
       List<Map<String, dynamic>> rows,
     )
     onTap,
+    String Function(String name, Map<String, dynamic> entry)? displayLabel,
     String? judgeScopeLabel,
     _QrAwardLevel? awards,
   }) async {
@@ -1119,8 +1121,9 @@ class _QrBreedDrilldownScreenState extends State<_QrBreedDrilldownScreen> {
                     );
                   }
 
-                  final label = labels[i];
-                  final rows = grouped[label]!;
+                  final key = labels[i];
+                  final rows = grouped[key]!;
+                  final label = displayLabel?.call(key, rows.first) ?? key;
                   final completed = _completedCount(rows);
                   final statusColor = _statusColor(rows);
                   return Card(
@@ -1163,9 +1166,13 @@ class _QrBreedDrilldownScreenState extends State<_QrBreedDrilldownScreen> {
   }
 
   Future<void> _openNextLevel(List<Map<String, dynamic>> entries) {
+    final breedLabel = resultsBreedDisplayName(
+      widget.breed,
+      entries.firstOrNull,
+    );
     if (widget.showsByGroup) {
       return _openResultsList(
-        title: widget.breed,
+        title: breedLabel,
         entries: entries,
         groupBy: _groupName,
         onTap: (label, rows) => widget.showsByVariety
@@ -1174,9 +1181,9 @@ class _QrBreedDrilldownScreenState extends State<_QrBreedDrilldownScreen> {
       );
     }
     if (widget.showsByVariety) {
-      return _openVarieties(widget.breed, entries);
+      return _openVarieties(breedLabel, entries);
     }
-    return _openClassList(widget.breed, entries);
+    return _openClassList(breedLabel, entries);
   }
 
   Future<void> _openVarieties(
@@ -1190,6 +1197,7 @@ class _QrBreedDrilldownScreenState extends State<_QrBreedDrilldownScreen> {
       final variety = _varietyName(entry);
       return variety.isEmpty ? '(No Variety Assigned)' : variety;
     },
+    displayLabel: resultsRecognitionDisplayName,
     judgeScopeLabel: groupScope ? 'Judge for this group' : null,
     awards: groupScope ? _QrAwardLevel.group : null,
     onTap: (label, rows) => _openClassList(label, rows, _QrAwardLevel.variety),
@@ -1225,7 +1233,12 @@ class _QrBreedDrilldownScreenState extends State<_QrBreedDrilldownScreen> {
           showName: widget.showName,
           sectionLabel: widget.sectionLabel,
           breed: widget.breed,
-          variety: entries.isEmpty ? '' : _varietyName(entries.first),
+          variety: entries.isEmpty
+              ? ''
+              : resultsRecognitionDisplayName(
+                  _varietyName(entries.first),
+                  entries.first,
+                ),
           classSexLabel: label,
           isFurOrWoolClass: _isFurOrWoolClass(entries),
           entries: entries,
@@ -1273,6 +1286,10 @@ class _QrBreedDrilldownScreenState extends State<_QrBreedDrilldownScreen> {
         .length;
     final completedCount = _completedCount(_entries);
     final breedStatusColor = _statusColor(_entries);
+    final breedLabel = resultsBreedDisplayName(
+      widget.breed,
+      _entries.firstOrNull,
+    );
 
     return Scaffold(
       backgroundColor: AppColors.bg,
@@ -1306,7 +1323,7 @@ class _QrBreedDrilldownScreenState extends State<_QrBreedDrilldownScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      '${widget.sectionLabel} • ${widget.breed}',
+                      '${widget.sectionLabel} • $breedLabel',
                       style: const TextStyle(
                         color: Colors.black54,
                         fontWeight: FontWeight.w600,
@@ -1634,7 +1651,8 @@ class _QrAwardsScreenState extends State<_QrAwardsScreen> {
 
   String _classDescription(Map<String, dynamic> entry) => [
     if ((entry['group_name'] ?? '').toString().isNotEmpty) entry['group_name'],
-    if ((entry['variety'] ?? '').toString().isNotEmpty) entry['variety'],
+    if ((entry['variety'] ?? '').toString().isNotEmpty)
+      resultsRecognitionDisplayName(entry['variety'].toString(), entry),
     widget.classLabel(entry),
   ].join(' • ');
 
@@ -1737,7 +1755,10 @@ class _QrAwardsScreenState extends State<_QrAwardsScreen> {
                 if (index == 0) {
                   final scope = [
                     widget.sectionLabel,
-                    widget.breed,
+                    resultsBreedDisplayName(
+                      widget.breed,
+                      breedEntries.firstOrNull,
+                    ),
                     if (widget.scopeLabel != null) widget.scopeLabel!,
                   ].join(' • ');
                   final emptyMessage = widget.level == _QrAwardLevel.breed
