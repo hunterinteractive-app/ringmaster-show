@@ -31,6 +31,13 @@ String normalizeResultsRuleKey(Object? value) => (value ?? '')
     .toLowerCase()
     .replaceAll(RegExp(r'\s+'), ' ');
 
+bool rabbitUsesBreedAgeAwards(Object? breed) => const {
+  'american sable',
+  'american sables',
+  'himalayan',
+  'checkered giant',
+}.contains(normalizeResultsRuleKey(breed));
+
 bool resultsRuleBool(Object? value) {
   if (value == true) return true;
   final normalized = normalizeResultsRuleKey(value);

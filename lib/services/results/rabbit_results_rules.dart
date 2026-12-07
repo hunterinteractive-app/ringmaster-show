@@ -149,12 +149,7 @@ class RabbitResultsRules implements ResultsRules {
     final breed = normalizeResultsRuleKey(
       resultsRuleText(entry, const ['breed', 'breed_name']),
     );
-    final supportsBestAge = const {
-      'american sable',
-      'american sables',
-      'himalayan',
-      'checkered giant',
-    }.contains(breed);
+    final supportsBestAge = rabbitUsesBreedAgeAwards(breed);
     final isHimalayan = breed == 'himalayan';
     final awards = <String>[
       if (usesVarietyLayer(entry)) ...[

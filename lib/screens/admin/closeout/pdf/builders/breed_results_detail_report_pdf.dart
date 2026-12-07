@@ -13,7 +13,7 @@ import '../../models/clubs/breed_results_detail_report_data.dart';
 import '../../utils/breed_results_detail_order.dart';
 
 /// Bump when the Breed Results Detail PDF template changes.
-const String breedResultsDetailReportVersion = '0.6.6';
+const String breedResultsDetailReportVersion = '0.6.7';
 
 class BreedResultsDetailReportPdf {
   final Uint8List? logoBytes;
@@ -84,7 +84,10 @@ class BreedResultsDetailReportPdf {
     for (final section in sections) {
       final isNoResults =
           section.noResultsFound ||
-          (section.breedAwards.isEmpty && section.varieties.isEmpty);
+          (section.breedAwards.isEmpty &&
+              section.varieties.isEmpty &&
+              section.disqualifications.isEmpty &&
+              section.zeroPointExhibitors.isEmpty);
 
       pdf.addPage(
         pw.MultiPage(
@@ -98,7 +101,10 @@ class BreedResultsDetailReportPdf {
               scope: data.scope,
               showLetter: section.showLetter,
               judgeName: section.judgeName,
-              totalAnimalsShown: section.totalAnimalsShown,
+              totalAnimalsShown:
+                  data.showLetter == 'ALL' || section.noResultsFound
+                  ? section.totalAnimalsShown
+                  : _totalAnimalsShown(section.varieties, data.breedName),
               showName: showName,
               showDate: showDate,
               arbaSanctionNumber: data.arbaSanction,
@@ -118,8 +124,7 @@ class BreedResultsDetailReportPdf {
             else
               ..._buildSections(
                 breedName: data.breedName,
-                breedAwards: section.breedAwards,
-                varieties: section.varieties,
+                section: section,
                 isRabbit: breedResultsDetailUsesRabbitClassLayout(data.species),
               ),
           ],
@@ -348,14 +353,51 @@ class BreedResultsDetailReportPdf {
 
   List<pw.Widget> _buildSections({
     required String breedName,
-    required List<BreedAward> breedAwards,
-    required List<VarietySection> varieties,
+    required BreedResultsDetailSection section,
     required bool isRabbit,
   }) {
     final widgets = <pw.Widget>[];
+    final breedAwards = section.breedAwards;
+    final varieties = section.varieties;
+    final ageHeadcounts = section.breedAgeHeadcounts;
+    const ageAwardCodes = {'BJB', 'BSB'};
+    if (ageHeadcounts != null) {
+      widgets.add(_sectionTitle('Breed Age Awards'));
+      widgets.add(
+        _buildReportTable(
+          headers: const [
+            'Award',
+            'Animal',
+            'Exhibitor',
+            'Animals judged',
+            'Points',
+          ],
+          rows: [
+            for (final code in ageAwardCodes)
+              ..._breedAgeAwardRows(
+                code,
+                breedAwards.where(
+                  (award) => breedResultsDetailAwardCode(award.award) == code,
+                ),
+                code == 'BJB' ? ageHeadcounts.juniors : ageHeadcounts.seniors,
+              ),
+          ],
+        ),
+      );
+      widgets.add(pw.SizedBox(height: 12));
+    }
 
-    final orderedShowAwards = [...breedAwards]
-      ..sort(compareBreedResultsDetailAwards);
+    final orderedShowAwards =
+        breedAwards
+            .where(
+              (award) =>
+                  ageHeadcounts == null ||
+                  !ageAwardCodes.contains(
+                    breedResultsDetailAwardCode(award.award),
+                  ),
+            )
+            .toList()
+          ..sort(compareBreedResultsDetailAwards);
 
     if (orderedShowAwards.isNotEmpty) {
       widgets.add(_sectionTitle('Show Awards'));
@@ -391,8 +433,97 @@ class BreedResultsDetailReportPdf {
     widgets.add(pw.SizedBox(height: 8));
     widgets.add(_buildPointsSummary(breedName, breedAwards, varieties));
 
+    if (section.disqualifications.isNotEmpty) {
+      widgets.add(pw.SizedBox(height: 8));
+      widgets.add(_sectionTitle('Disqualifications (DQ)'));
+      final showBreed = !isRabbit || breedName == 'All Breeds';
+      widgets.add(
+        _buildReportTable(
+          headers: [
+            'Animal',
+            'Exhibitor',
+            if (showBreed) 'Breed',
+            'Variety',
+            'Class',
+            'Reason',
+          ],
+          rows: [
+            for (final dq in section.disqualifications)
+              [
+                dq.animal,
+                dq.exhibitorName,
+                if (showBreed) dq.breedName,
+                dq.variety,
+                [
+                  dq.className,
+                  dq.sex,
+                ].where((part) => part.isNotEmpty).join(' '),
+                dq.reason,
+              ],
+          ],
+        ),
+      );
+    }
+    if (section.zeroPointExhibitors.isNotEmpty) {
+      widgets.add(pw.SizedBox(height: 8));
+      widgets.add(_sectionTitle('Zero-point exhibitors who showed'));
+      final names = section.zeroPointExhibitors;
+      widgets.add(
+        _buildReportTable(
+          rows: [
+            for (var i = 0; i < names.length; i += 3)
+              [
+                for (var offset = 0; offset < 3; offset++)
+                  i + offset < names.length ? names[i + offset] : '',
+              ],
+          ],
+        ),
+      );
+    }
+
     return widgets;
   }
+
+  List<List<String>> _breedAgeAwardRows(
+    String code,
+    Iterable<BreedAward> winners,
+    int animalsJudged,
+  ) {
+    if (winners.isEmpty) {
+      return [
+        [_awardLabel(code), '', 'Not recorded', '$animalsJudged', ''],
+      ];
+    }
+    return [
+      for (final winner in winners)
+        [
+          _awardLabel(code),
+          winner.animal,
+          winner.exhibitorName,
+          '$animalsJudged',
+          _points(winner.pointsEarned),
+        ],
+    ];
+  }
+
+  pw.Widget _buildReportTable({
+    List<String>? headers,
+    required List<List<String>> rows,
+  }) => pw.TableHelper.fromTextArray(
+    headers: headers,
+    headerCount: headers == null ? 0 : 1,
+    data: rows,
+    headerDecoration: const pw.BoxDecoration(color: PdfColors.blueGrey700),
+    headerStyle: pw.TextStyle(
+      color: PdfColors.white,
+      fontSize: 7.5,
+      fontWeight: pw.FontWeight.bold,
+    ),
+    cellStyle: const pw.TextStyle(fontSize: 7.5),
+    border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.5),
+    oddRowDecoration: const pw.BoxDecoration(color: PdfColors.grey100),
+    cellPadding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+  );
 
   pw.Widget _buildPointsSummary(
     String breedName,

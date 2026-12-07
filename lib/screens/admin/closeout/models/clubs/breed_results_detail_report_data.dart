@@ -52,6 +52,9 @@ class BreedResultsDetailSection {
   final int totalAnimalsShown;
   final List<BreedAward> breedAwards;
   final List<VarietySection> varieties;
+  final ({int juniors, int seniors})? breedAgeHeadcounts;
+  final List<BreedDisqualification> disqualifications;
+  final List<String> zeroPointExhibitors;
   final bool noResultsFound;
 
   const BreedResultsDetailSection({
@@ -60,7 +63,30 @@ class BreedResultsDetailSection {
     this.totalAnimalsShown = 0,
     required this.breedAwards,
     required this.varieties,
+    this.breedAgeHeadcounts,
+    this.disqualifications = const [],
+    this.zeroPointExhibitors = const [],
     this.noResultsFound = false,
+  });
+}
+
+class BreedDisqualification {
+  final String animal;
+  final String exhibitorName;
+  final String breedName;
+  final String variety;
+  final String className;
+  final String sex;
+  final String reason;
+
+  const BreedDisqualification({
+    required this.animal,
+    required this.exhibitorName,
+    required this.breedName,
+    required this.variety,
+    required this.className,
+    required this.sex,
+    required this.reason,
   });
 }
 

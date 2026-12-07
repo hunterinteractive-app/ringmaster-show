@@ -63,7 +63,7 @@ List<Map<String, dynamic>> entryRows() => [
         },
 ].reversed.toList();
 
-SupabaseClient fixture({bool cavy = false}) => SupabaseClient(
+SupabaseClient fixture({bool cavy = false, String? breed}) => SupabaseClient(
   'http://fixture.invalid',
   'key',
   authOptions: const AuthClientOptions(autoRefreshToken: false),
@@ -132,6 +132,49 @@ SupabaseClient fixture({bool cavy = false}) => SupabaseClient(
             },
         ];
     }
+    if (breed == 'Himalayan') {
+      switch (name) {
+        case 'entries':
+          data = _himalayanReportRows();
+        case 'report_results_entry_rows_dated':
+        case 'report_results_entry_rows_for_breed_detail_dated':
+          data = [
+            for (final entry in _himalayanReportRows())
+              {...entry, 'result_status': entry['result_status'] ?? 'Shown'},
+          ];
+        case 'breeds':
+          data = [
+            {'id': 'himalayan', 'name': 'Himalayan', 'species': 'rabbit'},
+          ];
+        case 'varieties':
+          data = [
+            {
+              'id': 'black',
+              'breed_id': 'himalayan',
+              'name': 'Black',
+              'sort_order': 1,
+            },
+          ];
+        case 'entry_awards':
+          data = [
+            {'entry_id': 'JR1', 'award_code': 'BJB'},
+            {'entry_id': 'JR1', 'award_code': 'BJV'},
+            {'entry_id': 'SR1', 'award_code': 'Best Senior of Breed'},
+          ];
+        case 'report_results_awards_for_breed_detail':
+          data = [
+            {..._himalayanReportRows().first, 'award_code': 'BOB'},
+            {
+              ..._himalayanReportRows().first,
+              'award_code': 'Best Junior of Breed',
+            },
+          ];
+        case 'sweepstakes_entry_results':
+          data = [
+            {'entry_id': 'JR1', 'placement': 1, 'points_earned': 6},
+          ];
+      }
+    }
     if (cavy &&
         (name == 'entry_awards' ||
             name == 'report_results_awards_for_breed_detail')) {
@@ -178,6 +221,52 @@ SupabaseClient fixture({bool cavy = false}) => SupabaseClient(
     );
   }),
 );
+
+List<Map<String, dynamic>> _himalayanReportRows() => [
+  for (final (id, name, age, placement, status, dqReason) in [
+    ('JR1', 'Top Exhibitor', 'Junior', 1, 'Shown', null),
+    ('SR1', 'Senior Exhibitor', 'Senior', 1, 'Shown', null),
+    ('JR6', 'Sixth Place Exhibitor', 'Junior', 6, 'Shown', null),
+    (
+      'DQ1',
+      'DQ Only Exhibitor',
+      'Junior',
+      null,
+      'Disqualified - Wrong Class',
+      'Wrong Class',
+    ),
+    (
+      'DQ2',
+      'Top Exhibitor',
+      'Senior',
+      null,
+      'Disqualified - Overweight',
+      'Overweight',
+    ),
+    ('NS1', 'No Show Exhibitor', 'Junior', null, 'No Show', null),
+    ('U1', 'Unjudged Exhibitor', 'Senior', null, null, null),
+  ])
+    {
+      ...entryRows().first,
+      'id': id,
+      'entry_id': id,
+      'tattoo': id,
+      'breed': 'Himalayan',
+      'breed_name': 'Himalayan',
+      'variety': 'Black',
+      'variety_name': 'Black',
+      'class_name': age,
+      'sex': 'Buck',
+      'exhibitor_id': name,
+      'exhibitor_label': name,
+      'placement': placement,
+      'is_shown': status != 'No Show',
+      'result_status': status,
+      'is_disqualified': dqReason != null,
+      'disqualified_reason': dqReason,
+    },
+];
+
 ReportRequest request(String name) => ReportRequest(
   showId: 'show',
   reportName: name,
@@ -193,6 +282,60 @@ ReportRequest request(String name) => ReportRequest(
 );
 
 void main() {
+  test(
+    'Himalayan detail includes breed age awards and zero-point attendance',
+    () async {
+      final client = fixture(breed: 'Himalayan');
+      addTearDown(client.dispose);
+      final req = ReportRequest(
+        showId: 'show',
+        reportName: 'breed_results_detail_report',
+        finalizeRunId: 'run',
+        scope: 'OPEN',
+        showLetter: 'A',
+        species: 'rabbit',
+        breedName: 'Himalayan',
+        sectionIds: ['section'],
+        showName: 'Himalayan report review',
+        showDate: 'October 24, 2026',
+      );
+      final data = await BreedResultsDetailReportLoader(
+        CloseoutRepository(client),
+      ).load(req);
+      final reportSection = data.sections.single;
+      expect(reportSection.breedAgeHeadcounts, (juniors: 2, seniors: 1));
+      expect(data.breedAwards.map((award) => (award.award, award.animal)), [
+        ('Best of Breed', 'JR1'),
+        ('Best Junior of Breed', 'JR1'),
+        ('Best Senior of Breed', 'SR1'),
+      ]);
+      expect(data.breedAwards.last.pointsEarned, 0);
+      expect(
+        reportSection.disqualifications.map((dq) => (dq.animal, dq.reason)),
+        unorderedEquals([('DQ1', 'Wrong Class'), ('DQ2', 'Overweight')]),
+      );
+      expect(reportSection.zeroPointExhibitors, [
+        'DQ Only Exhibitor',
+        'Senior Exhibitor',
+        'Sixth Place Exhibitor',
+      ]);
+      final classes = data.varieties
+          .expand(rabbitBreedResultsClassBlocks)
+          .map((block) => block.classSection);
+      expect(
+        classes.map((c) => (c.className, c.animalsJudged, c.placedCount)),
+        unorderedEquals([('Senior', 2, 1), ('Junior', 2, 1)]),
+      );
+      final pdf = await BreedResultsDetailReportPdf(
+        assets: FileSystemReportAssetLoader(Directory('assets')),
+      ).buildFile(data, req);
+      expect(pdf.bytes, isNotEmpty);
+      if (Platform.environment['REPORT_ORDER_OUTPUT'] case final String path) {
+        File('$path/himalayan-club.pdf').writeAsBytesSync(pdf.bytes);
+      }
+    },
+  );
+
   test(
     'cavy detail keeps each variety separate and prints Junior through Senior',
     () async {
@@ -299,6 +442,7 @@ void main() {
       final awards = [...data.breedAwards]
         ..sort(compareBreedResultsDetailAwards);
       expect(awards.map((a) => a.variety), varieties);
+      expect(data.sections.single.breedAgeHeadcounts, isNull);
       if (Platform.environment['REPORT_ORDER_OUTPUT'] case final String path) {
         final pdf = await BreedResultsDetailReportPdf(
           assets: FileSystemReportAssetLoader(Directory('assets')),
