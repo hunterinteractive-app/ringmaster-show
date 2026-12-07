@@ -1,4 +1,5 @@
 // ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
+import 'package:ringmaster_show/services/page_refresh_navigation.dart';
 import 'dart:html' as html;
 import '../widgets/edit_cart_entry_dialog.dart';
 import '../utils/cart_entry_review.dart';
@@ -1280,9 +1281,12 @@ class _CartScreenState extends State<CartScreen> {
         if (!mounted) return;
         await _load();
         if (confirmed && mounted) {
-          await Navigator.of(
-            context,
-          ).push(MaterialPageRoute(builder: (_) => const MyEntriesScreen()));
+          await Navigator.of(context).push(
+            MaterialPageRoute(
+              settings: const RefreshLocation(RefreshPage.entries).settings(),
+              builder: (_) => const MyEntriesScreen(),
+            ),
+          );
         }
       });
     } else if (stripeStatus == 'cancel') {
@@ -1668,6 +1672,11 @@ class _CartScreenState extends State<CartScreen> {
     await Navigator.push<void>(
       context,
       MaterialPageRoute(
+        settings: RefreshLocation(
+          RefreshPage.enterShow,
+          showId: widget.showId,
+          detail: 'additional-exhibitor',
+        ).settings(),
         builder: (_) => EnterShowScreen(
           showId: widget.showId,
           showName: widget.showName,
@@ -1897,6 +1906,11 @@ class _CartScreenState extends State<CartScreen> {
                     await Navigator.push(
                       context,
                       MaterialPageRoute(
+                        settings: RefreshLocation(
+                          RefreshPage.showAddons,
+                          showId: widget.showId,
+                          detail: widget.cartId,
+                        ).settings(),
                         builder: (_) => ShowAddonsScreen(
                           cartId: widget.cartId,
                           showId: widget.showId,
@@ -1921,7 +1935,12 @@ class _CartScreenState extends State<CartScreen> {
               : () {
                   Navigator.push(
                     context,
-                    MaterialPageRoute(builder: (_) => const MyEntriesScreen()),
+                    MaterialPageRoute(
+                      settings: const RefreshLocation(
+                        RefreshPage.entries,
+                      ).settings(),
+                      builder: (_) => const MyEntriesScreen(),
+                    ),
                   );
                 },
         ),

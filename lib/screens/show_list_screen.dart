@@ -1,4 +1,6 @@
+import 'package:ringmaster_show/services/page_refresh_navigation.dart';
 import '../widgets/show_favorite_button.dart';
+import 'dart:async';
 import '../services/show_assistant_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../widgets/household_access_announcement.dart';
@@ -16,6 +18,7 @@ import '../widgets/convention_sale_banner.dart';
 import 'package:ringmaster_show/services/ringmaster_backend.dart';
 
 import 'package:ringmaster_show/screens/admin/admin_shows_screen.dart';
+import 'package:ringmaster_show/screens/admin/admin_resources_screen.dart';
 import 'package:ringmaster_show/screens/admin/edit_show_settings_screen.dart';
 import 'package:ringmaster_show/screens/admin/entries_by_breed_section_table.dart';
 import 'package:ringmaster_show/screens/admin/show_sanctions_dialog.dart';
@@ -38,6 +41,8 @@ import 'account_profile_setup_screen.dart';
 
 import '../services/legal_acceptance_service.dart';
 import '../services/app_session.dart';
+import '../services/show_permissions_service.dart';
+import 'show_addons_screen.dart';
 import '../services/show_addon_service.dart';
 import '../services/show_payment_configuration_service.dart';
 import '../utils/date_time_utils.dart';
@@ -901,7 +906,10 @@ class _ShowListScreenState extends State<ShowListScreen> {
       if (edit == true && mounted) {
         await Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => const HouseholdAccessScreen()),
+          MaterialPageRoute(
+            settings: const RefreshLocation(RefreshPage.household).settings(),
+            builder: (_) => const HouseholdAccessScreen(),
+          ),
         );
         if (mounted) {
           setState(() {
@@ -1281,6 +1289,147 @@ class _ShowListScreenState extends State<ShowListScreen> {
       _bundleFuture = _loadBundle();
       _checkingLegal = false;
     });
+    final refresh = PageRefreshScope.maybeOf(context);
+    if (refresh == null) return;
+    try {
+      await refresh.restore(_reopenPage);
+    } catch (_) {
+      // A destination that cannot be loaded falls back to Shows.
+    }
+  }
+
+  Future<void> _reopenPage(RefreshLocation location) async {
+    final actor = _effectiveUserId;
+    final household = AppSession.householdOwnerUserId;
+    bool canReopen() =>
+        mounted &&
+        ModalRoute.of(context)?.isCurrent == true &&
+        _effectiveUserId == actor &&
+        AppSession.householdOwnerUserId == household;
+    final bundle = await _bundleFuture;
+    if (!mounted || !canReopen()) return;
+
+    final showId = location.showId;
+    if (location.page == RefreshPage.showSettings && showId != null) {
+      final permissions = await ShowPermissionsService.load(showId);
+      if (!mounted || !canReopen()) return;
+      if (permissions.canManageShow ||
+          permissions.canManageShowSettings ||
+          permissions.canManageEntries ||
+          permissions.canManageJudges ||
+          permissions.canEnterResults ||
+          permissions.canFinalizeShow) {
+        _openEditShow(context, showId, restore: location);
+      }
+      return;
+    }
+    if (location.page == RefreshPage.adminShows && bundle.canSeeAdminButton) {
+      _openAdmin(context, bundle);
+      return;
+    }
+
+    if (showId != null) {
+      final show = await supabase
+          .from('shows')
+          .select('name,is_published,is_demo')
+          .eq('id', showId)
+          .maybeSingle();
+      if (!mounted || !canReopen() || show == null || show['is_demo'] == true) {
+        return;
+      }
+      final name = show['name']?.toString() ?? 'Show';
+      final cartId = location.detail;
+      if ((location.page == RefreshPage.cart ||
+              location.page == RefreshPage.showAddons) &&
+          cartId != null &&
+          household != null) {
+        final cart = await supabase
+            .from('entry_carts')
+            .select('id')
+            .eq('id', cartId)
+            .eq('show_id', showId)
+            .eq('user_id', household)
+            .eq('status', 'active')
+            .maybeSingle();
+        if (!mounted || !canReopen() || cart == null) return;
+        unawaited(
+          Navigator.of(context).push<void>(
+            MaterialPageRoute(
+              settings: location.settings(),
+              builder: (_) => location.page == RefreshPage.cart
+                  ? CartScreen(cartId: cartId, showId: showId, showName: name)
+                  : ShowAddonsScreen(
+                      cartId: cartId,
+                      showId: showId,
+                      showName: name,
+                    ),
+            ),
+          ),
+        );
+        return;
+      }
+      if (show['is_published'] == true) {
+        switch (location.page) {
+          case RefreshPage.enterShow:
+            _openEnterShow(
+              context,
+              showId,
+              name,
+              addingFamilyMembers: location.detail == 'additional-exhibitor',
+            );
+            return;
+          case RefreshPage.breedCounts:
+            _openBreedCounts(context, showId, name);
+            return;
+          case RefreshPage.exhibitorSanctions:
+            unawaited(
+              ShowSanctionsDialog.openForExhibitor(
+                context,
+                showId: showId,
+                showName: name,
+              ),
+            );
+            return;
+          default:
+            break;
+        }
+      }
+      return;
+    }
+
+    final Widget? page = switch (location.page) {
+      RefreshPage.animals => const MyAnimalsScreen(),
+      RefreshPage.entries => const MyEntriesScreen(),
+      RefreshPage.reports =>
+        ShowLayoutScope.isUpdated(context)
+            ? const MyEntriesScreen(showPastReports: true)
+            : const past_reports.ExhibitorPastReportsScreen(),
+      RefreshPage.account => const AccountSettingsScreen(),
+      RefreshPage.household => const HouseholdAccessScreen(),
+      RefreshPage.resources => const AdminResourcesScreen(),
+      RefreshPage.helpRequests => const MyHelpRequestsScreen(),
+      RefreshPage.superintendent
+          when _canAccessSuperintendent || bundle.isSuperAdmin =>
+        const SuperintendentShowsScreen(),
+      RefreshPage.superAdmin when bundle.isSuperAdmin =>
+        const SuperadminHomeScreen(),
+      _ => null,
+    };
+    if (page != null) {
+      final tab =
+          location.page == RefreshPage.animals ||
+          location.page == RefreshPage.entries;
+      unawaited(
+        Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            settings: location.settings(
+              name: tab ? ExhibitorNavigation.fromShowsRoute : null,
+            ),
+            builder: (_) => page,
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _logout(BuildContext context) async {
@@ -1316,23 +1465,49 @@ class _ShowListScreenState extends State<ShowListScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(
+        settings: const RefreshLocation(RefreshPage.adminShows).settings(),
         builder: (_) => AdminShowsScreen(allowedShowIds: allowedShowIds),
       ),
     );
   }
 
-  void _openEditShow(BuildContext context, String showId) {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => EditShowSettingsScreen(showId: showId)),
-    );
-  }
-
-  void _openEnterShow(BuildContext context, String showId, String showName) {
+  void _openEditShow(
+    BuildContext context,
+    String showId, {
+    RefreshLocation? restore,
+  }) {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => EnterShowScreen(showId: showId, showName: showName),
+        settings:
+            (restore ??
+                    RefreshLocation(RefreshPage.showSettings, showId: showId))
+                .settings(),
+        builder: (_) =>
+            EditShowSettingsScreen(showId: showId, restore: restore),
+      ),
+    );
+  }
+
+  void _openEnterShow(
+    BuildContext context,
+    String showId,
+    String showName, {
+    bool addingFamilyMembers = false,
+  }) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        settings: RefreshLocation(
+          RefreshPage.enterShow,
+          showId: showId,
+          detail: addingFamilyMembers ? 'additional-exhibitor' : null,
+        ).settings(),
+        builder: (_) => EnterShowScreen(
+          showId: showId,
+          showName: showName,
+          addingFamilyMembers: addingFamilyMembers,
+        ),
       ),
     ).then((_) {
       if (!mounted) return;
@@ -1348,6 +1523,10 @@ class _ShowListScreenState extends State<ShowListScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(
+        settings: RefreshLocation(
+          RefreshPage.breedCounts,
+          showId: showId,
+        ).settings(),
         builder: (_) => Scaffold(
           appBar: AppBar(title: Text('Breed Counts - $showName')),
           body: EntriesByBreedSectionTable(
@@ -1427,6 +1606,7 @@ class _ShowListScreenState extends State<ShowListScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(
+        settings: const RefreshLocation(RefreshPage.reports).settings(),
         builder: (_) => const past_reports.ExhibitorPastReportsScreen(),
       ),
     );
@@ -1582,6 +1762,11 @@ class _ShowListScreenState extends State<ShowListScreen> {
                     if (hasCartItems && cartId != null) {
                       Navigator.of(context).push(
                         MaterialPageRoute(
+                          settings: RefreshLocation(
+                            RefreshPage.cart,
+                            showId: showId,
+                            detail: cartId,
+                          ).settings(),
                           builder: (_) => CartScreen(
                             cartId: cartId!,
                             showId: showId,
@@ -1672,6 +1857,9 @@ class _ShowListScreenState extends State<ShowListScreen> {
                     Navigator.push(
                       context,
                       MaterialPageRoute(
+                        settings: const RefreshLocation(
+                          RefreshPage.superintendent,
+                        ).settings(),
                         builder: (_) => const SuperintendentShowsScreen(),
                       ),
                     );
@@ -1679,20 +1867,35 @@ class _ShowListScreenState extends State<ShowListScreen> {
             onAnimals: () {
               Navigator.push(
                 context,
-                MaterialPageRoute(builder: (_) => const MyAnimalsScreen()),
+                MaterialPageRoute(
+                  settings: const RefreshLocation(
+                    RefreshPage.animals,
+                  ).settings(),
+                  builder: (_) => const MyAnimalsScreen(),
+                ),
               );
             },
             onEntries: () {
               Navigator.push(
                 context,
-                MaterialPageRoute(builder: (_) => const MyEntriesScreen()),
+                MaterialPageRoute(
+                  settings: const RefreshLocation(
+                    RefreshPage.entries,
+                  ).settings(),
+                  builder: (_) => const MyEntriesScreen(),
+                ),
               );
             },
             onPastShowReports: () => _openPastShowReports(context),
             onSuperAdmin: () {
               Navigator.push(
                 context,
-                MaterialPageRoute(builder: (_) => const SuperadminHomeScreen()),
+                MaterialPageRoute(
+                  settings: const RefreshLocation(
+                    RefreshPage.superAdmin,
+                  ).settings(),
+                  builder: (_) => const SuperadminHomeScreen(),
+                ),
               ).then((_) {
                 if (!mounted) return;
                 setState(() {
@@ -1704,6 +1907,9 @@ class _ShowListScreenState extends State<ShowListScreen> {
               await Navigator.push(
                 context,
                 MaterialPageRoute(
+                  settings: const RefreshLocation(
+                    RefreshPage.account,
+                  ).settings(),
                   builder: (_) => const AccountSettingsScreen(),
                 ),
               );
@@ -1776,6 +1982,9 @@ class _ShowListScreenState extends State<ShowListScreen> {
                                       await Navigator.push(
                                         context,
                                         MaterialPageRoute(
+                                          settings: const RefreshLocation(
+                                            RefreshPage.household,
+                                          ).settings(),
                                           builder: (_) =>
                                               const HouseholdAccessScreen(),
                                         ),
@@ -2508,7 +2717,12 @@ class _ResponsiveShowAppBar extends StatelessWidget
           onTap: () {
             Navigator.push(
               context,
-              MaterialPageRoute(builder: (_) => const MyHelpRequestsScreen()),
+              MaterialPageRoute(
+                settings: const RefreshLocation(
+                  RefreshPage.helpRequests,
+                ).settings(),
+                builder: (_) => const MyHelpRequestsScreen(),
+              ),
             );
           },
         ),

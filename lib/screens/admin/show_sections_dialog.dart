@@ -2,6 +2,7 @@
 // ignore_for_file: deprecated_member_use
 
 import 'package:flutter/material.dart';
+import 'package:ringmaster_show/services/page_refresh_navigation.dart';
 import 'package:ringmaster_show/theme/app_theme.dart';
 import 'package:ringmaster_show/services/ringmaster_backend.dart';
 import 'package:ringmaster_show/services/show_lock_service.dart';
@@ -22,6 +23,12 @@ class ShowSectionsDialog {
     final result = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
+      routeSettings: RefreshLocation(
+        RefreshPage.showSettings,
+        showId: showId,
+        section: 'setup',
+        detail: 'sections',
+      ).settings(),
       builder: (_) => _ShowSectionsDialog(showId: showId, showName: showName),
     );
 

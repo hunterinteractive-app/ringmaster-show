@@ -1,3 +1,4 @@
+import 'package:ringmaster_show/services/page_refresh_navigation.dart';
 import 'package:flutter/material.dart';
 import 'package:ringmaster_show/widgets/exhibitor_builder_dialog.dart';
 import 'package:ringmaster_show/widgets/ringmaster_page_shell.dart';
@@ -8,10 +9,7 @@ import 'show_list_screen.dart';
 class AccountProfileSetupScreen extends StatefulWidget {
   final String? exhibitorId;
 
-  const AccountProfileSetupScreen({
-    super.key,
-    this.exhibitorId,
-  });
+  const AccountProfileSetupScreen({super.key, this.exhibitorId});
 
   @override
   State<AccountProfileSetupScreen> createState() =>
@@ -60,9 +58,7 @@ class _AccountProfileSetupScreenState extends State<AccountProfileSetupScreen> {
       final saved = await showDialog<Map<String, dynamic>>(
         context: context,
         barrierDismissible: false,
-        builder: (_) => ExhibitorBuilderDialog(
-          exhibitorId: widget.exhibitorId,
-        ),
+        builder: (_) => ExhibitorBuilderDialog(exhibitorId: widget.exhibitorId),
       );
 
       if (!mounted) return;
@@ -74,7 +70,10 @@ class _AccountProfileSetupScreenState extends State<AccountProfileSetupScreen> {
         }
 
         Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const ShowListScreen()),
+          MaterialPageRoute(
+            settings: const RefreshLocation(RefreshPage.home).settings(),
+            builder: (_) => const ShowListScreen(),
+          ),
           (route) => false,
         );
         return;
@@ -86,7 +85,10 @@ class _AccountProfileSetupScreenState extends State<AccountProfileSetupScreen> {
       }
 
       Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (_) => const ShowListScreen()),
+        MaterialPageRoute(
+          settings: const RefreshLocation(RefreshPage.home).settings(),
+          builder: (_) => const ShowListScreen(),
+        ),
         (route) => false,
       );
     } catch (e) {
@@ -108,8 +110,8 @@ class _AccountProfileSetupScreenState extends State<AccountProfileSetupScreen> {
       subtitle: isSupportMode
           ? 'Support Mode'
           : isEdit
-              ? 'Edit Exhibitor'
-              : 'Add Exhibitor',
+          ? 'Edit Exhibitor'
+          : 'Add Exhibitor',
       showBackButton: true,
       useScrollView: false,
       body: Center(
@@ -145,8 +147,8 @@ class _AccountProfileSetupScreenState extends State<AccountProfileSetupScreen> {
                   isSupportMode
                       ? 'Exit impersonation to add or edit exhibitor profile information.'
                       : isEdit
-                          ? 'Opening exhibitor editor...'
-                          : 'Opening exhibitor builder...',
+                      ? 'Opening exhibitor editor...'
+                      : 'Opening exhibitor builder...',
                   style: Theme.of(context).textTheme.titleMedium,
                   textAlign: TextAlign.center,
                 ),
@@ -173,7 +175,9 @@ class _AccountProfileSetupScreenState extends State<AccountProfileSetupScreen> {
                   ),
                   const SizedBox(height: 16),
                   FilledButton(
-                    onPressed: (_opening || isSupportMode) ? null : _openBuilder,
+                    onPressed: (_opening || isSupportMode)
+                        ? null
+                        : _openBuilder,
                     child: const Text('Try Again'),
                   ),
                 ],

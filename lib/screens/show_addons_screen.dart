@@ -1,3 +1,4 @@
+import 'package:ringmaster_show/services/page_refresh_navigation.dart';
 import 'dart:convert';
 import 'package:uuid/uuid.dart';
 import '../models/contest_settings.dart';
@@ -201,6 +202,11 @@ class _ShowAddonsScreenState extends State<ShowAddonsScreen> {
       return;
     }
     final route = MaterialPageRoute<Object?>(
+      settings: RefreshLocation(
+        RefreshPage.cart,
+        showId: widget.showId,
+        detail: widget.cartId,
+      ).settings(),
       builder: (_) => CartScreen(
         cartId: widget.cartId,
         showId: widget.showId,

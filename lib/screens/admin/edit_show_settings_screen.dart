@@ -1,3 +1,4 @@
+import 'package:ringmaster_show/services/page_refresh_navigation.dart';
 import '../../services/show_assistant_service.dart';
 // lib/screens/admin/edit_show_settings_screen.dart
 // ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use, use_build_context_synchronously
@@ -131,11 +132,13 @@ enum _ShowSetupSection {
 class EditShowSettingsScreen extends StatefulWidget {
   final String showId;
   final bool demoMode;
+  final RefreshLocation? restore;
 
   const EditShowSettingsScreen({
     super.key,
     required this.showId,
     this.demoMode = false,
+    this.restore,
   });
 
   @override
@@ -160,6 +163,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
   bool _regeneratingPins = false;
   _ShowWorkspaceArea _workspaceArea = _ShowWorkspaceArea.overview;
   _ShowSetupSection? _setupSection;
+  bool _restoredWorkspace = false;
   Future<Map<String, dynamic>>? _checkinSummary;
   Future<ShowOverviewEntryData>? _overviewEntries;
   Future<List<Map<String, dynamic>>>? _financeSummary;
@@ -291,6 +295,14 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
   @override
   void initState() {
     super.initState();
+    final restore = widget.restore;
+    _workspaceArea =
+        _ShowWorkspaceArea.values.asNameMap()[restore?.section] ??
+        _ShowWorkspaceArea.overview;
+    final detail = restore?.detail;
+    if (detail != null && detail.startsWith('setup-')) {
+      _setupSection = _ShowSetupSection.values.asNameMap()[detail.substring(6)];
+    }
     _loadPermissions();
     _load();
   }
@@ -998,6 +1010,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     await Navigator.push(
       context,
       MaterialPageRoute(
+        settings: _workspaceLocation(detail: _ShowTool.breeds.name).settings(),
         builder: (_) => ShowBreedSettingsScreen(
           showId: widget.showId,
           showName: _effectiveShowName(),
@@ -1012,6 +1025,15 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       showId: widget.showId,
       showName: _effectiveShowName(),
     );
+  }
+
+  Future<void> _openSections() async {
+    final saved = await ShowSectionsDialog.open(
+      context,
+      showId: widget.showId,
+      showName: _effectiveShowName(),
+    );
+    if (saved && mounted) _refreshOverview();
   }
 
   void _openFees() {
@@ -1047,10 +1069,25 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     );
   }
 
+  void _openAddonSettings(String kind, _ShowTool tool) {
+    if (_saving || _isReadOnly) return;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        settings: _workspaceLocation(detail: tool.name).settings(),
+        builder: (_) => ShowAddonSettingsScreen(
+          showId: widget.showId,
+          showName: _effectiveShowName(),
+          kind: kind,
+        ),
+      ),
+    );
+  }
+
   void _openAuditLogTable() {
     Navigator.push(
       context,
       MaterialPageRoute(
+        settings: _workspaceLocation(detail: _ShowTool.audit.name).settings(),
         builder: (_) => AdminAuditLogScreen(
           showId: widget.showId,
           showName: _effectiveShowName(),
@@ -1063,6 +1100,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(
+        settings: _workspaceLocation(detail: _ShowTool.lineup.name).settings(),
         builder: (_) => SuperintendentLineupScreen(
           showId: widget.showId,
           showName: _effectiveShowName(),
@@ -1076,6 +1114,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     await Navigator.push<void>(
       context,
       MaterialPageRoute(
+        settings: _workspaceLocation(detail: _ShowTool.entries.name).settings(),
         builder: (_) => AdminEntryManagementScreen(
           showId: widget.showId,
           showName: _effectiveShowName(),
@@ -1089,6 +1128,9 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(
+        settings: _workspaceLocation(
+          detail: _ShowTool.breedCounts.name,
+        ).settings(),
         builder: (_) => AdminShowReportsScreen(
           showId: widget.showId,
           showName: _effectiveShowName(),
@@ -1100,6 +1142,9 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
   Future<void> _openShowFinances() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
+        settings: _workspaceLocation(
+          detail: _ShowTool.balances.name,
+        ).settings(),
         builder: (_) => ShowFinancesScreen(showId: widget.showId),
       ),
     );
@@ -1110,6 +1155,9 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(
+        settings: _workspaceLocation(
+          detail: _ShowTool.coopNumbers.name,
+        ).settings(),
         builder: (_) => AdminCoopNumbersScreen(
           showId: widget.showId,
           showName: _effectiveShowName(),
@@ -1122,6 +1170,13 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(
+        settings: _workspaceLocation(
+          detail:
+              (controlSheetsOnly
+                      ? _ShowTool.controlSheets
+                      : _ShowTool.printPacks)
+                  .name,
+        ).settings(),
         builder: (_) => AdminPrintPacksScreen(
           showId: widget.showId,
           showName: _effectiveShowName(),
@@ -1135,6 +1190,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(
+        settings: _workspaceLocation(detail: _ShowTool.results.name).settings(),
         builder: (_) => AdminResultsEntryScreen(
           showId: widget.showId,
           showName: _effectiveShowName(),
@@ -1180,6 +1236,9 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
   void _openShowCloseout() {
     Navigator.of(context).push(
       MaterialPageRoute(
+        settings: _workspaceLocation(
+          detail: _ShowTool.legacyCloseout.name,
+        ).settings(),
         builder: (_) => ShowCloseoutPage(
           showId: widget.showId,
           showName: _effectiveShowName(),
@@ -1193,6 +1252,9 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     final updated = ShowLayoutScope.isUpdated(context);
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
+        settings: _workspaceLocation(
+          detail: _ShowTool.closeout.name,
+        ).settings(),
         builder: (_) => ShowCloseoutV2PreviewPage(
           showId: widget.showId,
           showName: _effectiveShowName(),
@@ -1211,6 +1273,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     if (!_canOpenCheckin) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
+        settings: _workspaceLocation(detail: _ShowTool.checkIn.name).settings(),
         builder: (_) => ShowCheckinDashboardScreen(showId: widget.showId),
       ),
     );
@@ -1221,6 +1284,9 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     if (!_canOpenCheckin) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
+        settings: _workspaceLocation(
+          detail: _ShowTool.changeRequests.name,
+        ).settings(),
         builder: (_) => CheckinChangeRequestsScreen(showId: widget.showId),
       ),
     );
@@ -1569,10 +1635,77 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       _setupSection = null;
       if (area == _ShowWorkspaceArea.overview) _resetOverviewData();
     });
+    _rememberWorkspace();
   }
 
   void _closeSetupSection() {
-    if (!_saving) setState(() => _setupSection = null);
+    if (_saving) return;
+    setState(() => _setupSection = null);
+    _rememberWorkspace();
+  }
+
+  RefreshLocation _workspaceLocation({String? detail}) => RefreshLocation(
+    RefreshPage.showSettings,
+    showId: widget.showId,
+    section: _workspaceArea.name,
+    detail:
+        detail ??
+        (_setupSection == null ? null : 'setup-${_setupSection!.name}'),
+  );
+
+  void _rememberWorkspace() {
+    PageRefreshScope.maybeOf(
+      context,
+    )?.updateLocation(context, _workspaceLocation());
+  }
+
+  void _restoreWorkspaceTool(
+    Map<_ShowWorkspaceArea, List<_ShowTool>> available,
+  ) {
+    if (_restoredWorkspace ||
+        widget.restore == null ||
+        _loading ||
+        _loadingPermissions) {
+      return;
+    }
+    _restoredWorkspace = true;
+    final tool = _ShowTool.values.asNameMap()[widget.restore?.detail];
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      _rememberWorkspace();
+      if (_savedSetup == null ||
+          tool == null ||
+          !available.values.any((tools) => tools.contains(tool))) {
+        return;
+      }
+      final VoidCallback? open = switch (tool) {
+        _ShowTool.sanctions => _openSanctions,
+        _ShowTool.sections => _openSections,
+        _ShowTool.fees => _openFees,
+        _ShowTool.breeds => _openBreedSettings,
+        _ShowTool.entries => _openEntryManagement,
+        _ShowTool.breedCounts => _openShowReports,
+        _ShowTool.balances => _openShowFinances,
+        _ShowTool.coopNumbers => _openCoopNumbers,
+        _ShowTool.printPacks => _openPrintPacks,
+        _ShowTool.controlSheets => () => _openPrintPacks(
+          controlSheetsOnly: true,
+        ),
+        _ShowTool.results => _openResultsEntry,
+        _ShowTool.closeout => _openReportsAndCloseout,
+        _ShowTool.checkIn => _openCheckinDashboard,
+        _ShowTool.changeRequests => _openChangeRequests,
+        _ShowTool.audit => _openAuditLogTable,
+        _ShowTool.lineup => _openSuperintendentLayout,
+        _ShowTool.contests => () => _openAddonSettings(
+          'contest',
+          _ShowTool.contests,
+        ),
+        _ShowTool.addOns => () => _openAddonSettings('extra', _ShowTool.addOns),
+        _ => null,
+      };
+      open?.call();
+    });
   }
 
   Widget _buildSetupActions(List<Widget> tools) => _buildWorkspaceTools([
@@ -1584,7 +1717,12 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
           icon: section.icon,
           title: section.label,
           subtitle: section.subtitle,
-          onTap: _saving ? null : () => setState(() => _setupSection = section),
+          onTap: _saving
+              ? null
+              : () {
+                  setState(() => _setupSection = section);
+                  _rememberWorkspace();
+                },
         ),
     ...tools,
   ]);
@@ -1689,16 +1827,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       title: updated ? 'Show Sections' : 'Modify Number of Shows',
       subtitle:
           'Open and Youth sections, breed scope, and national designation',
-      onTap: _saving
-          ? null
-          : () async {
-              final saved = await ShowSectionsDialog.open(
-                context,
-                showId: widget.showId,
-                showName: _effectiveShowName(),
-              );
-              if (saved) _refreshOverview();
-            },
+      onTap: _saving ? null : _openSections,
     ),
     _ShowTool.sanctions: _buildSettingsActionTile(
       icon: Icons.confirmation_number,
@@ -1736,16 +1865,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
           'Enable contests, set entry fees, and choose registration fields',
       onTap: (_saving || _isReadOnly)
           ? null
-          : () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => ShowAddonSettingsScreen(
-                  showId: widget.showId,
-                  showName: _effectiveShowName(),
-                  kind: 'contest',
-                ),
-              ),
-            ),
+          : () => _openAddonSettings('contest', _ShowTool.contests),
     ),
     _ShowTool.addOns: _buildSettingsActionTile(
       icon: Icons.confirmation_number_outlined,
@@ -1754,16 +1874,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
           'Offer extra coops, parking passes, banquet tickets, tours, and custom items',
       onTap: (_saving || _isReadOnly)
           ? null
-          : () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => ShowAddonSettingsScreen(
-                  showId: widget.showId,
-                  showName: _effectiveShowName(),
-                  kind: 'extra',
-                ),
-              ),
-            ),
+          : () => _openAddonSettings('extra', _ShowTool.addOns),
     ),
     _ShowTool.checkInSettings: _buildSettingsActionTile(
       icon: Icons.qr_code_2,
@@ -2197,6 +2308,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
   Widget build(BuildContext context) {
     final updated = !widget.demoMode && ShowLayoutScope.isUpdated(context);
     final available = _workspaceTools();
+    _restoreWorkspaceTool(available);
     final selected = available.containsKey(_workspaceArea)
         ? _workspaceArea
         : _ShowWorkspaceArea.overview;
@@ -2269,7 +2381,12 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                 ? null
                 : () {
                     Navigator.of(context).pushAndRemoveUntil(
-                      MaterialPageRoute(builder: (_) => const ShowListScreen()),
+                      MaterialPageRoute(
+                        settings: const RefreshLocation(
+                          RefreshPage.home,
+                        ).settings(),
+                        builder: (_) => const ShowListScreen(),
+                      ),
                       (route) => false,
                     );
                   },

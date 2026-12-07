@@ -1,6 +1,7 @@
 // lib/screens/admin/show_fees_dialog.dart
 
 import 'package:flutter/material.dart';
+import 'package:ringmaster_show/services/page_refresh_navigation.dart';
 import 'package:ringmaster_show/theme/app_theme.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -25,6 +26,12 @@ class ShowFeesDialog {
     await showDialog(
       context: context,
       barrierDismissible: false,
+      routeSettings: RefreshLocation(
+        RefreshPage.showSettings,
+        showId: showId,
+        section: 'finances',
+        detail: 'fees',
+      ).settings(),
       builder: (_) => _ShowFeesDialog(
         showId: showId,
         showName: showName,

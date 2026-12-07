@@ -4,6 +4,7 @@ import 'screens/account_settings_screen.dart';
 import 'screens/household_access_screen.dart';
 import 'screens/admin/edit_show_settings_screen.dart';
 import 'services/household_session.dart';
+import 'services/page_refresh_navigation.dart';
 import 'services/support_delegation.dart';
 import 'widgets/support_idle_guard.dart';
 import 'services/support_impersonation_session.dart';
@@ -174,144 +175,199 @@ Widget _tableQrScreenFromUri(Uri uri) {
   );
 }
 
-class MyApp extends StatelessWidget {
+class MyApp extends StatefulWidget {
   const MyApp({super.key});
 
   @override
+  State<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends State<MyApp> {
+  final _pageRefresh = PageRefreshNavigation(
+    account: () {
+      final user = supabase.auth.currentUser;
+      if (user == null ||
+          initialDemoMode ||
+          Uri.base.queryParameters.containsKey('stripe') ||
+          Uri.tryParse(
+                Uri.base.fragment,
+              )?.queryParameters.containsKey('stripe') ==
+              true ||
+          SupportImpersonationSession.isActive) {
+        return null;
+      }
+      return '${user.id}/${HouseholdSession.ownerUserId ?? user.id}';
+    },
+  );
+
+  @override
   Widget build(BuildContext context) {
-    return Screenshot(
-      controller: HelpReportService.screenshotController,
-      child: MaterialApp(
-        title: 'RingMaster Show',
-        theme: AppTheme.lightTheme,
-        navigatorKey: ShowAssistantController.instance.navigatorKey,
-        navigatorObservers: [ShowAssistantController.instance.navigation],
-        builder: (context, child) => SupportIdleGuard(
-          controller: RingMasterData.idle,
-          onExit: SupportImpersonationSession.finish,
-          child: Column(
-            children: [
-              if (RingMasterData.delegated)
-                Material(
-                  color: AppColors.secondaryButton,
-                  child: SafeArea(
-                    bottom: false,
-                    child: Row(
-                      children: [
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            'Support Mode • ${SupportImpersonationSession.current.value?.email}',
-                            style: const TextStyle(color: Colors.white),
+    return PageRefreshScope(
+      navigation: _pageRefresh,
+      child: Screenshot(
+        controller: HelpReportService.screenshotController,
+        child: MaterialApp(
+          title: 'RingMaster Show',
+          theme: AppTheme.lightTheme,
+          navigatorKey: ShowAssistantController.instance.navigatorKey,
+          navigatorObservers: [
+            ShowAssistantController.instance.navigation,
+            _pageRefresh,
+          ],
+          builder: (context, child) => SupportIdleGuard(
+            controller: RingMasterData.idle,
+            onExit: SupportImpersonationSession.finish,
+            child: Column(
+              children: [
+                if (RingMasterData.delegated)
+                  Material(
+                    color: AppColors.secondaryButton,
+                    child: SafeArea(
+                      bottom: false,
+                      child: Row(
+                        children: [
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              'Support Mode • ${SupportImpersonationSession.current.value?.email}',
+                              style: const TextStyle(color: Colors.white),
+                            ),
                           ),
-                        ),
-                        TextButton(
-                          onPressed: () async {
-                            await SupportImpersonationSession.finish();
-                          },
-                          child: const Text(
-                            'Exit',
-                            style: TextStyle(color: Colors.white),
+                          TextButton(
+                            onPressed: () async {
+                              await SupportImpersonationSession.finish();
+                            },
+                            child: const Text(
+                              'Exit',
+                              style: TextStyle(color: Colors.white),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
+                    ),
+                  ),
+                Expanded(
+                  child: ShowLayoutHost(
+                    rollout: initialDemoMode || _demoModeFromBrowser()
+                        ? ShowLayoutRollout.classic
+                        : ShowLayoutRollout.current,
+                    child: ShowAssistantOverlay(
+                      child: child ?? const SizedBox.shrink(),
                     ),
                   ),
                 ),
-              Expanded(
-                child: ShowLayoutHost(
-                  rollout: initialDemoMode || _demoModeFromBrowser()
-                      ? ShowLayoutRollout.classic
-                      : ShowLayoutRollout.current,
-                  child: ShowAssistantOverlay(
-                    child: child ?? const SizedBox.shrink(),
-                  ),
-                ),
-              ),
-              const _BuildGenerationFooter(),
-            ],
+                const _BuildGenerationFooter(),
+              ],
+            ),
           ),
+          home: const Root(),
+          onGenerateRoute: (settings) {
+            if (settings.name == '/assistant/entries') {
+              return MaterialPageRoute(
+                settings: const RefreshLocation(RefreshPage.entries).settings(),
+                builder: (_) => const MyEntriesScreen(),
+              );
+            }
+            if (settings.name == '/assistant/reports') {
+              return MaterialPageRoute(
+                settings: const RefreshLocation(RefreshPage.reports).settings(),
+                builder: (context) => ShowLayoutScope.isUpdated(context)
+                    ? const MyEntriesScreen(showPastReports: true)
+                    : const ExhibitorPastReportsScreen(),
+              );
+            }
+            final assistantDestinations = <String, WidgetBuilder>{
+              '/assistant/resources': (_) => const AdminResourcesScreen(),
+              '/assistant/animals': (_) => const MyAnimalsScreen(),
+              '/assistant/account': (_) => const AccountSettingsScreen(),
+              '/assistant/household': (_) => const HouseholdAccessScreen(),
+              '/assistant/shows': (_) => const ShowListScreen(),
+              '/assistant/manage': (_) => settings.arguments is String
+                  ? EditShowSettingsScreen(showId: settings.arguments as String)
+                  : const ShowListScreen(),
+            };
+            final destination = assistantDestinations[settings.name];
+            if (destination != null) {
+              final location = switch (settings.name) {
+                '/assistant/resources' => const RefreshLocation(
+                  RefreshPage.resources,
+                ),
+                '/assistant/animals' => const RefreshLocation(
+                  RefreshPage.animals,
+                ),
+                '/assistant/account' => const RefreshLocation(
+                  RefreshPage.account,
+                ),
+                '/assistant/household' => const RefreshLocation(
+                  RefreshPage.household,
+                ),
+                '/assistant/manage' when settings.arguments is String =>
+                  RefreshLocation(
+                    RefreshPage.showSettings,
+                    showId: settings.arguments as String,
+                  ),
+                _ => const RefreshLocation(RefreshPage.home),
+              };
+              return MaterialPageRoute(
+                settings: location.settings(),
+                builder: destination,
+              );
+            }
+            final routeUri = Uri.parse(settings.name ?? '');
+            if (routeUri.path == '/convention-sale') {
+              return MaterialPageRoute(
+                builder: (_) => ConventionSaleScreen(initialUri: routeUri),
+              );
+            }
+            Uri uri = routeUri;
+
+            if (Uri.base.fragment.isNotEmpty) {
+              uri = Uri.parse(Uri.base.fragment);
+            }
+
+            if (uri.path == '/qr-table-results') {
+              return MaterialPageRoute(
+                builder: (_) => _tableQrScreenFromUri(uri),
+              );
+            }
+
+            if (uri.path == '/qr-results-entry') {
+              return MaterialPageRoute(builder: (_) => _qrScreenFromUri(uri));
+            }
+
+            if (uri.path == '/checkin') {
+              return MaterialPageRoute(
+                builder: (_) => ExhibitorCheckinPortalScreen(
+                  initialToken: uri.queryParameters['token'],
+                ),
+              );
+            }
+
+            if (uri.path == '/convention-sale') {
+              return MaterialPageRoute(
+                builder: (_) => ConventionSaleScreen(initialUri: uri),
+              );
+            }
+
+            if (uri.path == '/demo') {
+              return MaterialPageRoute(builder: (_) => const DemoLoginScreen());
+            }
+
+            if (uri.path == '/square-connect') {
+              return MaterialPageRoute(
+                builder: (_) => SquareConnectReturnScreen(uri: uri),
+              );
+            }
+
+            if (uri.path == '/square-payment-return') {
+              return MaterialPageRoute(
+                builder: (_) => SquarePaymentReturnScreen(uri: uri),
+              );
+            }
+
+            return null;
+          },
         ),
-        home: const Root(),
-        onGenerateRoute: (settings) {
-          if (settings.name == '/assistant/entries') {
-            return MaterialPageRoute(builder: (_) => const MyEntriesScreen());
-          }
-          if (settings.name == '/assistant/reports') {
-            return MaterialPageRoute(
-              builder: (context) => ShowLayoutScope.isUpdated(context)
-                  ? const MyEntriesScreen(showPastReports: true)
-                  : const ExhibitorPastReportsScreen(),
-            );
-          }
-          final assistantDestinations = <String, WidgetBuilder>{
-            '/assistant/resources': (_) => const AdminResourcesScreen(),
-            '/assistant/animals': (_) => const MyAnimalsScreen(),
-            '/assistant/account': (_) => const AccountSettingsScreen(),
-            '/assistant/household': (_) => const HouseholdAccessScreen(),
-            '/assistant/shows': (_) => const ShowListScreen(),
-            '/assistant/manage': (_) => settings.arguments is String
-                ? EditShowSettingsScreen(showId: settings.arguments as String)
-                : const ShowListScreen(),
-          };
-          final destination = assistantDestinations[settings.name];
-          if (destination != null) {
-            return MaterialPageRoute(builder: destination);
-          }
-          final routeUri = Uri.parse(settings.name ?? '');
-          if (routeUri.path == '/convention-sale') {
-            return MaterialPageRoute(
-              builder: (_) => ConventionSaleScreen(initialUri: routeUri),
-            );
-          }
-          Uri uri = routeUri;
-
-          if (Uri.base.fragment.isNotEmpty) {
-            uri = Uri.parse(Uri.base.fragment);
-          }
-
-          if (uri.path == '/qr-table-results') {
-            return MaterialPageRoute(
-              builder: (_) => _tableQrScreenFromUri(uri),
-            );
-          }
-
-          if (uri.path == '/qr-results-entry') {
-            return MaterialPageRoute(builder: (_) => _qrScreenFromUri(uri));
-          }
-
-          if (uri.path == '/checkin') {
-            return MaterialPageRoute(
-              builder: (_) => ExhibitorCheckinPortalScreen(
-                initialToken: uri.queryParameters['token'],
-              ),
-            );
-          }
-
-          if (uri.path == '/convention-sale') {
-            return MaterialPageRoute(
-              builder: (_) => ConventionSaleScreen(initialUri: uri),
-            );
-          }
-
-          if (uri.path == '/demo') {
-            return MaterialPageRoute(builder: (_) => const DemoLoginScreen());
-          }
-
-          if (uri.path == '/square-connect') {
-            return MaterialPageRoute(
-              builder: (_) => SquareConnectReturnScreen(uri: uri),
-            );
-          }
-
-          if (uri.path == '/square-payment-return') {
-            return MaterialPageRoute(
-              builder: (_) => SquarePaymentReturnScreen(uri: uri),
-            );
-          }
-
-          return null;
-        },
       ),
     );
   }
@@ -366,6 +422,7 @@ class _RootState extends State<Root> {
     _refresh();
 
     _authSub = supabase.auth.onAuthStateChange.listen((data) {
+      if (!mounted) return;
       final event = data.event;
       final session = data.session;
 
@@ -374,6 +431,9 @@ class _RootState extends State<Root> {
       initialDemoMode = initialDemoMode || _demoModeFromBrowser();
 
       if (event == AuthChangeEvent.signedOut || session == null) {
+        if (event == AuthChangeEvent.signedOut) {
+          PageRefreshScope.maybeOf(context)?.forget();
+        }
         AppInitService.reset();
       } else if (session.user.id == _startupUserId) {
         // Refreshing a token or re-announcing the same sign-in must not dispose

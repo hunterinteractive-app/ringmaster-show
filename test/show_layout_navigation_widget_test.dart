@@ -15,6 +15,8 @@ import 'package:ringmaster_show/screens/admin/show_overview_charts.dart';
 import 'package:ringmaster_show/screens/cart_screen.dart';
 import 'package:ringmaster_show/screens/show_addon_registrations_screen.dart';
 import 'package:ringmaster_show/screens/show_list_screen.dart';
+import 'package:ringmaster_show/services/page_refresh_navigation.dart';
+import 'package:ringmaster_show/services/page_refresh_storage.dart';
 import 'package:ringmaster_show/services/support_impersonation_session.dart';
 import 'package:ringmaster_show/theme/app_theme.dart';
 import 'package:ringmaster_show/utils/entry_change_deadlines.dart';
@@ -64,17 +66,20 @@ Future<void> _open(
   Widget screen, {
   ShowLayoutRollout phase = ShowLayoutRollout.superAdminPreview,
   Size size = const Size(390, 844),
+  PageRefreshNavigation? refresh,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+  final app = MaterialApp(
+    theme: AppTheme.lightTheme,
+    navigatorObservers: [if (refresh != null) refresh],
+    builder: (_, child) => ShowLayoutHost(rollout: phase, child: child!),
+    home: screen,
+  );
   await tester.pumpWidget(
-    MaterialApp(
-      theme: AppTheme.lightTheme,
-      builder: (_, child) => ShowLayoutHost(rollout: phase, child: child!),
-      home: screen,
-    ),
+    refresh == null ? app : PageRefreshScope(navigation: refresh, child: app),
   );
   await _render(tester);
 }
@@ -406,6 +411,16 @@ void main() {
                   'sort_order': letter.codeUnitAt(0) - 64,
                 },
             ],
+          'show_sanctions' => [
+            {
+              'id': 'saved-arba',
+              'show_id': showId,
+              'section_id': 'section-A',
+              'sanctioning_body': 'ARBA',
+              'club_name': 'ARBA',
+              'sanction_number': 'XOA-SAVED',
+            },
+          ],
           'animals' when query['select'] == 'id,name' => [
             {'id': 'pepper-animal', 'name': 'Pepper'},
           ],
@@ -501,6 +516,80 @@ void main() {
     );
   });
   tearDownAll(() async => Supabase.instance.dispose());
+
+  testWidgets(
+    'refresh restores Sanction Numbers for the same show from saved values',
+    (tester) async {
+      writePageRefreshLocation(null);
+      addTearDown(() => writePageRefreshLocation(null));
+      await _signIn(superAdmin);
+
+      Future<void> startTab({String owner = superAdmin}) => _open(
+        tester,
+        const ShowListScreen(),
+        phase: ShowLayoutRollout.launched,
+        refresh: PageRefreshNavigation(account: () => owner),
+      );
+
+      await startTab();
+      Navigator.of(tester.element(find.byType(ShowListScreen))).push<void>(
+        MaterialPageRoute(
+          builder: (_) => const AdminShowsScreen(allowedShowIds: [showId]),
+        ),
+      );
+      await _render(tester);
+      await tester.tap(find.text(showName));
+      await _render(tester);
+      await tester.tap(find.widgetWithText(TextButton, 'Setup'));
+      await _render(tester);
+      final sanctions = find.widgetWithText(ListTile, 'Sanction Numbers');
+      await tester.ensureVisible(sanctions);
+      await tester.tap(sanctions.hitTestable());
+      await _render(tester);
+      final dialog = find.byType(Dialog);
+      final arba = find.descendant(
+        of: dialog,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is TextField && widget.decoration?.labelText == 'Open A',
+        ),
+      );
+      expect(tester.widget<TextField>(arba).controller?.text, 'XOA-SAVED');
+      await tester.enterText(arba, 'UNSAVED-LOCAL-EDIT');
+      expect(readPageRefreshLocation(), contains('sanctions'));
+      expect(readPageRefreshLocation(), isNot(contains('UNSAVED-LOCAL-EDIT')));
+      await _close(tester);
+
+      await startTab();
+      expect(find.text('Sanction Numbers — $showName'), findsOneWidget);
+      expect(tester.widget<TextField>(arba).controller?.text, 'XOA-SAVED');
+      await tester.tap(
+        find.descendant(
+          of: dialog,
+          matching: find.widgetWithText(OutlinedButton, 'Close'),
+        ),
+      );
+      await _render(tester);
+      expect(readPageRefreshLocation(), isNot(contains('sanctions')));
+      await _close(tester);
+
+      await startTab();
+      expect(
+        tester
+            .widget<EditShowSettingsScreen>(find.byType(EditShowSettingsScreen))
+            .showId,
+        showId,
+      );
+      expect(dialog, findsNothing);
+      expect(tester.takeException(), isNull);
+      await _close(tester);
+
+      await startTab(owner: secretary);
+      expect(find.byType(ShowListScreen), findsOneWidget);
+      expect(find.byType(EditShowSettingsScreen), findsNothing);
+      await _close(tester);
+    },
+  );
 
   testWidgets('secretary opens each show by its card or Manage Show button', (
     tester,

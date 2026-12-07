@@ -1,3 +1,4 @@
+import 'package:ringmaster_show/services/page_refresh_navigation.dart';
 import '../widgets/animal_sync_panel.dart';
 // lib/screens/my_animals_screen.dart
 
@@ -181,7 +182,10 @@ class _MyAnimalsScreenState extends State<MyAnimalsScreen> {
   void _openEntries(BuildContext context) {
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => const MyEntriesScreen()),
+      MaterialPageRoute(
+        settings: const RefreshLocation(RefreshPage.entries).settings(),
+        builder: (_) => const MyEntriesScreen(),
+      ),
     );
   }
 
@@ -199,7 +203,10 @@ class _MyAnimalsScreenState extends State<MyAnimalsScreen> {
 
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => const AccountSettingsScreen()),
+      MaterialPageRoute(
+        settings: const RefreshLocation(RefreshPage.account).settings(),
+        builder: (_) => const AccountSettingsScreen(),
+      ),
     );
   }
 

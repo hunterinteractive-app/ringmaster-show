@@ -1,5 +1,6 @@
 // lib/widgets/ringmaster_page_shell.dart
 
+import 'package:ringmaster_show/services/page_refresh_navigation.dart';
 import 'package:flutter/material.dart';
 import 'package:ringmaster_show/theme/app_theme.dart';
 import 'package:ringmaster_show/services/app_session.dart';
@@ -152,7 +153,10 @@ class RingMasterPageShell extends StatelessWidget {
           icon: const Icon(Icons.home_outlined),
           onPressed: () {
             Navigator.of(context).pushAndRemoveUntil(
-              MaterialPageRoute(builder: (_) => const ShowListScreen()),
+              MaterialPageRoute(
+                settings: const RefreshLocation(RefreshPage.home).settings(),
+                builder: (_) => const ShowListScreen(),
+              ),
               (route) => false,
             );
           },
@@ -184,7 +188,12 @@ class RingMasterPageShell extends StatelessWidget {
                   if (!context.mounted) return;
 
                   Navigator.of(context).pushAndRemoveUntil(
-                    MaterialPageRoute(builder: (_) => const ShowListScreen()),
+                    MaterialPageRoute(
+                      settings: const RefreshLocation(
+                        RefreshPage.home,
+                      ).settings(),
+                      builder: (_) => const ShowListScreen(),
+                    ),
                     (route) => false,
                   );
                 },

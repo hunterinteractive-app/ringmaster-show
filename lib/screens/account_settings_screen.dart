@@ -1,3 +1,4 @@
+import 'package:ringmaster_show/services/page_refresh_navigation.dart';
 import '../widgets/herdmaster_pilot_link_button.dart';
 import '../widgets/herdmaster_link_dialog.dart';
 import 'household_access_screen.dart';
@@ -299,7 +300,12 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
           onPressed: () async {
             await Navigator.push(
               context,
-              MaterialPageRoute(builder: (_) => const HouseholdAccessScreen()),
+              MaterialPageRoute(
+                settings: const RefreshLocation(
+                  RefreshPage.household,
+                ).settings(),
+                builder: (_) => const HouseholdAccessScreen(),
+              ),
             );
             if (mounted) await _load();
           },

@@ -1,3 +1,4 @@
+import 'package:ringmaster_show/services/page_refresh_navigation.dart';
 import 'package:flutter/material.dart';
 import 'package:ringmaster_show/theme/app_theme.dart';
 
@@ -84,7 +85,10 @@ class _SquarePaymentReturnScreenState extends State<SquarePaymentReturnScreen> {
       if (!mounted) return;
       setState(() => _navigating = true);
       await Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const MyEntriesScreen()),
+        MaterialPageRoute(
+          settings: const RefreshLocation(RefreshPage.entries).settings(),
+          builder: (_) => const MyEntriesScreen(),
+        ),
       );
     }
   }

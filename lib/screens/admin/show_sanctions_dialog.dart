@@ -6,6 +6,7 @@ import 'package:ringmaster_show/services/ringmaster_backend.dart';
 import 'package:ringmaster_show/services/show_lock_service.dart';
 import 'package:ringmaster_show/services/sanction_save_policy.dart';
 import 'package:ringmaster_show/services/sanction_club_report_service.dart';
+import 'package:ringmaster_show/services/page_refresh_navigation.dart';
 import 'sanction_club_report_prompt.dart';
 import 'sanction_directory_screen.dart';
 
@@ -20,6 +21,12 @@ class ShowSanctionsDialog {
     await showDialog(
       context: context,
       barrierDismissible: false,
+      routeSettings: RefreshLocation(
+        RefreshPage.showSettings,
+        showId: showId,
+        section: 'setup',
+        detail: 'sanctions',
+      ).settings(),
       builder: (_) => _ShowSanctionsDialog(
         showId: showId,
         showName: showName,
@@ -36,6 +43,10 @@ class ShowSanctionsDialog {
     await showDialog(
       context: context,
       barrierDismissible: true,
+      routeSettings: RefreshLocation(
+        RefreshPage.exhibitorSanctions,
+        showId: showId,
+      ).settings(),
       builder: (_) => _ShowSanctionsDialog(
         showId: showId,
         showName: showName,
@@ -72,7 +83,9 @@ class _ShowSanctionsDialogState extends State<_ShowSanctionsDialog> {
   bool _isFinalized = false;
 
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _mobileScrollController = ScrollController();
   final ScrollController _spreadsheetScrollController = ScrollController();
+  final ScrollController _spreadsheetHorizontalController = ScrollController();
   String _searchText = '';
 
   bool get _isExhibitorView =>
@@ -106,7 +119,9 @@ class _ShowSanctionsDialogState extends State<_ShowSanctionsDialog> {
     }
 
     _searchController.dispose();
+    _mobileScrollController.dispose();
     _spreadsheetScrollController.dispose();
+    _spreadsheetHorizontalController.dispose();
 
     super.dispose();
   }
@@ -1097,7 +1112,7 @@ class _ShowSanctionsDialogState extends State<_ShowSanctionsDialog> {
     );
   }
 
-  Widget _buildSpreadsheet() {
+  Widget _buildSpreadsheet({required bool isMobile}) {
     if (_sections.isEmpty) {
       return const Padding(
         padding: EdgeInsets.all(16),
@@ -1108,209 +1123,198 @@ class _ShowSanctionsDialogState extends State<_ShowSanctionsDialog> {
       );
     }
 
-    const firstColWidth = 320.0;
-    const useArbaColWidth = 92.0;
+    final firstColWidth = isMobile ? 156.0 : 320.0;
+    final useArbaColWidth = isMobile ? 80.0 : 92.0;
     const dataColWidth = 132.0;
     const rowHeight = 36.0;
     const smallRowHeight = 32.0;
 
     final visibleRows = _visibleRows;
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        return Scrollbar(
-          controller: _spreadsheetScrollController,
-          thumbVisibility: true,
-          child: SingleChildScrollView(
-            controller: _spreadsheetScrollController,
-            scrollDirection: Axis.vertical,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  minWidth:
-                      firstColWidth +
-                      (_isExhibitorView ? 0 : useArbaColWidth) +
-                      (_sections.length * dataColWidth),
-                ),
-                child: Table(
-                  defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-                  columnWidths: {
-                    0: const FixedColumnWidth(firstColWidth),
-                    if (!_isExhibitorView)
-                      1: const FixedColumnWidth(useArbaColWidth),
-                    for (int i = 0; i < _sections.length; i++)
-                      i + (_isExhibitorView ? 1 : 2): const FixedColumnWidth(
-                        dataColWidth,
-                      ),
-                  },
-                  border: TableBorder.all(
-                    color: Colors.grey.shade300,
-                    width: 1,
+    final horizontalScroll = SingleChildScrollView(
+      controller: _spreadsheetHorizontalController,
+      primary: false,
+      scrollDirection: Axis.horizontal,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          minWidth:
+              firstColWidth +
+              (_isExhibitorView ? 0 : useArbaColWidth) +
+              (_sections.length * dataColWidth),
+        ),
+        child: Table(
+          defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+          columnWidths: {
+            0: FixedColumnWidth(firstColWidth),
+            if (!_isExhibitorView) 1: FixedColumnWidth(useArbaColWidth),
+            for (int i = 0; i < _sections.length; i++)
+              i + (_isExhibitorView ? 1 : 2): const FixedColumnWidth(
+                dataColWidth,
+              ),
+          },
+          border: TableBorder.all(color: Colors.grey.shade300, width: 1),
+          children: [
+            TableRow(
+              decoration: BoxDecoration(
+                color: AppColors.navy.withValues(alpha: .08),
+              ),
+              children: [
+                _headerCell('Club / Breed / State Club'),
+                if (!_isExhibitorView) _headerCell('Use ARBA'),
+                ..._sections.map((s) => _headerCell(s.displayName)),
+              ],
+            ),
+            if (!isMobile)
+              TableRow(
+                children: [
+                  _labelCell(
+                    'ARBA Number:',
+                    height: rowHeight,
+                    isBold: true,
+                    fillColor: _rowStatusColorForSections(
+                      '__ARBA__',
+                      _sections.map((s) => s.id),
+                    ),
                   ),
+                  if (!_isExhibitorView)
+                    _centerCell(const SizedBox.shrink(), height: rowHeight),
+                  ..._sections.map((s) {
+                    final c = _controllerFor('__ARBA__', s.id);
+                    if (_isExhibitorView) {
+                      return _readOnlySanctionCell(
+                        value: c.text.trim(),
+                        height: rowHeight,
+                        showNumber: true,
+                        fillColor: _cellStatusColor('__ARBA__', s.id),
+                      );
+                    }
+                    return _inputCell(
+                      controller: c,
+                      enabled: !_saving && !_isReadOnly,
+                      height: rowHeight,
+                      hintText: '',
+                      fillColor: _cellStatusColor('__ARBA__', s.id),
+                    );
+                  }),
+                ],
+              ),
+            ...visibleRows.map((row) {
+              if (row.rowType == _SanctionRowType.groupHeader) {
+                return TableRow(
+                  decoration: BoxDecoration(color: Colors.grey.shade200),
                   children: [
-                    TableRow(
-                      decoration: BoxDecoration(
-                        color: AppColors.navy.withValues(alpha: .08),
+                    _labelCell(row.label, height: smallRowHeight, isBold: true),
+                    if (!_isExhibitorView)
+                      _centerCell(
+                        const SizedBox.shrink(),
+                        height: smallRowHeight,
                       ),
-                      children: [
-                        _headerCell('Club / Breed / State Club'),
-                        if (!_isExhibitorView) _headerCell('Use ARBA'),
-                        ..._sections.map((s) => _headerCell(s.displayName)),
-                      ],
+                    ..._sections.map(
+                      (_) => _centerCell(
+                        const SizedBox.shrink(),
+                        height: smallRowHeight,
+                      ),
                     ),
-                    TableRow(
-                      children: [
-                        _labelCell(
-                          'ARBA Number:',
-                          height: rowHeight,
-                          isBold: true,
-                          fillColor: _rowStatusColorForSections(
-                            '__ARBA__',
-                            _sections.map((s) => s.id),
-                          ),
-                        ),
-                        if (!_isExhibitorView)
-                          _centerCell(
-                            const SizedBox.shrink(),
-                            height: rowHeight,
-                          ),
-                        ..._sections.map((s) {
-                          final c = _controllerFor('__ARBA__', s.id);
-                          if (_isExhibitorView) {
-                            return _readOnlySanctionCell(
-                              value: c.text.trim(),
-                              height: rowHeight,
-                              showNumber: true,
-                              fillColor: _cellStatusColor('__ARBA__', s.id),
-                            );
-                          }
-                          return _inputCell(
-                            controller: c,
-                            enabled: !_saving && !_isReadOnly,
-                            height: rowHeight,
-                            hintText: '',
-                            fillColor: _cellStatusColor('__ARBA__', s.id),
-                          );
-                        }),
-                      ],
+                  ],
+                );
+              }
+
+              final useArba = _useArbaByRowKey[row.key] ?? false;
+
+              return TableRow(
+                children: [
+                  _labelCell(
+                    row.label,
+                    height: smallRowHeight,
+                    fillColor: _rowStatusColorForSections(
+                      row.key,
+                      row.allowedSectionIds,
                     ),
-                    ...visibleRows.map((row) {
-                      if (row.rowType == _SanctionRowType.groupHeader) {
-                        return TableRow(
-                          decoration: BoxDecoration(
-                            color: Colors.grey.shade200,
-                          ),
-                          children: [
-                            _labelCell(
-                              row.label,
-                              height: smallRowHeight,
-                              isBold: true,
-                            ),
-                            if (!_isExhibitorView)
-                              _centerCell(
-                                const SizedBox.shrink(),
-                                height: smallRowHeight,
-                              ),
-                            ..._sections.map(
-                              (_) => _centerCell(
-                                const SizedBox.shrink(),
-                                height: smallRowHeight,
-                              ),
-                            ),
-                          ],
+                  ),
+                  if (!_isExhibitorView)
+                    _centerCell(
+                      Checkbox(
+                        value: useArba,
+                        visualDensity: VisualDensity.compact,
+                        onChanged: (_saving || _isReadOnly)
+                            ? null
+                            : (v) {
+                                setState(() {
+                                  _useArbaByRowKey[row.key] = v ?? false;
+                                });
+                              },
+                      ),
+                      height: smallRowHeight,
+                    ),
+                  ..._sections.map((s) {
+                    final c = _controllerFor(row.key, s.id);
+                    final allowedHere = row.allowedSectionIds.contains(s.id);
+                    final locked = useArba;
+
+                    if (!allowedHere) {
+                      return SizedBox(
+                        height: smallRowHeight,
+                        child: const ColoredBox(color: Color(0xFFF3F4F6)),
+                      );
+                    }
+
+                    if (_isExhibitorView) {
+                      return _readOnlySanctionCell(
+                        value: c.text.trim(),
+                        requestStatus:
+                            _requestStatusByCellKey[_cellKey(row.key, s.id)],
+                        height: smallRowHeight,
+                        showNumber: false,
+                        fillColor: _cellStatusColor(row.key, s.id),
+                      );
+                    }
+
+                    if (locked) {
+                      final arbaValue = _controllerFor(
+                        '__ARBA__',
+                        s.id,
+                      ).text.trim();
+                      if (c.text != arbaValue) {
+                        c.text = arbaValue;
+                        c.selection = TextSelection.fromPosition(
+                          TextPosition(offset: c.text.length),
                         );
                       }
+                    }
 
-                      final useArba = _useArbaByRowKey[row.key] ?? false;
-
-                      return TableRow(
-                        children: [
-                          _labelCell(
-                            row.label,
-                            height: smallRowHeight,
-                            fillColor: _rowStatusColorForSections(
-                              row.key,
-                              row.allowedSectionIds,
-                            ),
-                          ),
-                          if (!_isExhibitorView)
-                            _centerCell(
-                              Checkbox(
-                                value: useArba,
-                                visualDensity: VisualDensity.compact,
-                                onChanged: (_saving || _isReadOnly)
-                                    ? null
-                                    : (v) {
-                                        setState(() {
-                                          _useArbaByRowKey[row.key] =
-                                              v ?? false;
-                                        });
-                                      },
-                              ),
-                              height: smallRowHeight,
-                            ),
-                          ..._sections.map((s) {
-                            final c = _controllerFor(row.key, s.id);
-                            final allowedHere = row.allowedSectionIds.contains(
-                              s.id,
-                            );
-                            final locked = useArba;
-
-                            if (!allowedHere) {
-                              return SizedBox(
-                                height: smallRowHeight,
-                                child: const ColoredBox(
-                                  color: Color(0xFFF3F4F6),
-                                ),
-                              );
-                            }
-
-                            if (_isExhibitorView) {
-                              return _readOnlySanctionCell(
-                                value: c.text.trim(),
-                                requestStatus:
-                                    _requestStatusByCellKey[_cellKey(
-                                      row.key,
-                                      s.id,
-                                    )],
-                                height: smallRowHeight,
-                                showNumber: false,
-                                fillColor: _cellStatusColor(row.key, s.id),
-                              );
-                            }
-
-                            if (locked) {
-                              final arbaValue = _controllerFor(
-                                '__ARBA__',
-                                s.id,
-                              ).text.trim();
-                              if (c.text != arbaValue) {
-                                c.text = arbaValue;
-                                c.selection = TextSelection.fromPosition(
-                                  TextPosition(offset: c.text.length),
-                                );
-                              }
-                            }
-
-                            return _inputCell(
-                              controller: c,
-                              enabled: !_saving && !_isReadOnly && !locked,
-                              height: smallRowHeight,
-                              hintText: '',
-                              fillColor: _cellStatusColor(row.key, s.id),
-                            );
-                          }),
-                        ],
-                      );
-                    }),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
-      },
+                    return _inputCell(
+                      controller: c,
+                      enabled: !_saving && !_isReadOnly && !locked,
+                      height: smallRowHeight,
+                      hintText: '',
+                      fillColor: _cellStatusColor(row.key, s.id),
+                    );
+                  }),
+                ],
+              );
+            }),
+          ],
+        ),
+      ),
+    );
+    if (isMobile) {
+      return Scrollbar(
+        controller: _spreadsheetHorizontalController,
+        scrollbarOrientation: ScrollbarOrientation.top,
+        thumbVisibility: true,
+        child: Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: horizontalScroll,
+        ),
+      );
+    }
+    return Scrollbar(
+      controller: _spreadsheetScrollController,
+      thumbVisibility: true,
+      child: SingleChildScrollView(
+        controller: _spreadsheetScrollController,
+        child: horizontalScroll,
+      ),
     );
   }
 
@@ -1521,8 +1525,202 @@ class _ShowSanctionsDialogState extends State<_ShowSanctionsDialog> {
       label: const Text('Find Sanction Links'),
     );
 
+    final header = Padding(
+      padding: isMobile
+          ? const EdgeInsets.fromLTRB(14, 10, 8, 8)
+          : const EdgeInsets.fromLTRB(20, 18, 20, 14),
+      child: Row(
+        children: [
+          Image.asset(
+            'assets/images/RingMaster_One_Show_Transparent.png',
+            excludeFromSemantics: true,
+            height: isMobile ? 30 : 38,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              _isExhibitorView
+                  ? 'Show Sanctions — ${widget.showName}'
+                  : 'Sanction Numbers — ${widget.showName}',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.w700,
+                fontSize: isMobile ? 18 : 20,
+              ),
+            ),
+          ),
+          IconButton(
+            onPressed: _saving ? null : () => Navigator.pop(context),
+            icon: const Icon(Icons.close, color: Colors.white),
+            tooltip: 'Close',
+          ),
+        ],
+      ),
+    );
+
+    final filters = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (isMobile) ...[
+          introduction,
+          const SizedBox(height: 8),
+          directoryButton,
+        ] else
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: introduction),
+              const SizedBox(width: 12),
+              directoryButton,
+            ],
+          ),
+        const SizedBox(height: 12),
+        _buildTabs(),
+        const SizedBox(height: 8),
+        _buildStatusLegend(),
+        const SizedBox(height: 12),
+        AppTheme.surfaceTextScope(
+          context,
+          child: TextField(
+            controller: _searchController,
+            decoration: InputDecoration(
+              prefixIcon: const Icon(Icons.search),
+              hintText: 'Search clubs, breeds, or state...',
+              filled: true,
+              fillColor: Colors.white,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide(color: Colors.grey.shade300),
+              ),
+              isDense: true,
+            ),
+            onChanged: (v) {
+              setState(() {
+                _searchText = v;
+              });
+            },
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (_isReadOnly && !_isExhibitorView) ...[
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.warningBg,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppColors.warningBorder),
+            ),
+            child: Text(
+              _isFinalized
+                  ? 'This show has been finalized. Sanction numbers are view-only.'
+                  : 'This show is locked. Sanction numbers are view-only.',
+              style: const TextStyle(
+                color: AppColors.warning,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+        if (_msg != null) ...[
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: savedMessage ? AppColors.successBg : AppColors.dangerBg,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: savedMessage
+                    ? Colors.green.withValues(alpha: .25)
+                    : Colors.red.withValues(alpha: .25),
+              ),
+            ),
+            child: Text(
+              _msg!,
+              style: TextStyle(
+                color: savedMessage ? AppColors.success : AppColors.danger,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+      ],
+    );
+
+    final spreadsheet = _loading
+        ? const Center(child: CircularProgressIndicator())
+        : AppTheme.surfaceTextScope(
+            context,
+            child: Container(
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: .05),
+                    blurRadius: 10,
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: _buildSpreadsheet(isMobile: isMobile),
+              ),
+            ),
+          );
+    final actions = _isExhibitorView
+        ? SizedBox(
+            width: double.infinity,
+            child: OutlinedButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close'),
+            ),
+          )
+        : Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _saving ? null : () => Navigator.pop(context),
+                  child: const Text('Close'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppColors.primaryButton,
+                    foregroundColor: AppColors.primaryButtonText,
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                  ),
+                  onPressed: (_saving || _isReadOnly) ? null : _saveAll,
+                  child: Text(
+                    _saving
+                        ? 'Saving…'
+                        : _isReadOnly
+                        ? 'View Only'
+                        : 'Save',
+                  ),
+                ),
+              ),
+            ],
+          );
+
+    Widget body(Widget child) => Container(
+      margin: const EdgeInsets.only(top: 4),
+      decoration: const BoxDecoration(
+        color: AppColors.bg,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      padding: isMobile
+          ? const EdgeInsets.fromLTRB(12, 12, 12, 0)
+          : const EdgeInsets.fromLTRB(20, 18, 20, 16),
+      child: child,
+    );
+
     return Dialog(
-      insetPadding: const EdgeInsets.all(16),
+      insetPadding: EdgeInsets.all(isMobile ? 8 : 16),
       backgroundColor: Colors.transparent,
       child: ConstrainedBox(
         constraints: BoxConstraints(
@@ -1530,230 +1728,113 @@ class _ShowSanctionsDialogState extends State<_ShowSanctionsDialog> {
           maxHeight: dialogHeight,
         ),
         child: Container(
+          clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             gradient: AppGradients.page,
             borderRadius: BorderRadius.circular(24),
           ),
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
-                child: Row(
-                  children: [
-                    Image.asset(
-                      'assets/images/RingMaster_One_Show_Transparent.png',
-                      excludeFromSemantics: true,
-                      height: 38,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        _isExhibitorView
-                            ? 'Show Sanctions — ${widget.showName}'
-                            : 'Sanction Numbers — ${widget.showName}',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 20,
+          child: AppTheme.gradientTextScope(
+            context,
+            child: isMobile
+                ? Column(
+                    children: [
+                      Expanded(
+                        child: _buildMobileScroll([
+                          header,
+                          body(
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (!_loading && _sections.isNotEmpty) ...[
+                                  _buildMobileArbaFields(context),
+                                  const SizedBox(height: 16),
+                                ],
+                                filters,
+                                spreadsheet,
+                                const SizedBox(height: 12),
+                              ],
+                            ),
+                          ),
+                        ]),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                        child: actions,
+                      ),
+                    ],
+                  )
+                : Column(
+                    children: [
+                      header,
+                      Expanded(
+                        child: body(
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              filters,
+                              Expanded(child: spreadsheet),
+                              const SizedBox(height: 12),
+                              actions,
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                    IconButton(
-                      onPressed: _saving ? null : () => Navigator.pop(context),
-                      icon: const Icon(Icons.close, color: Colors.white),
-                      tooltip: 'Close',
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: Container(
-                  margin: const EdgeInsets.only(top: 4),
-                  decoration: const BoxDecoration(
-                    color: AppColors.bg,
-                    borderRadius: BorderRadius.vertical(
-                      top: Radius.circular(24),
-                    ),
+                    ],
                   ),
-                  child: AppTheme.gradientTextScope(
-                    context,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (isMobile) ...[
-                            introduction,
-                            const SizedBox(height: 8),
-                            directoryButton,
-                          ] else
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(child: introduction),
-                                const SizedBox(width: 12),
-                                directoryButton,
-                              ],
-                            ),
-                          const SizedBox(height: 12),
-                          _buildTabs(),
-                          const SizedBox(height: 8),
-                          _buildStatusLegend(),
-                          const SizedBox(height: 12),
-                          AppTheme.surfaceTextScope(
-                            context,
-                            child: TextField(
-                              controller: _searchController,
-                              decoration: InputDecoration(
-                                prefixIcon: const Icon(Icons.search),
-                                hintText: 'Search clubs, breeds, or state...',
-                                filled: true,
-                                fillColor: Colors.white,
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                  borderSide: BorderSide(
-                                    color: Colors.grey.shade300,
-                                  ),
-                                ),
-                                isDense: true,
-                              ),
-                              onChanged: (v) {
-                                setState(() {
-                                  _searchText = v;
-                                });
-                              },
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          if (_isReadOnly && !_isExhibitorView) ...[
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: Colors.amber.shade100,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: Colors.amber.shade300,
-                                ),
-                              ),
-                              child: Text(
-                                _isFinalized
-                                    ? 'This show has been finalized. Sanction numbers are view-only.'
-                                    : 'This show is locked. Sanction numbers are view-only.',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                          ],
-                          if (_msg != null) ...[
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: savedMessage
-                                    ? AppColors.successBg
-                                    : AppColors.dangerBg,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: savedMessage
-                                      ? Colors.green.withValues(alpha: .25)
-                                      : Colors.red.withValues(alpha: .25),
-                                ),
-                              ),
-                              child: Text(
-                                _msg!,
-                                style: TextStyle(
-                                  color: savedMessage
-                                      ? AppColors.success
-                                      : AppColors.danger,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                          ],
-                          Expanded(
-                            child: _loading
-                                ? const Center(
-                                    child: CircularProgressIndicator(),
-                                  )
-                                : AppTheme.surfaceTextScope(
-                                    context,
-                                    child: Container(
-                                      decoration: BoxDecoration(
-                                        color: Colors.white,
-                                        borderRadius: BorderRadius.circular(16),
-                                        boxShadow: [
-                                          BoxShadow(
-                                            color: Colors.black.withValues(
-                                              alpha: .05,
-                                            ),
-                                            blurRadius: 10,
-                                          ),
-                                        ],
-                                      ),
-                                      child: ClipRRect(
-                                        borderRadius: BorderRadius.circular(16),
-                                        child: _buildSpreadsheet(),
-                                      ),
-                                    ),
-                                  ),
-                          ),
-                          const SizedBox(height: 12),
-                          if (_isExhibitorView)
-                            SizedBox(
-                              width: double.infinity,
-                              child: OutlinedButton(
-                                onPressed: () => Navigator.pop(context),
-                                child: const Text('Close'),
-                              ),
-                            )
-                          else
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: OutlinedButton(
-                                    onPressed: _saving
-                                        ? null
-                                        : () => Navigator.pop(context),
-                                    child: const Text('Close'),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: FilledButton(
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: AppColors.primaryButton,
-                                      foregroundColor:
-                                          AppColors.primaryButtonText,
-                                      padding: const EdgeInsets.symmetric(
-                                        vertical: 16,
-                                      ),
-                                    ),
-                                    onPressed: (_saving || _isReadOnly)
-                                        ? null
-                                        : _saveAll,
-                                    child: Text(
-                                      _saving
-                                          ? 'Saving…'
-                                          : _isReadOnly
-                                          ? 'View Only'
-                                          : 'Save',
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMobileScroll(List<Widget> children) {
+    return RawScrollbar(
+      controller: _mobileScrollController,
+      thumbVisibility: true,
+      thumbColor: AppColors.headerForeground.withValues(alpha: .7),
+      thickness: 5,
+      radius: const Radius.circular(4),
+      child: SingleChildScrollView(
+        controller: _mobileScrollController,
+        primary: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMobileArbaFields(BuildContext context) {
+    return AppTheme.surfaceTextScope(
+      context,
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'ARBA Numbers',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+            ),
+            for (final section in _sections)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: TextField(
+                  controller: _controllerFor('__ARBA__', section.id),
+                  enabled: !_saving,
+                  readOnly: _isReadOnly,
+                  decoration: InputDecoration(
+                    labelText: section.displayName,
+                    hintText: _isReadOnly ? 'Not sanctioned' : null,
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );

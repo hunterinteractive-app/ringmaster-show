@@ -1,3 +1,4 @@
+import 'package:ringmaster_show/services/page_refresh_navigation.dart';
 import 'assistant_answers_screen.dart';
 import 'assistant_conversations_screen.dart';
 // lib/screens/superadmin/super_admin_home_screen.dart
@@ -486,7 +487,10 @@ class SupportImpersonationScreenState
     );
 
     Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const ShowListScreen()),
+      MaterialPageRoute(
+        settings: const RefreshLocation(RefreshPage.home).settings(),
+        builder: (_) => const ShowListScreen(),
+      ),
       (route) => false,
     );
   }

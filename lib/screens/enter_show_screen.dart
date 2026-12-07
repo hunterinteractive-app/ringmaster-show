@@ -1,3 +1,4 @@
+import 'package:ringmaster_show/services/page_refresh_navigation.dart';
 import '../widgets/animal_sync_panel.dart';
 import '../widgets/meat_pen_tattoos.dart';
 import 'package:ringmaster_show/services/registration_write.dart';
@@ -427,7 +428,16 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
 
     final result = await Navigator.push<Object?>(
       context,
-      MaterialPageRoute(builder: (_) => _cartDestination(cartId)),
+      MaterialPageRoute(
+        settings: RefreshLocation(
+          _hasShowAddons && !AppSession.supportReadOnly
+              ? RefreshPage.showAddons
+              : RefreshPage.cart,
+          showId: widget.showId,
+          detail: cartId,
+        ).settings(),
+        builder: (_) => _cartDestination(cartId),
+      ),
     );
     if (result == EntryCartResult.addAnotherExhibitor) _focusExhibitorPicker();
 
@@ -1739,7 +1749,16 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
 
       final result = await Navigator.push<Object?>(
         context,
-        MaterialPageRoute(builder: (_) => _cartDestination(cartId)),
+        MaterialPageRoute(
+          settings: RefreshLocation(
+            _hasShowAddons && !AppSession.supportReadOnly
+                ? RefreshPage.showAddons
+                : RefreshPage.cart,
+            showId: widget.showId,
+            detail: cartId,
+          ).settings(),
+          builder: (_) => _cartDestination(cartId),
+        ),
       );
       if (result == EntryCartResult.addAnotherExhibitor) {
         _focusExhibitorPicker();

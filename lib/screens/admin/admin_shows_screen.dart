@@ -1,3 +1,4 @@
+import 'package:ringmaster_show/services/page_refresh_navigation.dart';
 import '../../services/show_assistant_service.dart';
 // lib/screens/admin/admin_shows_screen.dart
 
@@ -519,6 +520,10 @@ class _AdminShowsScreenState extends State<AdminShowsScreen> {
     await Navigator.push(
       context,
       MaterialPageRoute(
+        settings: RefreshLocation(
+          RefreshPage.showSettings,
+          showId: showId,
+        ).settings(),
         builder: (_) =>
             EditShowSettingsScreen(showId: showId, demoMode: _isDemoMode),
       ),
@@ -541,7 +546,10 @@ class _AdminShowsScreenState extends State<AdminShowsScreen> {
     if (_isDemoMode) return;
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => const MyAnimalsScreen()),
+      MaterialPageRoute(
+        settings: const RefreshLocation(RefreshPage.animals).settings(),
+        builder: (_) => const MyAnimalsScreen(),
+      ),
     );
   }
 
@@ -549,7 +557,10 @@ class _AdminShowsScreenState extends State<AdminShowsScreen> {
     if (_isDemoMode) return;
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => const MyEntriesScreen()),
+      MaterialPageRoute(
+        settings: const RefreshLocation(RefreshPage.entries).settings(),
+        builder: (_) => const MyEntriesScreen(),
+      ),
     );
   }
 
@@ -557,7 +568,10 @@ class _AdminShowsScreenState extends State<AdminShowsScreen> {
     if (_isDemoMode) return;
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => const AccountSettingsScreen()),
+      MaterialPageRoute(
+        settings: const RefreshLocation(RefreshPage.account).settings(),
+        builder: (_) => const AccountSettingsScreen(),
+      ),
     );
   }
 
@@ -565,7 +579,10 @@ class _AdminShowsScreenState extends State<AdminShowsScreen> {
     if (_isDemoMode) return;
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => const AdminResourcesScreen()),
+      MaterialPageRoute(
+        settings: const RefreshLocation(RefreshPage.resources).settings(),
+        builder: (_) => const AdminResourcesScreen(),
+      ),
     );
   }
 

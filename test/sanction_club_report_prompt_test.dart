@@ -19,6 +19,7 @@ void main() {
   const sectionId = 'open-a';
   const reportIds = {'sweepstakes': 2, 'breed-details': 4, 'json-export': 3};
   const prompt = 'Generate and send English Spot Club reports?';
+  var savedArbaNumber = 'XOA-OLD';
   var savedNumber = 'ES-OLD';
   var hasReports = false;
   var previews = 0;
@@ -71,10 +72,21 @@ void main() {
             ];
           case 'show_sanctions':
             if (request.method == 'PATCH') {
-              savedNumber =
-                  jsonDecode(request.body)['sanction_number'] as String;
+              final payload = jsonDecode(request.body) as Map<String, dynamic>;
+              if (payload['sanctioning_body'] == 'ARBA') {
+                savedArbaNumber = payload['sanction_number'] as String;
+              } else {
+                savedNumber = payload['sanction_number'] as String;
+              }
             }
             data = [
+              {
+                'id': 'arba-sanction',
+                'section_id': sectionId,
+                'club_name': 'ARBA',
+                'sanctioning_body': 'ARBA',
+                'sanction_number': savedArbaNumber,
+              },
               {
                 'id': sanctionId,
                 'section_id': sectionId,
@@ -144,23 +156,35 @@ void main() {
 
   tearDownAll(() => Supabase.instance.dispose());
 
-  testWidgets('saving sanctions offers only eligible club reports on a phone', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(390, 844);
+  Future<void> openSanctions(
+    WidgetTester tester, {
+    required Size size,
+    required String showName,
+  }) async {
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
       MaterialApp(
         theme: AppTheme.lightTheme,
+        builder: (context, child) => Column(
+          children: [
+            Expanded(child: child!),
+            // The app reserves space outside its navigator for the assistant
+            // launcher and version footer. The launcher hides with the keyboard.
+            SizedBox(
+              height: MediaQuery.viewInsetsOf(context).bottom == 0 ? 80 : 24,
+            ),
+          ],
+        ),
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
               onPressed: () => ShowSanctionsDialog.open(
                 context,
                 showId: 'show',
-                showName: 'Sample Show',
+                showName: showName,
               ),
               child: const Text('Open sanctions'),
             ),
@@ -170,6 +194,73 @@ void main() {
     );
     await tester.tap(find.text('Open sanctions'));
     await tester.pumpAndSettle();
+  }
+
+  testWidgets('a short phone can scroll and edit its ARBA sanction number', (
+    tester,
+  ) async {
+    await openSanctions(
+      tester,
+      size: const Size(320, 480),
+      showName:
+          'Diamond In The Hare RBA 3rd annual Rock and Roll Christmas show',
+    );
+    addTearDown(tester.view.resetViewInsets);
+
+    final arbaHeading = find.text('ARBA Numbers');
+    final arbaField = find.byWidgetPredicate(
+      (widget) =>
+          widget is TextField && widget.decoration?.labelText == 'Open A',
+    );
+    final clubField = find.byWidgetPredicate(
+      (widget) => widget is TextField && widget.controller?.text == savedNumber,
+    );
+    final save = find.text('Save');
+    final gridHeader = find.text('Use ARBA');
+    final pageScroll = find.ancestor(
+      of: arbaHeading,
+      matching: find.byType(Scrollable),
+    );
+
+    expect(arbaField, findsOneWidget);
+    expect(gridHeader.hitTestable(), findsNothing);
+    await tester.scrollUntilVisible(gridHeader, 140, scrollable: pageScroll);
+    await tester.pumpAndSettle();
+    expect(gridHeader.hitTestable(), findsOneWidget);
+    expect(save.hitTestable(), findsOneWidget);
+    await tester.drag(gridHeader, const Offset(-130, 0));
+    await tester.pumpAndSettle();
+    expect(
+      clubField.hitTestable(),
+      findsOneWidget,
+      reason: 'Club entry is reachable after swiping across the grid.',
+    );
+
+    await tester.ensureVisible(arbaField);
+    await tester.pumpAndSettle();
+    expect(
+      arbaField.hitTestable(),
+      findsOneWidget,
+      reason: 'ARBA entry is reachable by scrolling the page.',
+    );
+    await tester.enterText(arbaField, 'XOA-NEW');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 230);
+    await tester.pumpAndSettle();
+    expect(save.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(savedArbaNumber, 'XOA-NEW');
+  });
+
+  testWidgets('saving sanctions offers only eligible club reports on a phone', (
+    tester,
+  ) async {
+    await openSanctions(
+      tester,
+      size: const Size(390, 844),
+      showName: 'Sample Show',
+    );
 
     Future<void> save([String? number]) async {
       if (number != null) {

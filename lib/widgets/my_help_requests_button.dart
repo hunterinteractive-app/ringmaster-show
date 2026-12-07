@@ -1,7 +1,6 @@
-
-
 // lib/widgets/my_help_requests_button.dart
 
+import 'package:ringmaster_show/services/page_refresh_navigation.dart';
 import 'package:flutter/material.dart';
 import 'package:ringmaster_show/services/ringmaster_backend.dart';
 
@@ -73,6 +72,7 @@ class _MyHelpRequestsButtonState extends State<MyHelpRequestsButton> {
   Future<void> _openHelpRequests() async {
     await Navigator.of(context).push(
       MaterialPageRoute(
+        settings: const RefreshLocation(RefreshPage.helpRequests).settings(),
         builder: (_) => const MyHelpRequestsScreen(),
       ),
     );
@@ -111,10 +111,7 @@ class _MyHelpRequestsButtonState extends State<MyHelpRequestsButton> {
 }
 
 class _HelpIconWithBadge extends StatelessWidget {
-  const _HelpIconWithBadge({
-    required this.count,
-    this.iconColor,
-  });
+  const _HelpIconWithBadge({required this.count, this.iconColor});
 
   final int count;
   final Color? iconColor;
@@ -124,10 +121,7 @@ class _HelpIconWithBadge extends StatelessWidget {
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        Icon(
-          Icons.support_agent,
-          color: iconColor,
-        ),
+        Icon(Icons.support_agent, color: iconColor),
         if (count > 0)
           Positioned(
             right: -6,

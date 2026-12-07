@@ -1,3 +1,4 @@
+import 'package:ringmaster_show/services/page_refresh_navigation.dart';
 import '../utils/exhibitor_entry_order.dart';
 import '../widgets/add_fur_wool_dialog.dart';
 import '../services/entry_section_service.dart';
@@ -134,6 +135,11 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
   Future<void> _resumeCheckout(_DraftEntryCart cart) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
+        settings: RefreshLocation(
+          RefreshPage.cart,
+          showId: cart.showId,
+          detail: cart.id,
+        ).settings(),
         builder: (_) => CartScreen(
           cartId: cart.id,
           showId: cart.showId,
@@ -595,6 +601,11 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
     if (!mounted || result == null) return;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
+        settings: RefreshLocation(
+          RefreshPage.cart,
+          showId: result['show_id'] as String,
+          detail: result['cart_id'] as String,
+        ).settings(),
         builder: (_) => CartScreen(
           cartId: result['cart_id'] as String,
           showId: result['show_id'] as String,
@@ -729,7 +740,10 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
         onAddNewAnimal: () async {
           await Navigator.push(
             context,
-            MaterialPageRoute(builder: (_) => const MyAnimalsScreen()),
+            MaterialPageRoute(
+              settings: const RefreshLocation(RefreshPage.animals).settings(),
+              builder: (_) => const MyAnimalsScreen(),
+            ),
           );
         },
         reloadAnimals: () async {
@@ -893,7 +907,10 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
     }
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => const MyAnimalsScreen()),
+      MaterialPageRoute(
+        settings: const RefreshLocation(RefreshPage.animals).settings(),
+        builder: (_) => const MyAnimalsScreen(),
+      ),
     );
   }
 
@@ -906,7 +923,10 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
     }
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => const AccountSettingsScreen()),
+      MaterialPageRoute(
+        settings: const RefreshLocation(RefreshPage.account).settings(),
+        builder: (_) => const AccountSettingsScreen(),
+      ),
     );
   }
 
@@ -1289,8 +1309,17 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
                 ShowSectionTabs(
                   labels: const {false: 'Current', true: 'Past Reports'},
                   selected: _showPastReports,
-                  onSelected: (showPastReports) =>
-                      setState(() => _showPastReports = showPastReports),
+                  onSelected: (showPastReports) {
+                    setState(() => _showPastReports = showPastReports);
+                    PageRefreshScope.maybeOf(context)?.updateLocation(
+                      context,
+                      RefreshLocation(
+                        showPastReports
+                            ? RefreshPage.reports
+                            : RefreshPage.entries,
+                      ),
+                    );
+                  },
                 ),
                 Expanded(
                   child: _showPastReports

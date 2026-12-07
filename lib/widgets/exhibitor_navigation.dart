@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../screens/my_animals_screen.dart';
 import '../screens/my_entries_screen.dart';
 import '../screens/show_list_screen.dart';
+import '../services/page_refresh_navigation.dart';
 import 'show_section_tabs.dart';
 
 enum ExhibitorDestination {
@@ -20,13 +21,13 @@ class ExhibitorNavigation extends StatelessWidget {
 
   final ExhibitorDestination current;
 
-  static const _fromShows = 'exhibitor-tab';
+  static const fromShowsRoute = 'exhibitor-tab';
 
   void _select(BuildContext context, ExhibitorDestination destination) {
     if (destination == current) return;
 
     final navigator = Navigator.of(context);
-    final fromShows = ModalRoute.of(context)?.settings.name == _fromShows;
+    final fromShows = ModalRoute.of(context)?.settings.name == fromShowsRoute;
     if (destination == ExhibitorDestination.shows &&
         fromShows &&
         navigator.canPop()) {
@@ -35,9 +36,16 @@ class ExhibitorNavigation extends StatelessWidget {
     }
 
     final route = MaterialPageRoute<void>(
-      settings: current == ExhibitorDestination.shows || fromShows
-          ? const RouteSettings(name: _fromShows)
-          : null,
+      settings:
+          RefreshLocation(switch (destination) {
+            ExhibitorDestination.shows => RefreshPage.home,
+            ExhibitorDestination.entries => RefreshPage.entries,
+            ExhibitorDestination.animals => RefreshPage.animals,
+          }).settings(
+            name: current == ExhibitorDestination.shows || fromShows
+                ? fromShowsRoute
+                : null,
+          ),
       builder: (_) => switch (destination) {
         ExhibitorDestination.shows => const ShowListScreen(),
         ExhibitorDestination.entries => const MyEntriesScreen(),
