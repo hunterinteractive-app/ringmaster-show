@@ -109,6 +109,8 @@ void main() {
   var failShowUpdate = false;
   var mixedNationalSections = false;
   var creatingNationalShow = false;
+  var contestsOnly = false;
+  var secretaryWithoutContests = false;
   const feeSetupCreatedAt = '2026-01-01T00:00:00Z';
   final feeSetupRows = <Map<String, dynamic>>[];
   final feeSetupPayment = <String, dynamic>{};
@@ -538,7 +540,16 @@ void main() {
               'unit_price_cents': 0,
             },
           ],
-          'user_can_manage_show' || 'user_can_manage_entries' => true,
+          'get_show_addons' when contestsOnly => {
+            'can_manage_contests': true,
+            'can_manage_extras': false,
+            'contests_enabled': true,
+            'currency': 'usd',
+            'items': [],
+          },
+          'user_can_manage_show' || 'user_can_manage_entries' => !contestsOnly,
+          'user_can_manage_show_settings' when secretaryWithoutContests => true,
+          'user_can_manage_show_contests' => contestsOnly,
           'entry_carts' when query['status'] == 'eq.active' => [
             {
               'id': cartId,
@@ -1335,6 +1346,52 @@ void main() {
       await _close(tester);
     },
   );
+
+  testWidgets('a Contests Chair opens Contest Settings on mobile', (
+    tester,
+  ) async {
+    contestsOnly = true;
+    addTearDown(() => contestsOnly = false);
+    await _signIn(secretary);
+    requests.clear();
+    await _open(
+      tester,
+      const EditShowSettingsScreen(showId: showId),
+      phase: ShowLayoutRollout.launched,
+    );
+    expect(find.text('Contest Settings'), findsOneWidget);
+    expect(find.text('Manage Contests'), findsOneWidget);
+    expect(find.text('Show Add-Ons'), findsNothing);
+    expect(find.text('Role Assignments'), findsNothing);
+    expect(
+      requests.any((uri) => uri.path.endsWith('/get_show_addons')),
+      isTrue,
+    );
+    expect(
+      requests.any((uri) => uri.path.endsWith('/get_hosting_clubs_for_user')),
+      isFalse,
+    );
+    await _close(tester);
+  });
+
+  testWidgets('a secretary without contests still has Show Add-Ons', (
+    tester,
+  ) async {
+    secretaryWithoutContests = true;
+    addTearDown(() => secretaryWithoutContests = false);
+    await _signIn(secretary);
+    await _open(
+      tester,
+      const EditShowSettingsScreen(showId: showId),
+      phase: ShowLayoutRollout.launched,
+    );
+    await tester.tap(find.widgetWithText(TextButton, 'Setup'));
+    await _render(tester);
+    expect(find.text('Show Add-Ons'), findsOneWidget);
+    expect(find.text('Role Assignments'), findsOneWidget);
+    expect(find.text('Contest Settings'), findsNothing);
+    await _close(tester);
+  });
 
   testWidgets('Show Sections saves multiple national selections', (
     tester,

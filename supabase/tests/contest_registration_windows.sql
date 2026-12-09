@@ -120,7 +120,7 @@ set local role authenticated;
 select save_show_addon(pg_temp.fx('show'),pg_temp.offering('mixed',false,now()-interval '1 day',now()+interval '1 day'));
 select is((select item->>'registration_open_at' from jsonb_array_elements(get_show_addons(pg_temp.fx('show'),true)->'items') item where item->>'name'='mixed'),null::text,'switching back to default clears the saved override');
 select pg_temp.actor('other');
-select throws_ok($$select save_show_addon(pg_temp.fx('show'),pg_temp.offering('mixed',true,now(),now()+interval '1 day'))$$,'42501','Only show secretaries and administrators can manage contests and add-ons.','custom dates retain secretary-only permissions');
+select throws_ok($$select save_show_addon(pg_temp.fx('show'),pg_temp.offering('mixed',true,now(),now()+interval '1 day'))$$,'42501','Contest management permission is required.','custom dates retain secretary-only permissions');
 reset role;
 update shows set is_locked=true where id=pg_temp.fx('show');
 select pg_temp.actor('buyer');

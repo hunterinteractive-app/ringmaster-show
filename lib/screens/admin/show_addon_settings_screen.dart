@@ -26,7 +26,7 @@ class ShowAddonSettingsScreen extends StatefulWidget {
 
 class _ShowAddonSettingsScreenState extends State<ShowAddonSettingsScreen> {
   late final _service = widget.service ?? ShowAddonService();
-  bool _loading = true, _busy = false, _enabled = false;
+  bool _loading = true, _busy = false, _enabled = false, _allowed = false;
   String? _error;
   String _currency = 'usd';
   List<ShowAddon> _items = [];
@@ -42,12 +42,17 @@ class _ShowAddonSettingsScreenState extends State<ShowAddonSettingsScreen> {
   Future<void> _load() async {
     setState(() {
       _loading = true;
+      _allowed = false;
       _error = null;
     });
     try {
       final data = await _service.catalog(widget.showId, admin: true);
       if (!mounted) return;
       setState(() {
+        _allowed =
+            data[_contest ? 'can_manage_contests' : 'can_manage_extras'] !=
+            false;
+        if (!_allowed) return;
         _enabled =
             data[_contest ? 'contests_enabled' : 'extras_enabled'] == true;
         _currency = data['currency'].toString();
@@ -170,6 +175,21 @@ class _ShowAddonSettingsScreenState extends State<ShowAddonSettingsScreen> {
     ],
     body: _loading
         ? const Center(child: CircularProgressIndicator())
+        : !_allowed
+        ? AppTheme.surfaceTextScope(
+            context,
+            child: Card(
+              color: AppColors.surface,
+              margin: const EdgeInsets.all(16),
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Text(
+                  _error ?? 'You do not have access to this section.',
+                  style: const TextStyle(color: AppColors.danger),
+                ),
+              ),
+            ),
+          )
         : AppTheme.surfaceTextScope(
             context,
             child: Card(

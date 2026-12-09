@@ -131,22 +131,25 @@ class _AdminShowsScreenState extends State<AdminShowsScreen> {
         final roleRows = await supabase
             .from('role_assignments')
             .select('show_id, role')
-            .eq('user_id', userId)
-            .inFilter('role', const [
-              'admin',
-              'show_admin',
-              'show_secretary',
-              'secretary',
-              'show_secretary_admin',
-              'show_secretary_full',
-              'reporting_clerk',
-              'superintendent',
-            ]);
+            .eq('user_id', userId);
+        const staffRoles = {
+          'admin',
+          'show_admin',
+          'show_secretary',
+          'secretary',
+          'show_secretary_admin',
+          'show_secretary_full',
+          'reporting_clerk',
+          'superintendent',
+          'contests_chair',
+        };
 
         for (final raw in (roleRows as List)) {
           final row = Map<String, dynamic>.from(raw as Map);
           final showId = row['show_id']?.toString();
-          if (showId != null && showId.isNotEmpty) {
+          if (staffRoles.contains(row['role']) &&
+              showId != null &&
+              showId.isNotEmpty) {
             allowedShowIds.add(showId);
           }
         }

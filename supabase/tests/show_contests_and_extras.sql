@@ -46,8 +46,8 @@ select lives_ok($$select save_show_addon(pg_temp.fx('show'),jsonb_build_object('
 select lives_ok($$select save_show_addon(pg_temp.fx('show'),jsonb_build_object('id',pg_temp.fx('extra'),'kind','extra','name','Banquet Ticket','price_cents',700,'max_per_exhibitor',4))$$,'secretary creates a priced extra');
 select lives_ok($$select save_show_addon(pg_temp.fx('show'),jsonb_build_object('id',pg_temp.fx('free'),'kind','contest','name','Free Contest','price_cents',0))$$,'free standalone contest configured');
 select pg_temp.actor('buyer');
-select throws_ok($$select set_show_addons_enabled(pg_temp.fx('show'),'contest',false)$$,'42501','Only show secretaries and administrators can manage contests and add-ons.','exhibitor cannot change setup');
-select throws_ok($$select get_show_addons(pg_temp.fx('show'),true)$$,'42501','Show secretary permission is required.','exhibitor cannot access admin catalog');
+select throws_ok($$select set_show_addons_enabled(pg_temp.fx('show'),'contest',false)$$,'42501','Contest management permission is required.','exhibitor cannot change setup');
+select throws_ok($$select get_show_addons(pg_temp.fx('show'),true)$$,'42501','Show staff permission is required.','exhibitor cannot access admin catalog');
 select is(jsonb_array_length(get_show_addons(pg_temp.fx('show'))->'items'),3,'exhibitor sees enabled offerings');
 select throws_ok($$select save_cart_addon(pg_temp.fx('cart'),pg_temp.fx('contest'),pg_temp.fx('ex'),1,'{"category":"Junior","terms":true}')$$,'P0001','Showmanship requires an animal entry for this exhibitor in this show.','required animal entry enforced on the server');
 reset role;

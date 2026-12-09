@@ -306,8 +306,39 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     if (detail != null && detail.startsWith('setup-')) {
       _setupSection = _ShowSetupSection.values.asNameMap()[detail.substring(6)];
     }
-    _loadPermissions();
-    _load();
+    _initialize();
+  }
+
+  Future<void> _initialize() async {
+    setState(() {
+      _loading = true;
+      _loadingPermissions = true;
+      _msg = null;
+    });
+    await _loadPermissions();
+    if (!mounted) return;
+    if (!_permissions.contestsOnly) {
+      await _load();
+      return;
+    }
+    try {
+      final show = await supabase
+          .from('shows')
+          .select('name')
+          .eq('id', widget.showId)
+          .single();
+      if (!mounted) return;
+      setState(() {
+        _showNameForTitle = (show['name'] ?? 'Show').toString();
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _msg = 'Could not load the show. Please try again.';
+        _loading = false;
+      });
+    }
   }
 
   @override
@@ -1073,16 +1104,21 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     if (mounted) await _load();
   }
 
-  void _openRoleAssignments() {
-    ShowRoleAssignmentsDialog.open(
+  Future<void> _openRoleAssignments() async {
+    await ShowRoleAssignmentsDialog.open(
       context,
       showId: widget.showId,
       showName: _effectiveShowName(),
+      canManageContests: _permissions.canManageContests,
     );
+    if (mounted) await _loadPermissions();
   }
 
   void _openAddonSettings(String kind, _ShowTool tool) {
-    if (_saving || _isReadOnly) return;
+    final allowed = kind == 'contest'
+        ? _permissions.canManageContests
+        : _permissions.canManageShowSettings;
+    if (_saving || _isReadOnly || !allowed) return;
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         settings: _workspaceLocation(detail: tool.name).settings(),
@@ -1336,7 +1372,9 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
           _ShowTool.breeds,
           _ShowTool.sanctions,
           _ShowTool.roles,
-          _ShowTool.contests,
+        ],
+        if (permissions.canManageContests) _ShowTool.contests,
+        if (permissions.canManageShowSettings) ...[
           _ShowTool.addOns,
           if (_canConfigureBestOpposite) _ShowTool.waves,
           if (_canManageCheckinSettings) _ShowTool.checkInSettings,
@@ -2346,6 +2384,23 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_permissions.contestsOnly) {
+      if (_loading || _msg != null) {
+        return Scaffold(
+          appBar: AppBar(title: const Text('Contest Settings')),
+          body: Center(
+            child: _loading
+                ? const CircularProgressIndicator()
+                : TextButton(onPressed: _initialize, child: Text(_msg!)),
+          ),
+        );
+      }
+      return ShowAddonSettingsScreen(
+        showId: widget.showId,
+        showName: _showNameForTitle,
+        kind: 'contest',
+      );
+    }
     final updated = !widget.demoMode && ShowLayoutScope.isUpdated(context);
     final available = _workspaceTools();
     _restoreWorkspaceTool(available);
@@ -2434,7 +2489,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
           IconButton(
             tooltip: 'Reload',
             icon: const Icon(Icons.refresh),
-            onPressed: _saving ? null : _load,
+            onPressed: _saving ? null : _initialize,
           ),
           IconButton(
             tooltip: 'Report an issue',
@@ -3073,10 +3128,9 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                                 tools[_ShowTool.fees]!,
                                 if (_canConfigureBestOpposite)
                                   tools[_ShowTool.waves]!,
-                                if (canManageShowSettings) ...[
+                                if (_permissions.canManageContests)
                                   tools[_ShowTool.contests]!,
-                                  tools[_ShowTool.addOns]!,
-                                ],
+                                tools[_ShowTool.addOns]!,
                                 if (_canManageCheckinSettings)
                                   tools[_ShowTool.checkInSettings]!,
                                 tools[_ShowTool.paybacks]!,

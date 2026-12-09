@@ -4658,6 +4658,7 @@ class _LiveReportDownloads extends StatefulWidget {
 class _LiveReportDownloadsState extends State<_LiveReportDownloads> {
   static const _printPackReportName = 'exhibitor_print_pack';
   bool _canAccessPrintPack = false;
+  bool _canManageContests = false;
   Timer? _printPackPoller;
   static const _michellesSecretaryId = '96d62792-7aad-49da-a27a-4fb496289176';
   static const _operationalReportKeys = <String>{
@@ -4842,6 +4843,12 @@ class _LiveReportDownloadsState extends State<_LiveReportDownloads> {
             .select('sent_at,provider_message_id')
             .eq('show_id', widget.showId)
             .eq('report_name', 'arba_report'),
+        _supabase
+            .rpc(
+              'user_can_manage_show_contests',
+              params: {'p_show_id': widget.showId},
+            )
+            .then((value) => value == true, onError: (Object _) => false),
       ]);
       if (!mounted) return;
       final entryRows = await readAllReportPages(
@@ -4896,6 +4903,7 @@ class _LiveReportDownloadsState extends State<_LiveReportDownloads> {
       setState(() {
         _checkInExhibitors = checkInExhibitors;
         _canAccessPrintPack = canAccessPrintPack;
+        _canManageContests = values[3] == true;
         _artifacts = rows
             .map(
               (row) => ReportArtifactSummary.fromJson(
@@ -4974,6 +4982,9 @@ class _LiveReportDownloadsState extends State<_LiveReportDownloads> {
           !reportNames.contains('michelles_special_report')) {
         reportNames.add('michelles_special_report');
       }
+    }
+    if (!_canManageContests) {
+      reportNames.remove(ShowAddonReportService.registrations);
     }
     reportNames.sort(
       (a, b) => _friendlyReportName(

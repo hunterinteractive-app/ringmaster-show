@@ -635,6 +635,7 @@ class _ShowListScreenState extends State<ShowListScreen> {
               'admin',
               'superintendent',
               'reporting_clerk',
+              'contests_chair',
             ]);
 
         final showAdminRows = await supabase
@@ -770,6 +771,7 @@ class _ShowListScreenState extends State<ShowListScreen> {
         'admin',
         'superintendent',
         'reporting_clerk',
+        'contests_chair',
       };
 
       allowedShowIds.addAll(
@@ -1318,7 +1320,8 @@ class _ShowListScreenState extends State<ShowListScreen> {
           permissions.canManageEntries ||
           permissions.canManageJudges ||
           permissions.canEnterResults ||
-          permissions.canFinalizeShow) {
+          permissions.canFinalizeShow ||
+          permissions.canManageContests) {
         _openEditShow(context, showId, restore: location);
       }
       return;

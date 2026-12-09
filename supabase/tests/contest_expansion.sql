@@ -74,7 +74,7 @@ select throws_ok($$select get_contest_drafts(pg_temp.fx('cart'))$$,'42501','You 
 select throws_ok($$select save_contest_registration(pg_temp.fx('other_cart'),pg_temp.fx('session'),pg_temp.fx('other_ex'),1,'{}',null,null,'{"session_id":"one"}')$$,'P0001','This contest session has reached its capacity.','completed entry holds session capacity');
 select lives_ok($$select save_contest_registration(pg_temp.fx('other_cart'),pg_temp.fx('project'),pg_temp.fx('other_ex'),1,'{}',null,null,'{"category":"Art","project_title":"Other"}',pg_temp.fx('r4'))$$,'another household registers a project');
 select commit_free_addon_cart(pg_temp.fx('other_cart'));
-select throws_ok($$select update_contest_registration(pg_temp.fx('draft'),'{"checked_in":true}')$$,'42501','Only show secretaries and administrators can manage contests and add-ons.','exhibitor cannot check in or change results');
+select throws_ok($$select update_contest_registration(pg_temp.fx('draft'),'{"checked_in":true}')$$,'42501','Contest management permission is required.','exhibitor cannot check in or change results');
 select pg_temp.actor('secretary');
 select lives_ok($$select update_contest_registration(pg_temp.fx('draft'),'{"checked_in":true}')$$,'secretary checks in project independently of payment');
 select lives_ok($$select update_contest_registration(pg_temp.fx('draft'),'{"result":{"status":"recorded","place":1,"awards":["Champion"]}}')$$,'secretary records placing and named award together');
@@ -120,7 +120,7 @@ select is((select balance_due_cents from show_exhibitor_balances where entry_car
 select is((select count(*)::integer from entries where source_cart_id=pg_temp.fx('walk_request')),0,'walk-up creates no fake animal');
 select pg_temp.actor('buyer');
 set local role authenticated;
-select throws_ok($$select register_contest_walkup(pg_temp.fx('walk'),pg_temp.fx('ex'),gen_random_uuid(),'{}')$$,'42501','Only show secretaries and administrators can manage contests and add-ons.','exhibitor cannot invoke walk-up deadline override');
+select throws_ok($$select register_contest_walkup(pg_temp.fx('walk'),pg_temp.fx('ex'),gen_random_uuid(),'{}')$$,'42501','Contest management permission is required.','exhibitor cannot invoke walk-up deadline override');
 select lives_ok($$select save_contest_registration(pg_temp.fx('doc_cart'),pg_temp.fx('documents'),pg_temp.fx('ex'),1,'{"choice":["A","B"]}','Junior',null,'{}',pg_temp.fx('doc_id'))$$,'conditional file not required in unrelated division');
 select throws_ok($$select save_contest_registration(pg_temp.fx('doc_cart'),pg_temp.fx('documents'),pg_temp.fx('ex'),1,'{"choice":["A"]}','Senior',null,'{}',pg_temp.fx('doc_id'))$$,'P0001','Application is required.','conditional file becomes required in configured division');
 select throws_ok($$select save_contest_registration(pg_temp.fx('doc_cart'),pg_temp.fx('documents'),pg_temp.fx('ex'),1,'{"choice":["X"]}','Junior',null,'{}',pg_temp.fx('doc_id'))$$,'P0001','Choose valid options for Choice.','multi-select choices validated');

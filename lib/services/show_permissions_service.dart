@@ -11,6 +11,7 @@ class ShowPermissions {
   final bool canManageEntries;
   final bool canManageJudges;
   final bool canManageShowSettings;
+  final bool canManageContests;
   final bool isSupportMode;
   final bool isReadOnlySupportMode;
 
@@ -18,6 +19,7 @@ class ShowPermissions {
     required this.canManageShow,
     required this.canEnterResults,
     required this.canManageShowSettings,
+    required this.canManageContests,
     required this.canFinalizeShow,
     required this.canEmailReports,
     required this.canManageEntries,
@@ -26,10 +28,21 @@ class ShowPermissions {
     required this.isReadOnlySupportMode,
   });
 
+  bool get contestsOnly =>
+      canManageContests &&
+      !(canManageShow ||
+          canManageShowSettings ||
+          canManageEntries ||
+          canManageJudges ||
+          canEnterResults ||
+          canFinalizeShow ||
+          canEmailReports);
+
   static const none = ShowPermissions(
     canManageShow: false,
     canEnterResults: false,
     canManageShowSettings: false,
+    canManageContests: false,
     canFinalizeShow: false,
     canEmailReports: false,
     canManageEntries: false,
@@ -62,6 +75,7 @@ class ShowPermissionsService {
         canManageShow: true,
         canEnterResults: true,
         canManageShowSettings: true,
+        canManageContests: true,
         canFinalizeShow: true,
         canEmailReports: true,
         canManageEntries: true,
@@ -79,6 +93,12 @@ class ShowPermissionsService {
       _rpcBool('user_can_manage_entries', showId, effectiveUserId),
       _rpcBool('user_can_manage_judges', showId, effectiveUserId),
       _rpcBool('user_can_manage_show_settings', showId, effectiveUserId),
+      _client
+          .rpc(
+            'user_can_manage_show_contests',
+            params: {'p_show_id': showId, 'p_user_id': effectiveUserId},
+          )
+          .then((value) => value == true, onError: (Object _) => false),
     ]);
 
     return ShowPermissions(
@@ -89,6 +109,7 @@ class ShowPermissionsService {
       canManageEntries: isSuperAdmin || results[4],
       canManageJudges: isSuperAdmin || results[5],
       canManageShowSettings: isSuperAdmin || results[6],
+      canManageContests: isSuperAdmin || results[7],
       isSupportMode: isSupportMode,
       isReadOnlySupportMode: isSupportMode,
     );

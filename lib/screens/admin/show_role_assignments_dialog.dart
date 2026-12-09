@@ -13,12 +13,16 @@ class ShowRoleAssignmentsDialog {
     BuildContext context, {
     required String showId,
     required String showName,
+    required bool canManageContests,
   }) async {
     await showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (_) =>
-          _ShowRoleAssignmentsDialog(showId: showId, showName: showName),
+      builder: (_) => _ShowRoleAssignmentsDialog(
+        showId: showId,
+        showName: showName,
+        canManageContests: canManageContests,
+      ),
     );
   }
 }
@@ -26,10 +30,12 @@ class ShowRoleAssignmentsDialog {
 class _ShowRoleAssignmentsDialog extends StatefulWidget {
   final String showId;
   final String showName;
+  final bool canManageContests;
 
   const _ShowRoleAssignmentsDialog({
     required this.showId,
     required this.showName,
+    required this.canManageContests,
   });
 
   @override
@@ -67,6 +73,7 @@ class _RoleAssignmentRow {
   final String id;
   final String userId;
   final String role;
+  final bool contestAccess;
   final String email;
   final String displayName;
 
@@ -74,6 +81,7 @@ class _RoleAssignmentRow {
     required this.id,
     required this.userId,
     required this.role,
+    required this.contestAccess,
     required this.email,
     required this.displayName,
   });
@@ -104,10 +112,19 @@ class _ShowRoleAssignmentsDialogState
   List<_RoleAssignmentRow> _assignments = [];
   List<_UserSearchResult> _searchResults = [];
 
-  static const _allowedRoles = <String>[
+  static const _secretaryWithoutContests = 'admin_without_contests';
+  static const _allowedRoles = [
     'admin',
     'superintendent',
     'reporting_clerk',
+    'contests_chair',
+  ];
+
+  List<String> get _roleChoices => [
+    if (widget.canManageContests) ...['admin', _secretaryWithoutContests],
+    'superintendent',
+    'reporting_clerk',
+    if (widget.canManageContests) 'contests_chair',
   ];
 
   @override
@@ -131,7 +148,11 @@ class _ShowRoleAssignmentsDialogState
         return 'Reporting Clerk';
       case 'admin':
       case 'show_admin':
-        return 'Show Secretary';
+        return 'Show Secretary with Contests';
+      case _secretaryWithoutContests:
+        return 'Show Secretary without Contests';
+      case 'contests_chair':
+        return 'Contests Chair';
       case 'super_admin':
         return 'Super Admin';
       default:
@@ -139,10 +160,21 @@ class _ShowRoleAssignmentsDialogState
     }
   }
 
-  String _assignmentRoleLabel(_RoleAssignmentRow assignment) =>
-      assignment.userId == _ownerUserId && assignment.role == 'admin'
-      ? 'Account Owner / Administrator'
-      : _roleLabel(assignment.role);
+  String _assignmentRoleLabel(_RoleAssignmentRow assignment) {
+    if (assignment.role == 'admin') {
+      if (assignment.userId == _ownerUserId) {
+        return 'Account Owner / Administrator';
+      }
+      if (!assignment.contestAccess) {
+        return _roleLabel(_secretaryWithoutContests);
+      }
+    }
+    return _roleLabel(assignment.role);
+  }
+
+  bool _canRemove(_RoleAssignmentRow assignment) => assignment.role == 'admin'
+      ? widget.canManageContests && assignment.userId != _ownerUserId
+      : assignment.role != 'contests_chair' || widget.canManageContests;
 
   Future<void> _load() async {
     setState(() {
@@ -159,7 +191,7 @@ class _ShowRoleAssignmentsDialogState
       _ownerUserId = show['owner_user_id']?.toString();
       final rows = await supabase
           .from('role_assignments')
-          .select('id,user_id,role,staff_name')
+          .select('id,user_id,role,staff_name,contest_access')
           .eq('show_id', widget.showId)
           .inFilter('role', _allowedRoles)
           .order('role')
@@ -184,6 +216,7 @@ class _ShowRoleAssignmentsDialogState
           id: row['id']?.toString() ?? '',
           userId: userId,
           role: row['role']?.toString() ?? '',
+          contestAccess: row['contest_access'] != false,
           email: user?.email ?? '',
           displayName:
               (row['staff_name']?.toString().trim().isNotEmpty ?? false)
@@ -344,13 +377,13 @@ class _ShowRoleAssignmentsDialogState
       return;
     }
 
-    if (!_allowedRoles.contains(_selectedRole)) {
-      setState(
-        () => _msg =
-            'Only Show Secretary/Admin, Superintendent, and Reporting Clerk can be assigned here.',
-      );
+    final choice = _selectedRole;
+    if (!_roleChoices.contains(choice)) {
+      setState(() => _msg = 'You cannot assign that staff role.');
       return;
     }
+    final role = choice == _secretaryWithoutContests ? 'admin' : choice;
+    final contestAccess = choice != _secretaryWithoutContests;
 
     setState(() {
       _saving = true;
@@ -363,7 +396,7 @@ class _ShowRoleAssignmentsDialogState
           .select('id,role')
           .eq('show_id', widget.showId)
           .eq('user_id', user.id)
-          .eq('role', _selectedRole)
+          .eq('role', role)
           .maybeSingle();
 
       final wasUpdate = existing != null;
@@ -388,7 +421,8 @@ class _ShowRoleAssignmentsDialogState
             params: {
               'p_show_id': widget.showId,
               'p_user_id': user.id,
-              'p_role': _selectedRole,
+              'p_role': role,
+              if (role == 'admin') 'p_contest_access': contestAccess,
               'p_exhibitor_id': user.exhibitorId,
             },
           ))?.toString() ??
@@ -397,15 +431,15 @@ class _ShowRoleAssignmentsDialogState
       final updatedAssignment = _RoleAssignmentRow(
         id: assignmentId,
         userId: user.id,
-        role: _selectedRole,
+        role: role,
+        contestAccess: contestAccess,
         email: user.email,
         displayName: user.displayName,
       );
 
       final nextAssignments = [..._assignments];
       final existingIndex = nextAssignments.indexWhere(
-        (assignment) =>
-            assignment.userId == user.id && assignment.role == _selectedRole,
+        (assignment) => assignment.userId == user.id && assignment.role == role,
       );
 
       if (existingIndex >= 0) {
@@ -415,7 +449,9 @@ class _ShowRoleAssignmentsDialogState
       }
 
       nextAssignments.sort((a, b) {
-        final roleCompare = _roleLabel(a.role).compareTo(_roleLabel(b.role));
+        final roleCompare = _assignmentRoleLabel(
+          a,
+        ).compareTo(_assignmentRoleLabel(b));
         if (roleCompare != 0) return roleCompare;
         return a.personLabel.toLowerCase().compareTo(
           b.personLabel.toLowerCase(),
@@ -445,25 +481,28 @@ class _ShowRoleAssignmentsDialogState
   Future<void> _removeAssignment(_RoleAssignmentRow assignment) async {
     final confirm = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Remove role assignment?'),
-        content: Text(
-          'Remove ${assignment.personLabel} as ${_assignmentRoleLabel(assignment)}?',
+      builder: (context) => Theme(
+        data: AppTheme.surfaceDialogTheme(Theme.of(context)),
+        child: AlertDialog(
+          title: const Text('Remove role assignment?'),
+          content: Text(
+            'Remove ${assignment.personLabel} as ${_assignmentRoleLabel(assignment)}?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Remove'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Remove'),
-          ),
-        ],
       ),
     );
 
-    if (confirm != true) return;
+    if (confirm != true || !mounted) return;
 
     setState(() {
       _saving = true;
@@ -543,7 +582,9 @@ class _ShowRoleAssignmentsDialogState
         subtitle: Text(_assignmentRoleLabel(assignment)),
         trailing: IconButton(
           tooltip: 'Remove',
-          onPressed: _saving ? null : () => _removeAssignment(assignment),
+          onPressed: _saving || !_canRemove(assignment)
+              ? null
+              : () => _removeAssignment(assignment),
           icon: const Icon(Icons.delete_outline),
         ),
       ),
@@ -670,23 +711,16 @@ class _ShowRoleAssignmentsDialogState
                                     padding: const EdgeInsets.all(12),
                                     decoration: BoxDecoration(
                                       color: successMessage
-                                          ? Colors.green.withValues(alpha: .08)
-                                          : Colors.red.withValues(alpha: .08),
+                                          ? AppColors.successBg
+                                          : AppColors.dangerBg,
                                       borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(
-                                        color: successMessage
-                                            ? Colors.green.withValues(
-                                                alpha: .25,
-                                              )
-                                            : Colors.red.withValues(alpha: .25),
-                                      ),
                                     ),
                                     child: Text(
                                       _msg!,
                                       style: TextStyle(
                                         color: successMessage
-                                            ? Colors.green
-                                            : Colors.red,
+                                            ? AppColors.success
+                                            : AppColors.danger,
                                         fontWeight: FontWeight.w600,
                                       ),
                                     ),
@@ -719,11 +753,12 @@ class _ShowRoleAssignmentsDialogState
                                             const SizedBox(height: 12),
                                             DropdownButtonFormField<String>(
                                               initialValue: _selectedRole,
+                                              isExpanded: true,
                                               decoration: const InputDecoration(
                                                 labelText: 'Role',
                                                 border: OutlineInputBorder(),
                                               ),
-                                              items: _allowedRoles
+                                              items: _roleChoices
                                                   .map(
                                                     (role) => DropdownMenuItem(
                                                       value: role,

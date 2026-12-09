@@ -37,7 +37,7 @@ class ShowAddonRegistrationsScreen extends StatefulWidget {
 class _ShowAddonRegistrationsScreenState
     extends State<ShowAddonRegistrationsScreen> {
   late final _service = widget.service ?? ShowAddonService();
-  bool _loading = true, _busy = false;
+  bool _loading = true, _busy = false, _allowed = false;
   String? _error, _contest, _division, _category, _session;
   String _search = '', _tab = 'Registrations', _currency = 'usd';
   List<Map<String, dynamic>> _rows = [], _offerings = [];
@@ -52,6 +52,7 @@ class _ShowAddonRegistrationsScreenState
   Future<void> _load() async {
     setState(() {
       _loading = true;
+      _allowed = false;
       _error = null;
     });
     try {
@@ -64,6 +65,8 @@ class _ShowAddonRegistrationsScreenState
           : null;
       if (mounted) {
         setState(() {
+          _allowed = !_manage || catalog?['can_manage_contests'] != false;
+          if (!_allowed) return;
           _rows = rows
               .where(
                 (r) =>
@@ -390,6 +393,21 @@ class _ShowAddonRegistrationsScreenState
     ],
     body: _loading
         ? const Center(child: CircularProgressIndicator())
+        : !_allowed
+        ? AppTheme.surfaceTextScope(
+            context,
+            child: Card(
+              color: AppColors.surface,
+              margin: const EdgeInsets.all(16),
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Text(
+                  _error ?? 'You do not have access to this section.',
+                  style: const TextStyle(color: AppColors.danger),
+                ),
+              ),
+            ),
+          )
         : AppTheme.surfaceTextScope(
             context,
             child: Card(

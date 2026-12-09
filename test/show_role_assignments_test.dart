@@ -6,6 +6,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:ringmaster_show/screens/admin/show_role_assignments_dialog.dart';
+import 'package:ringmaster_show/theme/app_theme.dart';
 
 void main() {
   Map<String, dynamic>? saved;
@@ -40,8 +41,14 @@ void main() {
           body = {'owner_user_id': 'owner'};
         } else if (request.url.path.endsWith('/role_assignments')) {
           if (request.url.queryParameters.containsKey('user_id')) {
-            expect(request.url.queryParameters['role'], 'eq.superintendent');
-            body = [roles[2]];
+            final filter = request.url.queryParameters['role'];
+            body = roles
+                .where(
+                  (row) =>
+                      filter == "eq.${row['role']}" &&
+                      row['user_id'] == 'shared',
+                )
+                .toList();
           } else {
             body = roles;
           }
@@ -71,7 +78,11 @@ void main() {
                 ];
         } else if (request.url.path.endsWith('/assign_show_staff_person')) {
           saved = Map<String, dynamic>.from(jsonDecode(request.body) as Map);
-          body = 'super-role';
+          body = switch (saved?['p_role']) {
+            'admin' => 'secretary-role',
+            'contests_chair' => 'chair-role',
+            _ => 'super-role',
+          };
         } else {
           throw StateError('Unexpected request: ${request.url}');
         }
@@ -95,6 +106,7 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       await tester.pumpWidget(
         MaterialApp(
+          theme: AppTheme.lightTheme,
           home: Builder(
             builder: (context) => Scaffold(
               body: TextButton(
@@ -102,6 +114,7 @@ void main() {
                   context,
                   showId: 'show',
                   showName: 'Test Show',
+                  canManageContests: true,
                 ),
                 child: const Text('Open roles'),
               ),
@@ -149,4 +162,89 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('contest role choices save and fit the phone dialog', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => ShowRoleAssignmentsDialog.open(
+                context,
+                showId: 'show',
+                showName: 'Test Show',
+                canManageContests: true,
+              ),
+              child: const Text('Open roles'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open roles'));
+    await tester.pumpAndSettle();
+    final picker = find.byType(DropdownButtonFormField<String>);
+    Future<void> tapVisible(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    await tapVisible(picker);
+    final restrictedChoice = find.text('Show Secretary without Contests').last;
+    expect(
+      find.text('Show Secretary with Contests').hitTestable(),
+      findsOneWidget,
+    );
+    expect(find.text('Contests Chair').hitTestable(), findsOneWidget);
+    final choiceElement = tester.element(restrictedChoice);
+    final label = DefaultTextStyle.of(choiceElement).style.color!;
+    final background = Theme.of(choiceElement).colorScheme.surface;
+    final lightness = [label.computeLuminance(), background.computeLuminance()]
+      ..sort();
+    expect(
+      (lightness.last + .05) / (lightness.first + .05),
+      greaterThanOrEqualTo(4.5),
+    );
+    await tapVisible(restrictedChoice);
+    final search = find.byType(TextField);
+    await tester.ensureVisible(search);
+    await tester.enterText(search, 'Eric');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    await tapVisible(find.text('Eric Saunier'));
+    await tapVisible(find.text('Add / Update Role'));
+    expect(saved, {
+      'p_show_id': 'show',
+      'p_user_id': 'shared',
+      'p_role': 'admin',
+      'p_exhibitor_id': 'eric',
+      'p_contest_access': false,
+    });
+
+    final secretary = find.widgetWithText(
+      ListTile,
+      'Show Secretary without Contests',
+    );
+    final remove = find.descendant(
+      of: secretary,
+      matching: find.byTooltip('Remove'),
+    );
+    await tapVisible(remove);
+    final dialog = find.byType(AlertDialog);
+    expect(dialog, findsOneWidget);
+    expect(
+      Theme.of(tester.element(dialog)).dialogTheme.backgroundColor,
+      AppColors.surface,
+    );
+    await tapVisible(find.text('Cancel'));
+    expect(tester.takeException(), isNull);
+  });
 }
