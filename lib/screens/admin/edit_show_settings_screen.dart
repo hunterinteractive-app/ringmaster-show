@@ -281,6 +281,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
   Map<EntryChangeField, EntryChangeDeadline> _entryChangeDeadlines = {};
   String _showNameForTitle = 'Show';
   String _finalAwardMode = 'four_six_bis';
+  bool _useCavyFinalAwards = false;
   bool _canConfigureBestOpposite = false;
 
   List<Map<String, dynamic>> _clubs = [];
@@ -727,7 +728,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       final show = await supabase
           .from('shows')
           .select(
-            'id,name,location_name,start_date,end_date,timezone,is_published,entry_open_at,entry_close_at,final_award_mode,club_id,club_name,is_locked,locked_at,finalized_at,'
+            'id,name,location_name,start_date,end_date,timezone,is_published,entry_open_at,entry_close_at,final_award_mode,use_cavy_final_awards,club_id,club_name,is_locked,locked_at,finalized_at,'
             '${EntryChangeField.values.map((field) => '${field.dateColumn},${field.timeColumn}').join(',')}',
           )
           .eq('id', widget.showId)
@@ -770,6 +771,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       _canConfigureBestOpposite =
           await FinalAwardAccessService.canConfigureBestOpposite(widget.showId);
       _finalAwardMode = (show['final_award_mode'] ?? 'four_six_bis').toString();
+      _useCavyFinalAwards = show['use_cavy_final_awards'] == true;
 
       _selectedClubId = show['club_id']?.toString();
       _selectedClubName = show['club_name']?.toString();
@@ -2943,9 +2945,11 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                               const SizedBox(height: 12),
                               DropdownButtonFormField<String>(
                                 initialValue: _finalAwardMode,
-                                decoration: const InputDecoration(
-                                  labelText: 'Final award format',
-                                  border: OutlineInputBorder(),
+                                decoration: InputDecoration(
+                                  labelText: _useCavyFinalAwards
+                                      ? 'Rabbit final award format'
+                                      : 'Final award format',
+                                  border: const OutlineInputBorder(),
                                 ),
                                 isExpanded: true,
                                 items: [

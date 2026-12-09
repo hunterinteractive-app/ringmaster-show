@@ -56,6 +56,7 @@ class _ShowRulesDialogState extends State<_ShowRulesDialog> {
   bool blockUnpublished = true;
 
   String _finalAwardMode = 'four_six_bis';
+  bool _useCavyFinalAwards = false;
   bool _canConfigureBestOpposite = false;
 
   @override
@@ -92,7 +93,9 @@ class _ShowRulesDialogState extends State<_ShowRulesDialog> {
 
       final showData = await supabase
           .from('shows')
-          .select('final_award_mode,is_locked,finalized_at')
+          .select(
+            'final_award_mode,use_cavy_final_awards,is_locked,finalized_at',
+          )
           .eq('id', widget.showId)
           .single();
 
@@ -100,6 +103,7 @@ class _ShowRulesDialogState extends State<_ShowRulesDialog> {
           await FinalAwardAccessService.canConfigureBestOpposite(widget.showId);
       _finalAwardMode = (showData['final_award_mode'] ?? 'four_six_bis')
           .toString();
+      _useCavyFinalAwards = showData['use_cavy_final_awards'] == true;
       _isLocked = showData['is_locked'] == true;
       _isFinalized = (showData['finalized_at'] ?? '')
           .toString()
@@ -509,11 +513,16 @@ class _ShowRulesDialogState extends State<_ShowRulesDialog> {
                                           children: [
                                             DropdownButtonFormField<String>(
                                               initialValue: _finalAwardMode,
-                                              decoration: const InputDecoration(
-                                                labelText: 'Final award format',
-                                                helperText:
-                                                    'Choose how final show awards are selected.',
-                                                border: OutlineInputBorder(),
+                                              decoration: InputDecoration(
+                                                labelText: _useCavyFinalAwards
+                                                    ? 'Rabbit final award format'
+                                                    : 'Final award format',
+                                                helperText: _useCavyFinalAwards
+                                                    ? 'Cavy finals require Best in Show. Reserve in Show is optional.'
+                                                    : 'Choose how final show awards are selected.',
+                                                helperMaxLines: 2,
+                                                border:
+                                                    const OutlineInputBorder(),
                                               ),
                                               isExpanded: true,
                                               items: [

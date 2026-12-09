@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:ringmaster_show/screens/admin/judging/mobile/qr_results_entry_screen.dart';
 import 'package:ringmaster_show/screens/admin/results/admin_results_entry_screen.dart';
+import 'package:ringmaster_show/services/final_award_format.dart';
 import 'package:ringmaster_show/theme/app_theme.dart';
 
 void main() {
@@ -53,7 +54,8 @@ void main() {
           response = {
             'show': {
               'name': 'Synthetic Cavy Show',
-              'final_award_mode': 'bis_ris',
+              'final_award_mode': 'four_six_bis',
+              'use_cavy_final_awards': true,
             },
             'section': {
               'kind': 'open',
@@ -165,6 +167,7 @@ void main() {
       expect(screen.entries.map((e) => e['tattoo']), ['CAVY1', 'CAVY2']);
       expect(screen.entries.map((e) => e['species']), ['cavy', 'cavy']);
       expect(screen.entries.map((e) => e['sex']), ['Boar', 'Boar']);
+      expect(screen.finalAwardMode, cavyFinalAwardMode);
       expect(projection.first['sex'], 'Buck');
       expect(projection.last['sex'], 'Doe');
       tester.view.physicalSize = const Size(390, 844);

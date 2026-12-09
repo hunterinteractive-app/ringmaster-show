@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:ringmaster_show/screens/admin/results/admin_results_entry_screen.dart';
 import 'package:ringmaster_show/services/final_award_format.dart';
+import 'package:ringmaster_show/theme/app_theme.dart';
 
 void main() {
   setUpAll(() async {
@@ -90,6 +91,7 @@ void main() {
     };
     await tester.pumpWidget(
       MaterialApp(
+        theme: AppTheme.lightTheme,
         home: Scaffold(
           body: ResultsEntrySheet(
             showId: 'show',
@@ -114,6 +116,29 @@ void main() {
 
   Finder awardTile(String label) =>
       find.widgetWithText(CheckboxListTile, label);
+
+  testWidgets('cavy finals show only Best in Show and optional Reserve', (
+    tester,
+  ) async {
+    await pumpAwardSheet(
+      tester,
+      species: 'cavy',
+      awards: ['BOV', 'BOB'],
+      finalAwardMode: cavyFinalAwardMode,
+    );
+    expect(awardTile('Best In Show'), findsOneWidget);
+    expect(awardTile('Reserve In Show'), findsOneWidget);
+    for (final label in ['Best 4-Class', 'Best 6-Class', '1RIS', '2RIS']) {
+      expect(awardTile(label), findsNothing);
+    }
+    await tester.tap(awardTile('Reserve In Show'));
+    await tester.pumpAndSettle();
+    expect(awardTile('Best In Show'), findsNothing);
+    expect(
+      tester.widget<CheckboxListTile>(awardTile('Reserve In Show')).value,
+      isTrue,
+    );
+  });
 
   for (final species in ['rabbit', 'cavy']) {
     testWidgets(

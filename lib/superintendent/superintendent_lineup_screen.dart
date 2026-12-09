@@ -680,9 +680,25 @@ class _SuperintendentLineupScreenState
     final sections = await supabase
         .from('show_sections')
         .select(
-          'id,show_id,kind,letter,is_enabled,shows!show_sections_show_id_fkey(name,final_award_mode)',
+          'id,show_id,kind,letter,is_enabled,shows!show_sections_show_id_fkey(name,final_award_mode,use_cavy_final_awards,is_locked,finalized_at)',
         )
         .inFilter('show_id', ids);
+    final speciesBySection = <Object?, Set<String>>{};
+    for (final show in data) {
+      for (final row in show.breedCounts) {
+        (speciesBySection[row['section_id']] ??= {}).add(
+          (row['species'] ?? '').toString().trim().toLowerCase(),
+        );
+      }
+    }
+    final cavySections = {
+      for (final section in sections)
+        if ((section['shows'] as Map?)?['use_cavy_final_awards'] == true &&
+            (section['shows'] as Map?)?['is_locked'] != true &&
+            (section['shows'] as Map?)?['finalized_at'] == null &&
+            speciesBySection[section['id']]?.contains('cavy') == true)
+          section['id'],
+    };
     // Allocate consecutive letters in workspace order, retaining source IDs.
     final displayLetters = <String, String>{};
     var nextLetter = 0;
@@ -710,10 +726,17 @@ class _SuperintendentLineupScreenState
     _awardOptions = [
       for (final section in sections)
         if (section['is_enabled'] != false)
-          for (final award in finalAwardPlanningOptions(
-            ((section['shows'] as Map?)?['final_award_mode'] ?? 'four_six_bis')
-                .toString(),
-          ).entries)
+          for (final award in {
+            if (!cavySections.contains(section['id']) ||
+                speciesBySection[section['id']]?.contains('rabbit') == true)
+              ...finalAwardPlanningOptions(
+                ((section['shows'] as Map?)?['final_award_mode'] ??
+                        'four_six_bis')
+                    .toString(),
+              ),
+            if (cavySections.contains(section['id']))
+              'CAVY_FINALS': 'Cavy BIS / optional RIS',
+          }.entries)
             labelRow({
               'show_id': section['show_id'],
               'section_id': section['id'],
@@ -951,6 +974,7 @@ class _SuperintendentLineupScreenState
     }
 
     for (final row in breedRows) {
+      row['section_id'] ??= inferSectionIdForAssignment(row);
       applySectionMetadata(row);
     }
 

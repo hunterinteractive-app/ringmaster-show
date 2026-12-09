@@ -757,6 +757,7 @@ class _AdminResultsEntryScreenState extends State<AdminResultsEntryScreen> {
   final Map<String, Map<String, dynamic>> _rabbitVarietyByBreedAndName = {};
   final Map<String, Map<String, dynamic>> _rabbitGroupById = {};
   String _finalAwardMode = kDefaultFinalAwardMode;
+  bool _useCavyFinalAwards = false;
   bool _showIsLocked = false;
   bool _showIsNational = false;
 
@@ -1033,7 +1034,7 @@ class _AdminResultsEntryScreenState extends State<AdminResultsEntryScreen> {
             },
             initialJudgeId: _singleJudgeIdFromEntries(working),
             breedClassSystems: _breedClassSystems,
-            finalAwardMode: _finalAwardMode,
+            finalAwardMode: _finalAwardModeFor(targetEntry),
             showsByGroup: byGroup,
             showsByVariety: byVariety,
             isQrEntryMode: widget.isQrEntryMode,
@@ -1197,7 +1198,9 @@ class _AdminResultsEntryScreenState extends State<AdminResultsEntryScreen> {
   Future<void> _loadShowSettings() async {
     final row = await supabase
         .from('shows')
-        .select('final_award_mode,is_locked,is_national_show')
+        .select(
+          'final_award_mode,use_cavy_final_awards,is_locked,is_national_show',
+        )
         .eq('id', widget.showId)
         .maybeSingle();
 
@@ -1212,9 +1215,15 @@ class _AdminResultsEntryScreenState extends State<AdminResultsEntryScreen> {
       bestOppositeFinalAwardMode => bestOppositeFinalAwardMode,
       _ => kDefaultFinalAwardMode,
     };
+    _useCavyFinalAwards = row?['use_cavy_final_awards'] == true;
     _showIsLocked = row?['is_locked'] == true;
     _showIsNational = row?['is_national_show'] == true;
   }
+
+  String _finalAwardModeFor(Map<String, dynamic> entry) =>
+      _useCavyFinalAwards && _isCavyEntry(entry)
+      ? cavyFinalAwardMode
+      : _finalAwardMode;
 
   Future<List<Map<String, dynamic>>> _fetchHydratedEntries({
     String? sectionId,
@@ -1442,7 +1451,7 @@ class _AdminResultsEntryScreenState extends State<AdminResultsEntryScreen> {
             },
             initialJudgeId: _singleJudgeIdFromEntries(working),
             breedClassSystems: _breedClassSystems,
-            finalAwardMode: _finalAwardMode,
+            finalAwardMode: _finalAwardModeFor(target),
             showsByGroup: byGroup,
             showsByVariety: byVariety,
             isQrEntryMode: widget.isQrEntryMode,
@@ -2309,7 +2318,8 @@ class _AdminResultsEntryScreenState extends State<AdminResultsEntryScreen> {
         }
       }
 
-      if (_finalAwardMode == 'four_six_bis' &&
+      final finalAwardMode = _finalAwardModeFor(e);
+      if (finalAwardMode == 'four_six_bis' &&
           _awardListContains(a, 'Best In Show')) {
         if (!(_awardListContains(a, 'Best 4-Class') ||
             _awardListContains(a, 'Best 6-Class'))) {
@@ -2327,13 +2337,14 @@ class _AdminResultsEntryScreenState extends State<AdminResultsEntryScreen> {
         }
       }
 
-      if (_finalAwardMode == 'bis_ris' &&
+      if ((finalAwardMode == 'bis_ris' ||
+              finalAwardMode == cavyFinalAwardMode) &&
           _awardListContains(a, 'Reserve In Show') &&
           _awardListContains(a, 'Best In Show')) {
         issues.add(
           makeIssue(
             code: 'bis_ris_same_entry',
-            title: 'Rabbit cannot be BIS and RIS',
+            title: 'Animal cannot be BIS and RIS',
             message:
                 '${_entryLabel(e)} cannot be both Best In Show and Reserve In Show.',
             entry: e,
@@ -2343,7 +2354,7 @@ class _AdminResultsEntryScreenState extends State<AdminResultsEntryScreen> {
         );
       }
 
-      if (usesRankedReserveAwards(_finalAwardMode)) {
+      if (usesRankedReserveAwards(finalAwardMode)) {
         final hasBis = _awardListContains(a, 'Best In Show');
         final hasFirstRis = _awardListContains(a, '1RIS');
         final hasSecondRis = _awardListContains(a, '2RIS');
@@ -2862,6 +2873,10 @@ class _AdminResultsEntryScreenState extends State<AdminResultsEntryScreen> {
   @override
   Widget build(BuildContext context) {
     final grouped = _groupByBreed(_entries);
+    final showCavyFinals = _useCavyFinalAwards && _entries.any(_isCavyEntry);
+    final showRabbitFinals =
+        !showCavyFinals ||
+        _entries.any((entry) => resultsSpeciesForEntry(entry) == 'rabbit');
     final breeds = grouped.keys.toList()
       ..sort((a, b) {
         int sortFor(String key) {
@@ -2958,13 +2973,22 @@ class _AdminResultsEntryScreenState extends State<AdminResultsEntryScreen> {
                             ),
                           ),
                           const SizedBox(height: 10),
-                          Text(
-                            'Final awards: ${finalAwardFormatLabel(_finalAwardMode)}',
-                            style: const TextStyle(
-                              color: Colors.white70,
-                              fontSize: 14,
+                          if (showRabbitFinals)
+                            Text(
+                              '${showCavyFinals ? 'Rabbit final awards' : 'Final awards'}: ${finalAwardFormatLabel(_finalAwardMode)}',
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 14,
+                              ),
                             ),
-                          ),
+                          if (showCavyFinals)
+                            Text(
+                              'Cavy final awards: ${finalAwardFormatLabel(cavyFinalAwardMode)}',
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 14,
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -3309,7 +3333,9 @@ class _AdminResultsEntryScreenState extends State<AdminResultsEntryScreen> {
                                           entries: breedEntries,
                                           judges: _judges,
                                           breedClassSystems: _breedClassSystems,
-                                          finalAwardMode: _finalAwardMode,
+                                          finalAwardMode: _finalAwardModeFor(
+                                            breedEntries.first,
+                                          ),
                                           showsByVariety: byVariety,
                                           isQrEntryMode: widget.isQrEntryMode,
                                           canEditEntries: !_showIsLocked,
@@ -3334,7 +3360,9 @@ class _AdminResultsEntryScreenState extends State<AdminResultsEntryScreen> {
                                           entries: breedEntries,
                                           judges: _judges,
                                           breedClassSystems: _breedClassSystems,
-                                          finalAwardMode: _finalAwardMode,
+                                          finalAwardMode: _finalAwardModeFor(
+                                            breedEntries.first,
+                                          ),
                                           parentGroupLabel: null,
                                           isQrEntryMode: widget.isQrEntryMode,
                                           canEditEntries: !_showIsLocked,
@@ -3355,7 +3383,9 @@ class _AdminResultsEntryScreenState extends State<AdminResultsEntryScreen> {
                                           entries: breedEntries,
                                           judges: _judges,
                                           breedClassSystems: _breedClassSystems,
-                                          finalAwardMode: _finalAwardMode,
+                                          finalAwardMode: _finalAwardModeFor(
+                                            breedEntries.first,
+                                          ),
                                           judgeScopeLabel:
                                               'Judge for this breed',
                                           showsByGroup: false,
@@ -5310,7 +5340,10 @@ class ResultsAnimalsScreenState extends State<ResultsAnimalsScreen> {
         return true;
       }
 
-      if (widget.finalAwardMode != 'bis_ris') return true;
+      if (widget.finalAwardMode != 'bis_ris' &&
+          widget.finalAwardMode != cavyFinalAwardMode) {
+        return true;
+      }
       if (!awards.contains('BOB')) return true;
       if (awards.contains('Best In Show')) return true;
     }

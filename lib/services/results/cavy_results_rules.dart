@@ -49,9 +49,10 @@ class CavyResultsRules implements ResultsRules {
           'bbos': bestOppositeAwardCode,
           'best of the best opposite': bestOppositeAwardCode,
           'best opposite sex of breed': 'BOSB',
-          'bis': 'BIS',
+          'bis': 'Best In Show',
+          'best in show cavy': 'Best In Show',
           'best in show': 'Best In Show',
-          'ris': 'RIS',
+          'ris': 'Reserve In Show',
           'reserve in show': 'Reserve In Show',
           'hm': 'HM',
         }[raw.toLowerCase()] ??
@@ -141,7 +142,9 @@ class CavyResultsRules implements ResultsRules {
     }
     if (className.contains('senior')) awards.addAll(['BSV', 'BSB']);
     awards.addAll(['BOV', 'BOSV', 'BOB', 'BOSB']);
-    if (finalAwardMode == 'bis_ris') {
+    if (finalAwardMode == cavyFinalAwardMode) {
+      awards.addAll(['Best In Show', 'Reserve In Show']);
+    } else if (finalAwardMode == 'bis_ris') {
       awards.addAll(['Best In Show', 'Reserve In Show', 'HM']);
     } else if (usesRankedReserveAwards(finalAwardMode)) {
       awards.addAll(['Best In Show', '1RIS', '2RIS']);
@@ -251,10 +254,18 @@ class CavyResultsRules implements ResultsRules {
       case 'BOSB':
         return selected.intersection(const {'BOV', 'BOSV'}).isNotEmpty;
       case 'Best 4-Class':
-        return classSystem == 'four' && selected.contains('BOB');
+        return finalAwardMode != cavyFinalAwardMode &&
+            classSystem == 'four' &&
+            selected.contains('BOB');
       case 'Best 6-Class':
-        return classSystem == 'six' && selected.contains('BOB');
+        return finalAwardMode != cavyFinalAwardMode &&
+            classSystem == 'six' &&
+            selected.contains('BOB');
       case 'Best In Show':
+        if (finalAwardMode == cavyFinalAwardMode) {
+          return selected.contains('BOB') &&
+              !selected.contains('Reserve In Show');
+        }
         return finalAwardMode == 'four_six_bis'
             ? selected.intersection(const {
                 'Best 4-Class',
@@ -262,7 +273,8 @@ class CavyResultsRules implements ResultsRules {
               }).isNotEmpty
             : selected.contains('BOB');
       case 'Reserve In Show':
-        return finalAwardMode == 'bis_ris' &&
+        return (finalAwardMode == 'bis_ris' ||
+                finalAwardMode == cavyFinalAwardMode) &&
             selected.contains('BOB') &&
             !selected.contains('Best In Show');
       case 'HM':

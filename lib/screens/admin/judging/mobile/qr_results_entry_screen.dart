@@ -3,6 +3,7 @@ import 'package:ringmaster_show/screens/admin/closeout/data/results_entry_reader
 
 import 'package:flutter/material.dart';
 import 'package:ringmaster_show/services/catalog/recognition_timeline.dart';
+import 'package:ringmaster_show/services/final_award_format.dart';
 import 'package:ringmaster_show/services/results/rabbit_results_structure.dart';
 import 'package:ringmaster_show/services/results/results_rules.dart';
 import 'package:ringmaster_show/services/results/results_rules_router.dart';
@@ -54,6 +55,7 @@ class _QrResultsEntryScreenState extends State<QrResultsEntryScreen> {
   final Map<String, String> _breedClassSystems = {};
 
   String _finalAwardMode = kDefaultFinalAwardMode;
+  bool _useCavyFinalAwards = false;
 
   bool _showsByGroup = false;
   bool _showsByVariety = false;
@@ -102,6 +104,7 @@ class _QrResultsEntryScreenState extends State<QrResultsEntryScreen> {
     _showName = 'Show';
     _sectionLabel = 'Section';
     _finalAwardMode = kDefaultFinalAwardMode;
+    _useCavyFinalAwards = false;
 
     _loadAll();
   }
@@ -265,6 +268,7 @@ class _QrResultsEntryScreenState extends State<QrResultsEntryScreen> {
 
     _finalAwardMode = (row['final_award_mode'] ?? kDefaultFinalAwardMode)
         .toString();
+    _useCavyFinalAwards = row['use_cavy_final_awards'] == true;
   }
 
   Future<List<Map<String, dynamic>>> _loadBreedEntries({
@@ -638,7 +642,11 @@ class _QrResultsEntryScreenState extends State<QrResultsEntryScreen> {
           ? 'Judge for this selection'
           : 'Judge for this breed',
       breedClassSystems: _breedClassSystems,
-      finalAwardMode: _finalAwardMode,
+      finalAwardMode:
+          _useCavyFinalAwards &&
+              (_selectedSpecies ?? _speciesChoices.firstOrNull) == 'cavy'
+          ? cavyFinalAwardMode
+          : _finalAwardMode,
       showsByGroup: _showsByGroup,
       showsByVariety: _showsByVariety,
       writerName: _writerName!,
