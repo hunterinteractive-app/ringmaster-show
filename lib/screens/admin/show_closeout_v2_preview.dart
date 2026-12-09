@@ -4351,12 +4351,23 @@ class _ArbaReportActionsState extends State<_ArbaReportActions> {
     final version = _arbaReportVersion(artifact);
     if (!_canView(artifact) || _downloading.contains(version)) return;
     setState(() => _downloading.add(version));
-    var opened = false;
     try {
       final bytes = await ringMasterClient.storage
           .from(artifact.storageBucket!)
           .download(artifact.storagePath!);
       if (bytes.isEmpty) throw StateError('The ARBA report file is empty.');
+
+      // Save after fetching the PDF and before handing it to the browser,
+      // which can interrupt pending network requests when it opens the file.
+      String? reviewedAt;
+      var reviewSaveFailed = false;
+      if (!AppSession.supportReadOnly && !_reviews.containsKey(version)) {
+        try {
+          reviewedAt = await _saveReview(artifact);
+        } catch (_) {
+          reviewSaveFailed = true;
+        }
+      }
       await downloadFileBytes(
         bytes,
         fileName: artifact.fileName?.trim().isNotEmpty == true
@@ -4364,36 +4375,43 @@ class _ArbaReportActionsState extends State<_ArbaReportActions> {
             : 'ARBA Report.pdf',
         mimeType: 'application/pdf',
       );
-      opened = true;
-      if (AppSession.supportReadOnly || _reviews.containsKey(version)) return;
-      // A second opening, including in another tab, keeps the original time.
-      final reviews = ringMasterClient.from('arba_report_reviews');
-      await reviews.upsert({
-        'artifact_id': artifact.id,
-        'generation': artifact.generation,
-      }, ignoreDuplicates: true);
-      final row = await reviews
-          .select('reviewed_at')
-          .eq('artifact_id', artifact.id)
-          .eq('generation', artifact.generation)
-          .single();
-      if (mounted) {
-        setState(() => _reviews[version] = row['reviewed_at'] as String);
+      if (!mounted) return;
+      if (reviewedAt != null) {
+        final timestamp = reviewedAt;
+        setState(() => _reviews[version] = timestamp);
+      }
+      if (reviewSaveFailed) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'The report opened, but its review could not be saved. Try opening it again.',
+            ),
+          ),
+        );
       }
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            opened
-                ? 'The report opened, but its review could not be saved. Reload Step 8 and try again.'
-                : 'Unable to open ARBA report: $error',
-          ),
-        ),
+        SnackBar(content: Text('Unable to open ARBA report: $error')),
       );
     } finally {
       if (mounted) setState(() => _downloading.remove(version));
     }
+  }
+
+  Future<String> _saveReview(ReportArtifactSummary artifact) async {
+    // A second opening, including in another tab, keeps the original time.
+    final reviews = ringMasterClient.from('arba_report_reviews');
+    await reviews.upsert({
+      'artifact_id': artifact.id,
+      'generation': artifact.generation,
+    }, ignoreDuplicates: true);
+    final row = await reviews
+        .select('reviewed_at')
+        .eq('artifact_id', artifact.id)
+        .eq('generation', artifact.generation)
+        .single();
+    return row['reviewed_at'] as String;
   }
 
   Future<String?> _loadArbaEmailTarget() async {

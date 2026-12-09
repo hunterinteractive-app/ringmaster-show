@@ -2,6 +2,8 @@
 library;
 
 import 'dart:convert';
+import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +19,7 @@ void main() {
   final reviews = <Map<String, dynamic>>[];
   var generationA = 1;
   var rejectPdfB = true;
+  var rejectReviewA = true;
   var sends = 0;
 
   setUpAll(() async {
@@ -81,6 +84,13 @@ void main() {
             if (request.method == 'POST') {
               final row = jsonDecode(request.body) as Map<String, dynamic>;
               expect(row.keys.toSet(), {'artifact_id', 'generation'});
+              if (row['artifact_id'] == 'pdf-A' && rejectReviewA) {
+                return http.Response(
+                  '{"message":"Review save temporarily unavailable"}',
+                  400,
+                  request: request,
+                );
+              }
               reviews.add({...row, 'reviewed_at': reviewedAt});
               return http.Response('', 201, request: request);
             }
@@ -135,6 +145,20 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
+      final anchorConstructor = globalContext['HTMLAnchorElement'] as JSObject;
+      final anchorPrototype = anchorConstructor['prototype'] as JSObject;
+      final originalClick = anchorPrototype['click'] as JSFunction;
+      final browserDownloads = <(String, int)>[];
+      anchorPrototype['click'] = ((JSObject anchor) {
+        final file = (anchor['download'] as JSString).toDart;
+        if (file.startsWith('arba-')) {
+          browserDownloads.add((file, reviews.length));
+        } else {
+          originalClick.callAsFunction(anchor);
+        }
+      }).toJSCaptureThis;
+      addTearDown(() => anchorPrototype['click'] = originalClick);
+
       Future<void> openStep() async {
         await tester.pumpWidget(
           MaterialApp(
@@ -163,16 +187,27 @@ void main() {
       await openStep();
       expect(send, findsNothing);
       await tapLabel('View Rabbit Open A');
+      expect(browserDownloads.single, ('arba-A.pdf', 0));
+      expect(
+        find.textContaining('its review could not be saved'),
+        findsOneWidget,
+      );
+      expect(send, findsNothing);
+
+      rejectReviewA = false;
+      await tapLabel('View Rabbit Open A');
       expect(reviews.single['artifact_id'], 'pdf-A');
+      expect(browserDownloads.last, ('arba-A.pdf', 1));
       expect(find.text('Viewed Rabbit Open A'), findsOneWidget);
       await tapLabel('View Rabbit Open B');
-      expect(find.textContaining('Unable to open ARBA report'), findsOneWidget);
+      expect(browserDownloads, hasLength(2));
       expect(reviews, hasLength(1));
       expect(send, findsNothing);
 
       rejectPdfB = false;
       await tapLabel('View Rabbit Open B');
       expect(reviews, hasLength(2));
+      expect(browserDownloads.last, ('arba-B.pdf', 2));
       expect(send, findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
