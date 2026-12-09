@@ -169,7 +169,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
   Future<ShowOverviewEntryData>? _overviewEntries;
   Future<List<Map<String, dynamic>>>? _financeSummary;
   Future<ShowComparison>? _showHistory;
-  Future<ShowFeesSetupStatus>? _feesSetup;
+  Future<ShowFeesSetup>? _feesSetup;
   Future<void> _loadStaffPins() async {
     setState(() => _loadingPins = true);
 
@@ -1886,22 +1886,23 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       onTap: _saving ? null : _openSanctions,
     ),
     _ShowTool.fees: Builder(
-      builder: (context) => FutureBuilder<ShowFeesSetupStatus>(
+      builder: (context) => FutureBuilder<ShowFeesSetup>(
         future: _feesSetup ??= ShowFeesSetupService.load(widget.showId),
         builder: (context, snapshot) {
-          final status = snapshot.connectionState == ConnectionState.done
+          final setup = snapshot.connectionState == ConnectionState.done
               ? snapshot.data
               : null;
           return _buildSettingsActionTile(
             icon: Icons.attach_money,
             title: updated ? 'Fees & Payment Setup' : 'Show Fees & Payments',
             subtitle:
-                status?.label ??
+                setup?.status.label ??
                 (snapshot.hasError
                     ? 'Unable to check setup.'
                     : 'Checking setup…'),
             onTap: _saving ? null : _openFees,
-            complete: status == ShowFeesSetupStatus.complete,
+            complete: setup?.status == ShowFeesSetupStatus.complete,
+            details: setup?.details ?? const [],
           );
         },
       ),
@@ -2038,6 +2039,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     required String subtitle,
     required VoidCallback? onTap,
     bool complete = false,
+    List<String> details = const [],
   }) {
     final leadingIcon = complete ? Icons.check_circle : icon;
     final subtitleText = Text(
@@ -2049,6 +2051,18 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
             )
           : null,
     );
+    final subtitleContent = details.isEmpty
+        ? subtitleText
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              subtitleText,
+              const SizedBox(height: AppSpacing.xs),
+              for (final detail in details)
+                Text(detail, style: const TextStyle(color: AppColors.muted)),
+            ],
+          );
     if (!widget.demoMode && ShowLayoutScope.isUpdated(context)) {
       return RMCard(
         padding: EdgeInsets.zero,
@@ -2066,7 +2080,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
             title,
             style: const TextStyle(fontWeight: FontWeight.w700),
           ),
-          subtitle: subtitleText,
+          subtitle: subtitleContent,
           trailing: const Icon(Icons.chevron_right),
         ),
       );
@@ -2081,7 +2095,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       child: ListTile(
         leading: Icon(leadingIcon, color: complete ? AppColors.success : null),
         title: Text(title),
-        subtitle: subtitleText,
+        subtitle: subtitleContent,
         trailing: const Icon(Icons.chevron_right),
         onTap: onTap,
       ),

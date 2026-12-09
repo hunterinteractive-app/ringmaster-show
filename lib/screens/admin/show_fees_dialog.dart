@@ -2224,7 +2224,7 @@ class _ShowFeesDialogState extends State<_ShowFeesDialog> {
           borderRadius: BorderRadius.circular(12),
         ),
         child: Text(
-          'Default online provider: ${_providerLabel(enabledProviders.first)}',
+          'Default online provider: ${showPaymentProviderLabel(enabledProviders.first)}',
           style: const TextStyle(fontWeight: FontWeight.w600),
         ),
       );
@@ -2246,7 +2246,7 @@ class _ShowFeesDialogState extends State<_ShowFeesDialog> {
             .map(
               (provider) => DropdownMenuItem(
                 value: provider,
-                child: Text(_providerLabel(provider)),
+                child: Text(showPaymentProviderLabel(provider)),
               ),
             )
             .toList(),
@@ -2256,13 +2256,6 @@ class _ShowFeesDialogState extends State<_ShowFeesDialog> {
       ),
     );
   }
-
-  String _providerLabel(String provider) => switch (provider) {
-    'stripe' => 'Stripe',
-    'square' => 'Square',
-    'paypal' => 'PayPal',
-    _ => provider,
-  };
 
   Widget _buildStripeSection() {
     final status = (_stripeStatus?['status'] ?? 'not_connected').toString();

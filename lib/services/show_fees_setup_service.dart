@@ -12,17 +12,26 @@ enum ShowFeesSetupStatus {
   final String label;
 }
 
+class ShowFeesSetup {
+  const ShowFeesSetup(this.status, [this.details = const []]);
+
+  final ShowFeesSetupStatus status;
+  final List<String> details;
+}
+
 class ShowFeesSetupService {
   ShowFeesSetupService._();
 
-  static Future<ShowFeesSetupStatus> load(String showId) async {
+  static Future<ShowFeesSetup> load(String showId) async {
     final client = ringMasterClient;
     final sections = await client
         .from('show_sections')
         .select('id,created_at')
         .eq('show_id', showId)
         .eq('is_enabled', true);
-    if (sections.isEmpty) return ShowFeesSetupStatus.pricesNeeded;
+    if (sections.isEmpty) {
+      return const ShowFeesSetup(ShowFeesSetupStatus.pricesNeeded);
+    }
 
     final fees = await client
         .from('show_section_fee_settings')
@@ -32,7 +41,7 @@ class ShowFeesSetupService {
     if (!sections.every(
       (section) => _hasPrice(section, bySection[section['id']]),
     )) {
-      return ShowFeesSetupStatus.pricesNeeded;
+      return const ShowFeesSetup(ShowFeesSetupStatus.pricesNeeded);
     }
 
     final configuration = await ShowPaymentConfigurationService.load(showId);
@@ -41,14 +50,18 @@ class ShowFeesSetupService {
         .select('payment_mode,updated_by')
         .eq('show_id', showId)
         .maybeSingle();
-    final (savedMode, allowsOnline) = switch (configuration.paymentTimingMode) {
-      'pay_at_show_only' => ('pay_day_of_show', false),
-      'online_only' => ('pay_online', true),
-      _ => ('online_or_day_of_show', true),
+    final (
+      savedMode,
+      allowsOnline,
+      timing,
+    ) = switch (configuration.paymentTimingMode) {
+      'pay_at_show_only' => ('pay_day_of_show', false, 'Pay at Show'),
+      'online_only' => ('pay_online', true, 'Pay Online'),
+      _ => ('online_or_day_of_show', true, 'Both (Pay at Show or Pay Online)'),
     };
     if (savedPayment?['payment_mode'] != savedMode ||
         (!allowsOnline && savedPayment?['updated_by'] == null)) {
-      return ShowFeesSetupStatus.timingNeeded;
+      return const ShowFeesSetup(ShowFeesSetupStatus.timingNeeded);
     }
 
     if (allowsOnline &&
@@ -58,10 +71,36 @@ class ShowFeesSetupService {
               provider.enabled &&
               provider.ready,
         )) {
-      return ShowFeesSetupStatus.processorNeeded;
+      return const ShowFeesSetup(ShowFeesSetupStatus.processorNeeded);
     }
 
-    return ShowFeesSetupStatus.complete;
+    final show = await client
+        .from('shows')
+        .select('online_payment_fee_mode')
+        .eq('id', showId)
+        .single();
+    final feeHandling = show['online_payment_fee_mode'] == 'pass_to_exhibitor'
+        ? 'Passed to exhibitors'
+        : 'Club absorbs';
+
+    final readyProviders = configuration.providers
+        .where((provider) => provider.ready)
+        .map((provider) => provider.provider)
+        .toList();
+    final processors = readyProviders.map((provider) {
+      final label = showPaymentProviderLabel(provider);
+      return allowsOnline &&
+              readyProviders.length > 1 &&
+              provider == configuration.defaultOnlineProvider
+          ? '$label (default)'
+          : label;
+    });
+
+    return ShowFeesSetup(ShowFeesSetupStatus.complete, [
+      'Payment timing: $timing',
+      'Online fee: $feeHandling',
+      'Linked processor: ${processors.isEmpty ? 'None ready' : processors.join(', ')}',
+    ]);
   }
 
   static bool _hasPrice(

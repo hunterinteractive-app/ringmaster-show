@@ -1651,6 +1651,7 @@ void main() {
       feeSetupRows.clear();
       feeSetupPayment.clear();
       feeSetupCheckout = null;
+      show.remove('online_payment_fee_mode');
     });
     feeSetupRows.addAll([
       {
@@ -1685,6 +1686,8 @@ void main() {
       of: fees,
       matching: find.text('Setup complete'),
     );
+    Finder detail(String text) =>
+        find.descendant(of: fees, matching: find.text(text));
 
     Future<void> refreshAfterDialog(VoidCallback update) async {
       await tester.ensureVisible(fees);
@@ -1716,6 +1719,9 @@ void main() {
       });
     });
     expect(complete, findsOneWidget);
+    expect(detail('Payment timing: Pay at Show'), findsOneWidget);
+    expect(detail('Online fee: Club absorbs'), findsOneWidget);
+    expect(detail('Linked processor: None ready'), findsOneWidget);
     final check = find.descendant(
       of: fees,
       matching: find.byIcon(Icons.check_circle),
@@ -1726,6 +1732,15 @@ void main() {
     expect(
       (AppColors.surface.computeLuminance() + .05) /
           (completionStyle.color!.computeLuminance() + .05),
+      greaterThanOrEqualTo(4.5),
+    );
+    final detailColor = tester
+        .widget<Text>(detail('Payment timing: Pay at Show'))
+        .style!
+        .color!;
+    expect(
+      (AppColors.surface.computeLuminance() + .05) /
+          (detailColor.computeLuminance() + .05),
       greaterThanOrEqualTo(4.5),
     );
 
@@ -1749,11 +1764,62 @@ void main() {
       findsOneWidget,
     );
     expect(complete, findsNothing);
+    expect(detail('Linked processor: Stripe'), findsNothing);
 
-    await refreshAfterDialog(
-      () => feeSetupCheckout = onlineCheckout(ready: true),
-    );
+    await refreshAfterDialog(() {
+      show['online_payment_fee_mode'] = 'pass_to_exhibitor';
+      feeSetupCheckout = onlineCheckout(ready: true);
+    });
     expect(complete, findsOneWidget);
+    expect(
+      detail('Payment timing: Both (Pay at Show or Pay Online)'),
+      findsOneWidget,
+    );
+    expect(detail('Online fee: Passed to exhibitors'), findsOneWidget);
+    expect(
+      detail('Linked processor: Square (default), Stripe'),
+      findsOneWidget,
+    );
+
+    await refreshAfterDialog(() {
+      feeSetupPayment['payment_mode'] = 'pay_online';
+      feeSetupCheckout = {
+        'payment_timing_mode': 'online_only',
+        'allow_online': true,
+        'default_online_provider': 'paypal',
+        'providers': [
+          {'provider': 'paypal', 'enabled': true, 'ready': true},
+        ],
+      };
+    });
+    expect(complete, findsOneWidget);
+    expect(detail('Payment timing: Pay Online'), findsOneWidget);
+    expect(detail('Linked processor: PayPal'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await _close(tester);
+
+    feeSetupPayment['payment_mode'] = 'pay_day_of_show';
+    feeSetupCheckout!['payment_timing_mode'] = 'pay_at_show_only';
+    feeSetupCheckout!['allow_online'] = false;
+    feeSetupCheckout!['allow_at_show'] = true;
+    await _open(
+      tester,
+      const EditShowSettingsScreen(showId: showId),
+      phase: ShowLayoutRollout.classic,
+    );
+    final classicFees = find.widgetWithText(ListTile, 'Show Fees & Payments');
+    await tester.ensureVisible(classicFees);
+    expect(
+      find.descendant(of: classicFees, matching: find.text('Setup complete')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: classicFees,
+        matching: find.text('Linked processor: PayPal'),
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
     await _close(tester);
   });

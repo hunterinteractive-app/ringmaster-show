@@ -2,6 +2,13 @@ import 'dart:convert';
 
 import 'package:ringmaster_show/services/ringmaster_backend.dart';
 
+String showPaymentProviderLabel(String provider) => switch (provider) {
+  'stripe' => 'Stripe',
+  'square' => 'Square',
+  'paypal' => 'PayPal',
+  _ => provider,
+};
+
 class ShowPaymentProviderOption {
   const ShowPaymentProviderOption({
     required this.provider,
