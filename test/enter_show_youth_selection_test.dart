@@ -12,6 +12,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:ringmaster_show/screens/cart_screen.dart';
 import 'package:ringmaster_show/screens/enter_show_screen.dart';
 import 'package:ringmaster_show/theme/app_theme.dart';
 
@@ -20,6 +21,9 @@ void main() {
   const owner = 'aaaaaaaa-0000-4000-8000-000000000001';
   var youthAvailable = true;
   var groupYouth = false;
+  var meatPenOnly = false;
+  String? secondMeatPenExhibitorType;
+  final savedPens = <Map<String, dynamic>>[];
   final writes = <String>[];
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
@@ -52,6 +56,31 @@ void main() {
         if (path == 'show_payment_settings' || path == 'entry_carts') {
           data = null;
         }
+        if (meatPenOnly && path == 'entry_carts') {
+          data = {'id': 'meat-cart'};
+        }
+        if (meatPenOnly && path == 'entry_cart_items' && req.method == 'POST') {
+          final rows = (jsonDecode(req.body) as List)
+              .cast<Map<String, dynamic>>();
+          savedPens.addAll(rows);
+          data = rows;
+        }
+        if (meatPenOnly && path == 'show_commercial_classes') {
+          data = [
+            {'class_code': 'meat_pen', 'display_name': 'Meat Pens'},
+          ];
+        }
+        if (path == 'meat_pen_registration_enabled') data = meatPenOnly;
+        if (path == 'meat_pen_breeds') {
+          data = [
+            {'id': 'cal', 'name': 'Californian'},
+          ];
+        }
+        if (meatPenOnly && path == 'varieties') {
+          data = [
+            {'id': 'standard', 'name': 'Standard'},
+          ];
+        }
         if (path == 'breeds') {
           data = [
             {
@@ -73,20 +102,25 @@ void main() {
                 'type': groupYouth ? 'group' : 'youth',
                 'group_shows_as_youth': groupYouth,
               },
-              {'id': 'youth-2', 'showing_name': 'Youth Two', 'type': 'youth'},
+              if (!meatPenOnly || secondMeatPenExhibitorType != null)
+                {
+                  'id': 'youth-2',
+                  'showing_name': 'Youth Two',
+                  'type': secondMeatPenExhibitorType ?? 'youth',
+                },
             ],
           ];
         }
         if (path == 'show_sections') {
           data = [
-            for (final kind in ['open', 'youth'])
-              for (final letter in ['A', 'B'])
+            for (final kind in meatPenOnly ? ['youth'] : ['open', 'youth'])
+              for (final letter in meatPenOnly ? ['A'] : ['A', 'B'])
                 {
                   'id': '$kind-$letter',
                   'kind': kind,
                   'letter': letter,
                   'is_enabled': true,
-                  'breed_scope': 'all',
+                  'breed_scope': meatPenOnly ? 'meat_only' : 'all',
                   'sort_order': 0,
                 },
           ];
@@ -375,6 +409,157 @@ void main() {
       find.text('Youth exhibitor selected. Choose your animals below.'),
       findsOneWidget,
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('meat pen dialog saves two exhibitors in the same cart on mobile', (
+    tester,
+  ) async {
+    meatPenOnly = true;
+    youthAvailable = true;
+    groupYouth = false;
+    savedPens.clear();
+    addTearDown(() {
+      meatPenOnly = false;
+      secondMeatPenExhibitorType = null;
+      savedPens.clear();
+    });
+    await mount(tester, 390);
+    await section(tester, 'Youth A');
+
+    final penDialog = find.widgetWithText(AlertDialog, 'Add Meat Pen');
+    Finder inPen(Finder finder) =>
+        find.descendant(of: penDialog, matching: finder);
+    final penExhibitor = inPen(find.byType(DropdownButtonFormField<String>));
+    Future<void> tapVisible(Finder finder) async {
+      expect(finder, findsOneWidget);
+      await Scrollable.ensureVisible(tester.element(finder), alignment: .5);
+      await tester.pumpAndSettle();
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> fillPen() async {
+      final fields = inPen(find.byType(TextField));
+      await tester.enterText(fields.at(0), 'Calif');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Californian').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(fields.at(1), 'Standard');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Standard').last);
+      await tester.pumpAndSettle();
+      await tapVisible(inPen(find.text('Tattoos not yet assigned')));
+    }
+
+    Future<void> savePen() async {
+      await tester.tap(inPen(find.text('Save')));
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.pumpAndSettle();
+    }
+
+    final addMeatPen = find.text('Add Meat Pens');
+    await tapVisible(addMeatPen);
+    expect(tester.state<FormFieldState<String>>(penExhibitor).value, 'youth-1');
+    final background = Theme.of(
+      tester.element(penDialog),
+    ).dialogTheme.backgroundColor!;
+    void expectReadable(Color foreground) {
+      expect(
+        (background.computeLuminance() + .05) /
+            (foreground.computeLuminance() + .05),
+        greaterThanOrEqualTo(4.5),
+      );
+    }
+
+    expectReadable(
+      DefaultTextStyle.of(
+        tester.element(inPen(find.text('Youth One')).last),
+      ).style.color!,
+    );
+    await fillPen();
+    await savePen();
+    expect(savedPens.single['exhibitor_id'], 'youth-1');
+    expect(find.text('Meat Pen added to cart for Youth One.'), findsOneWidget);
+
+    await tapVisible(find.byTooltip('View Cart'));
+    Navigator.of(
+      tester.element(find.byType(CartScreen)),
+    ).pop(EntryCartResult.addAnotherExhibitor);
+    await tester.pumpAndSettle();
+    expect(
+      tester.state<FormFieldState<String>>(exhibitorField()).value,
+      isNull,
+    );
+
+    await tester.scrollUntilVisible(
+      addMeatPen,
+      150,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tapVisible(addMeatPen);
+    expect(tester.state<FormFieldState<String>>(penExhibitor).value, isNull);
+    await tapVisible(inPen(find.text('Add Exhibitor')));
+    final builder = find.byType(ExhibitorBuilderDialog);
+    final type = find
+        .descendant(
+          of: builder,
+          matching: find.byType(DropdownButtonFormField<String>),
+        )
+        .first;
+    expect(tester.state<FormFieldState<String>>(type).value, 'youth');
+    await capture(tester, 'meat_pen_add_exhibitor');
+
+    // Use the saved response to exercise the nested dialog's reload and selection.
+    secondMeatPenExhibitorType = 'adult';
+    Navigator.of(tester.element(builder)).pop({'id': 'youth-2'});
+    await tester.pumpAndSettle();
+    expect(tester.state<FormFieldState<String>>(penExhibitor).value, isNull);
+    expect(
+      inPen(
+        find.text(
+          'The new exhibitor must be active and set up as Youth for these sections.',
+        ),
+      ),
+      findsOneWidget,
+    );
+    await savePen();
+    final validation = inPen(
+      find.text('Choose an exhibitor for this meat pen.'),
+    );
+    expect(validation, findsOneWidget);
+    expectReadable(tester.widget<Text>(validation).style!.color!);
+    await tester.ensureVisible(validation);
+    await tester.pumpAndSettle();
+    await capture(tester, 'meat_pen_validation');
+    expect(savedPens, hasLength(1));
+
+    await tapVisible(inPen(find.text('Add Exhibitor')));
+    secondMeatPenExhibitorType = 'youth';
+    Navigator.of(tester.element(builder)).pop({'id': 'youth-2'});
+    await tester.pumpAndSettle();
+    expect(tester.state<FormFieldState<String>>(penExhibitor).value, 'youth-2');
+    await tapVisible(penExhibitor);
+    expect(find.text('Adult Exhibitor'), findsNothing);
+    await tester.tap(find.text('Youth Two').last);
+    await tester.pumpAndSettle();
+    await capture(tester, 'meat_pen_exhibitor');
+    await fillPen();
+    await savePen();
+
+    expect(savedPens.map((pen) => pen['exhibitor_id']), ['youth-1', 'youth-2']);
+    expect(savedPens.map((pen) => pen['cart_id']).toSet(), {'meat-cart'});
+    expect(savedPens.map((pen) => pen['section_id']).toSet(), {'youth-A'});
+    expect(
+      savedPens.every((pen) => (pen['meat_pen_tattoos'] as List).isEmpty),
+      isTrue,
+    );
+    expect(find.text('Meat Pen added to cart for Youth Two.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

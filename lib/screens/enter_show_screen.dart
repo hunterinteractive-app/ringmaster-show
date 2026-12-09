@@ -26,14 +26,27 @@ import '../services/show_addon_service.dart';
 
 SupabaseClient get supabase => ringMasterClient;
 
+typedef MeatPenExhibitorSelection = ({
+  Map<String, String> options,
+  String? selectedId,
+});
+
 Future<MeatPenInput?> showMeatPenDialog(
   BuildContext context, {
   required String showId,
+  MeatPenExhibitorSelection? exhibitors,
+  Future<MeatPenExhibitorSelection?> Function(BuildContext)? onAddExhibitor,
+  bool requiresYouth = false,
 }) => showDialog<MeatPenInput>(
   context: context,
   builder: (dialogContext) => Theme(
     data: AppTheme.surfaceDialogTheme(Theme.of(dialogContext)),
-    child: _MeatPenDialog(showId: showId),
+    child: _MeatPenDialog(
+      showId: showId,
+      exhibitors: exhibitors,
+      onAddExhibitor: onAddExhibitor,
+      requiresYouth: requiresYouth,
+    ),
   ),
 );
 
@@ -73,7 +86,10 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
 
   void _focusExhibitorPicker() {
     if (!mounted) return;
-    setState(() => _addingFamilyMembers = true);
+    setState(() {
+      _addingFamilyMembers = true;
+      _selectedExhibitorId = null;
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final picker = _exhibitorPickerKey.currentContext;
       if (mounted && picker != null) {
@@ -267,25 +283,43 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
     }
   }
 
-  Future<void> _openAddExhibitorDialog() async {
+  bool get _defaultNewExhibitorToYouth =>
+      _selectionIncludesYouth ||
+      (_sectionById.isNotEmpty &&
+          _sectionById.keys.every((id) => _sectionKindForId(id) == 'youth'));
+
+  Future<String?> _createExhibitor(BuildContext dialogContext) async {
     final saved = await showDialog<Map<String, dynamic>>(
-      context: context,
-      builder: (_) => const ExhibitorBuilderDialog(),
+      context: dialogContext,
+      builder: (_) =>
+          ExhibitorBuilderDialog(defaultToYouth: _defaultNewExhibitorToYouth),
     );
 
-    if (saved == null || !mounted) return;
+    if (saved == null || !mounted) return null;
+    await _loadActiveExhibitors();
+    return saved['id']?.toString();
+  }
 
-    final exhibitors = await _loadActiveExhibitors();
-    final savedId = (saved['id'] ?? '').toString();
-
-    setState(() {
-      _exhibitors = exhibitors;
-      if (savedId.isNotEmpty) {
-        _selectedExhibitorId = savedId;
-      }
-      _ensureSelectedExhibitorStillAllowed();
-      _msg = null;
-    });
+  Future<void> _openAddExhibitorDialog() async {
+    try {
+      final savedId = await _createExhibitor(context);
+      if (savedId == null || !mounted) return;
+      final eligible = _allowedExhibitorsForCurrentSelection(
+        _exhibitors,
+      ).any((exhibitor) => exhibitor['id'].toString() == savedId);
+      setState(() {
+        _selectedExhibitorId = eligible ? savedId : null;
+        _msg = eligible
+            ? null
+            : _newExhibitorUnavailable(_selectionIncludesYouth);
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _selectedExhibitorId = null;
+        _msg = 'Could not reload exhibitors. Refresh the page and try again.';
+      });
+    }
   }
 
   bool _hasSectionConflictForAnimal(String animalId) {
@@ -564,7 +598,7 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
   void _ensureSelectedExhibitorStillAllowed() {
     final allowed = _allowedExhibitorsForCurrentSelection(_exhibitors);
     if (allowed.any((e) => e['id'].toString() == _selectedExhibitorId)) return;
-    _selectedExhibitorId = allowed.isEmpty
+    _selectedExhibitorId = allowed.isEmpty || _addingFamilyMembers
         ? null
         : allowed.first['id'].toString();
   }
@@ -2263,8 +2297,18 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
     return result;
   }
 
-  Future<MeatPenInput?> _openMeatPenDialog() =>
-      showMeatPenDialog(context, showId: widget.showId);
+  MeatPenExhibitorSelection _meatPenExhibitors(String? selectedId) {
+    final options = {
+      for (final exhibitor in _allowedExhibitorsForCurrentSelection(
+        _exhibitors,
+      ))
+        exhibitor['id'].toString(): _exhibitorLabel(exhibitor),
+    };
+    return (
+      options: options,
+      selectedId: options.containsKey(selectedId) ? selectedId : null,
+    );
+  }
 
   Future<void> _addCommercialSingleAnimalToCart({
     required Map<String, dynamic> animal,
@@ -2395,11 +2439,6 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
       return;
     }
 
-    if (_selectedExhibitorId == null || _selectedExhibitorId!.isEmpty) {
-      setState(() => _msg = 'Select an exhibitor first.');
-      return;
-    }
-
     final allowedSectionIds = _selectedMeatAllowedSectionIds;
     if (allowedSectionIds.isEmpty) {
       setState(
@@ -2409,10 +2448,24 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
       return;
     }
 
-    final meatPenInput = await _openMeatPenDialog();
-    if (meatPenInput == null) return;
+    final meatPenInput = await showMeatPenDialog(
+      context,
+      showId: widget.showId,
+      exhibitors: _meatPenExhibitors(_selectedExhibitorId),
+      requiresYouth: _selectionIncludesYouth,
+      onAddExhibitor: (dialogContext) async {
+        final savedId = await _createExhibitor(dialogContext);
+        if (savedId == null || !mounted) return null;
+        setState(() {});
+        return _meatPenExhibitors(savedId);
+      },
+    );
+    final exhibitorId = meatPenInput?.exhibitorId;
+    if (!mounted || meatPenInput == null || exhibitorId == null) return;
+    final exhibitorName = _meatPenExhibitors(exhibitorId).options[exhibitorId];
 
     setState(() {
+      _selectedExhibitorId = exhibitorId;
       _submitting = true;
       _msg = null;
     });
@@ -2426,21 +2479,12 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
 
       final tattooText = meatPenInput.tattoos.join(' / ');
 
-      final allowedSectionIds = _selectedMeatAllowedSectionIds;
-      if (allowedSectionIds.isEmpty) {
-        setState(
-          () => _msg =
-              'Select at least one section that allows Meat Classes first.',
-        );
-        return;
-      }
-
       final rows = allowedSectionIds.map((sectionId) {
         return {
           'cart_id': cartId,
           'section_id': sectionId,
           'animal_id': null,
-          'exhibitor_id': _selectedExhibitorId,
+          'exhibitor_id': exhibitorId,
           'species': 'rabbit',
           if (meatPenInput.usesPenId)
             'meat_pen_tattoos': meatPenInput.tattoos
@@ -2458,11 +2502,14 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
 
       if (!mounted) return;
       setState(() {
-        _msg = 'Meat Pen added to cart.';
+        _msg = exhibitorName == null
+            ? 'Meat Pen added to cart.'
+            : 'Meat Pen added to cart for $exhibitorName.';
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _msg = 'Meat Pen entry failed: $e');
+      final message = e is PostgrestException ? e.message : e.toString();
+      setState(() => _msg = 'Meat Pen entry failed: $message');
     } finally {
       if (mounted) {
         setState(() => _submitting = false);
@@ -2813,8 +2860,14 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
                                     if (_selectionIncludesYouth) ...[
                                       const SizedBox(height: 8),
                                       Text(
-                                        _selectedExhibitorId == null
+                                        allowedExhibitors.isEmpty
                                             ? 'Add a youth exhibitor to enter Youth sections.'
+                                            : _selectedExhibitorId == null
+                                            ? 'Choose a youth exhibitor for these sections.'
+                                            : _selectedSectionIds.every(
+                                                _sectionIsMeatOnly,
+                                              )
+                                            ? 'Youth exhibitor selected. Add a meat pen below.'
                                             : 'Youth exhibitor selected. Choose your animals below.',
                                         style: Theme.of(context)
                                             .textTheme
@@ -3047,12 +3100,14 @@ class _CommercialSingleEntryInput {
 }
 
 class MeatPenInput {
+  final String? exhibitorId;
   final String breed;
   final String variety;
   final List<String> tattoos;
   final bool usesPenId;
 
   const MeatPenInput({
+    this.exhibitorId,
     required this.breed,
     required this.variety,
     required this.tattoos,
@@ -3060,16 +3115,32 @@ class MeatPenInput {
   });
 }
 
+String _newExhibitorUnavailable(bool requiresYouth) => requiresYouth
+    ? 'The new exhibitor must be active and set up as Youth for these sections.'
+    : 'The new exhibitor is unavailable for entry.';
+
 class _MeatPenDialog extends StatefulWidget {
   final String showId;
+  final MeatPenExhibitorSelection? exhibitors;
+  final Future<MeatPenExhibitorSelection?> Function(BuildContext)?
+  onAddExhibitor;
+  final bool requiresYouth;
 
-  const _MeatPenDialog({required this.showId});
+  const _MeatPenDialog({
+    required this.showId,
+    required this.exhibitors,
+    required this.onAddExhibitor,
+    required this.requiresYouth,
+  });
 
   @override
   State<_MeatPenDialog> createState() => _MeatPenDialogState();
 }
 
 class _MeatPenDialogState extends State<_MeatPenDialog> {
+  late Map<String, String>? _exhibitors = widget.exhibitors?.options;
+  late String? _exhibitorId = widget.exhibitors?.selectedId;
+  bool _addingExhibitor = false;
   final _breedText = TextEditingController();
   final _varietyText = TextEditingController();
 
@@ -3275,7 +3346,38 @@ class _MeatPenDialogState extends State<_MeatPenDialog> {
     });
   }
 
+  Future<void> _addExhibitor() async {
+    setState(() {
+      _addingExhibitor = true;
+      _msg = null;
+    });
+    try {
+      final result = await widget.onAddExhibitor!(context);
+      if (!mounted || result == null) return;
+      setState(() {
+        _exhibitors = result.options;
+        _exhibitorId = result.selectedId;
+        if (_exhibitorId == null) {
+          _msg = _newExhibitorUnavailable(widget.requiresYouth);
+        }
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _exhibitorId = null;
+        _msg = 'Could not reload exhibitors. Close this window and try again.';
+      });
+    } finally {
+      if (mounted) setState(() => _addingExhibitor = false);
+    }
+  }
+
   Future<void> _save() async {
+    final exhibitorId = _exhibitorId;
+    if (_exhibitors != null && exhibitorId == null) {
+      setState(() => _msg = 'Choose an exhibitor for this meat pen.');
+      return;
+    }
     final breed = _breedText.text.trim();
     final variety = _varietyText.text.trim();
     final t1 = _tattoo1.text.trim().toUpperCase();
@@ -3316,6 +3418,7 @@ class _MeatPenDialogState extends State<_MeatPenDialog> {
     Navigator.pop(
       context,
       MeatPenInput(
+        exhibitorId: exhibitorId,
         breed: _breedOptions
             .firstWhere((b) => b['id'] == _breedId)['name']
             .toString(),
@@ -3334,6 +3437,7 @@ class _MeatPenDialogState extends State<_MeatPenDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final exhibitors = _exhibitors;
     return AlertDialog(
       title: const Text('Add Meat Pen'),
       content: SizedBox(
@@ -3343,6 +3447,37 @@ class _MeatPenDialogState extends State<_MeatPenDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (exhibitors != null) ...[
+                DropdownButtonFormField<String>(
+                  key: ValueKey(_exhibitorId),
+                  initialValue: _exhibitorId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Exhibitor'),
+                  items: [
+                    for (final exhibitor in exhibitors.entries)
+                      DropdownMenuItem(
+                        value: exhibitor.key,
+                        child: Text(
+                          exhibitor.value,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: _addingExhibitor || exhibitors.isEmpty
+                      ? null
+                      : (value) => setState(() {
+                          _exhibitorId = value;
+                          _msg = null;
+                        }),
+                ),
+                if (widget.onAddExhibitor != null)
+                  TextButton.icon(
+                    onPressed: _addingExhibitor ? null : _addExhibitor,
+                    icon: const Icon(Icons.person_add_alt_1),
+                    label: const Text('Add Exhibitor'),
+                  ),
+                const SizedBox(height: 12),
+              ],
               Text(
                 'Choose an eligible rabbit breed for this show. All 3 rabbits must be the same breed and variety. Weight verified at show.',
                 style: Theme.of(context).textTheme.bodySmall,
@@ -3434,7 +3569,10 @@ class _MeatPenDialogState extends State<_MeatPenDialog> {
           },
           child: const Text('Cancel'),
         ),
-        FilledButton(onPressed: _save, child: const Text('Save')),
+        FilledButton(
+          onPressed: _addingExhibitor ? null : _save,
+          child: const Text('Save'),
+        ),
       ],
     );
   }

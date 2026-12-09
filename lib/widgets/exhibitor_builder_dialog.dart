@@ -16,8 +16,13 @@ SupabaseClient get supabase => ringMasterClient;
 
 class ExhibitorBuilderDialog extends StatefulWidget {
   final String? exhibitorId;
+  final bool defaultToYouth;
 
-  const ExhibitorBuilderDialog({super.key, this.exhibitorId});
+  const ExhibitorBuilderDialog({
+    super.key,
+    this.exhibitorId,
+    this.defaultToYouth = false,
+  });
 
   @override
   State<ExhibitorBuilderDialog> createState() => _ExhibitorBuilderDialogState();
@@ -30,7 +35,7 @@ class _ExhibitorBuilderDialogState extends State<ExhibitorBuilderDialog> {
   bool _saving = false;
   String? _msg;
 
-  String _type = 'adult'; // adult | youth | group
+  late String _type = widget.defaultToYouth ? 'youth' : 'adult';
   bool _active = true;
 
   final _firstName = TextEditingController();
@@ -898,6 +903,7 @@ class _ExhibitorBuilderDialogState extends State<ExhibitorBuilderDialog> {
                                 children: [
                                   DropdownButtonFormField<String>(
                                     initialValue: _type,
+                                    isExpanded: true,
                                     items: const [
                                       DropdownMenuItem(
                                         value: 'adult',
@@ -905,11 +911,17 @@ class _ExhibitorBuilderDialogState extends State<ExhibitorBuilderDialog> {
                                       ),
                                       DropdownMenuItem(
                                         value: 'youth',
-                                        child: Text('Youth (under 19)'),
+                                        child: Text(
+                                          'Youth (under 19)',
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
                                       ),
                                       DropdownMenuItem(
                                         value: 'group',
-                                        child: Text('Group / Family'),
+                                        child: Text(
+                                          'Group / Family',
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
                                       ),
                                     ],
                                     onChanged: _saving
