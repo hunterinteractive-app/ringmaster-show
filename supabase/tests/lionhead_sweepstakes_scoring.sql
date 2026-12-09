@@ -110,8 +110,27 @@ select count(*) from public.calculate_sweepstakes_for_breed((select id from lion
 select is((select count(*)::integer from public.sweepstakes_entry_results where show_id=(select id from lion_fixture where key='show') and show_letter='C' and points_source='BIS'),0,'specialty section receives no BIS');
 select is((select total_points from public.sweepstakes_results where show_id=(select id from lion_fixture where key='show') and show_letter='C'),10::numeric,'specialty still receives class, BOB and B4C');
 
+update public.shows
+set national_show_section_ids = array[
+  (select id from lion_fixture where key='open_a'),
+  (select id from lion_fixture where key='youth_a')
+]
+where id=(select id from lion_fixture where key='show');
+select count(*) from public.calculate_sweepstakes_for_breed((select id from lion_fixture where key='show'),'Lionhead','OPEN','A');
+select count(*) from public.calculate_sweepstakes_for_breed((select id from lion_fixture where key='show'),'Lionhead','YOUTH','A');
+select count(*) from public.calculate_sweepstakes_for_breed((select id from lion_fixture where key='show'),'Lionhead','OPEN','B');
+select is((select total_points from public.sweepstakes_results where show_id=(select id from lion_fixture where key='show') and scope='OPEN' and show_letter='A'),755::numeric,'Open A keeps national scoring with Youth A also selected');
+select is((select class_points from public.sweepstakes_results where show_id=(select id from lion_fixture where key='show') and scope='YOUTH'),10::numeric,'Youth A receives national scoring alongside Open A');
+select is((select class_points from public.sweepstakes_results where show_id=(select id from lion_fixture where key='show') and scope='OPEN' and show_letter='B'),6::numeric,'unselected Open B remains regular');
+select throws_ok($$update public.shows set national_show_section_ids=array[(select id from lion_fixture where key='disabled')]
+  where id=(select id from lion_fixture where key='show')$$, '22023',
+  'Choose distinct, enabled sections from this show.','disabled sections cannot be selected');
+select throws_ok($$update public.shows set national_show_section_ids=array[gen_random_uuid()]
+  where id=(select id from lion_fixture where key='show')$$, '22023',
+  'Choose distinct, enabled sections from this show.','outside sections cannot be selected');
+
 -- Legacy national events without a section selection apply to each section.
-update public.shows set national_show_section_id=null where id=(select id from lion_fixture where key='show');
+update public.shows set national_show_section_ids=null,national_show_section_id=null where id=(select id from lion_fixture where key='show');
 select count(*) from public.calculate_sweepstakes_for_breed((select id from lion_fixture where key='show'),'Lionhead','YOUTH','A');
 select is((select class_points from public.sweepstakes_results where show_id=(select id from lion_fixture where key='show') and scope='YOUTH'),10::numeric,'legacy national/convention settings apply within Youth separately');
 

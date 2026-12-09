@@ -1,4 +1,5 @@
 import 'package:supabase/supabase.dart';
+import 'package:ringmaster_show/reporting_core/national_show_designation.dart';
 import 'report_data_reader.dart';
 import 'results_entry_reader.dart';
 
@@ -168,7 +169,7 @@ class CloseoutRepository {
     return await supabase
         .from('shows')
         .select(
-          'id,name,start_date,end_date,location_name,location_address,secretary_name,secretary_email,secretary_phone,created_by,is_national_show,national_show_section_id',
+          'id,name,start_date,end_date,location_name,location_address,secretary_name,secretary_email,secretary_phone,created_by,${NationalShowDesignation.columns}',
         )
         .eq('id', showId)
         .single();

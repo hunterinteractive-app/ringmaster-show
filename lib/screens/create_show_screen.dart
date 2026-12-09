@@ -2,6 +2,7 @@
 // ignore_for_file: use_build_context_synchronously
 
 import 'package:flutter/material.dart';
+import 'package:ringmaster_show/reporting_core/national_show_designation.dart';
 import 'package:ringmaster_show/theme/app_theme.dart';
 import 'package:ringmaster_show/services/ringmaster_backend.dart';
 import 'package:ringmaster_show/widgets/ringmaster_page_shell.dart';
@@ -30,7 +31,7 @@ class _CreateShowScreenState extends State<CreateShowScreen> {
   DateTime _end = DateTime.now();
   bool _published = false;
   bool _isNationalShow = false;
-  String? _nationalShowSectionKey;
+  final Set<String> _nationalShowSectionKeys = {};
   bool _autoEmailCheckInSheets = false;
   String? _checkInCopyEmail;
 
@@ -227,8 +228,8 @@ class _CreateShowScreenState extends State<CreateShowScreen> {
       return false;
     }
 
-    if (_isNationalShow && _nationalShowSectionKey == null) {
-      setState(() => _msg = 'Select which show is the national show.');
+    if (_isNationalShow && _nationalShowSectionKeys.isEmpty) {
+      setState(() => _msg = 'Select at least one national show section.');
       return false;
     }
 
@@ -243,64 +244,47 @@ class _CreateShowScreenState extends State<CreateShowScreen> {
     return true;
   }
 
-  List<Map<String, dynamic>> _buildSectionRows(String showId) {
-    final rows = <Map<String, dynamic>>[];
-
-    void addSections({
-      required String kind,
-      required int count,
-      required int baseSort,
-      required String label,
-    }) {
+  Iterable<({String kind, String letter, String name, int sortOrder})>
+  get _sectionOptions sync* {
+    for (final (kind, count, baseSort, label) in [
+      ('open', _openCount, 10, 'Open'),
+      ('youth', _youthCount, 100, 'Youth'),
+    ]) {
       for (var i = 0; i < count; i++) {
         final letter = String.fromCharCode(65 + i);
-        rows.add({
-          'show_id': showId,
-          'kind': kind,
-          'letter': letter,
-          'display_name': '$label $letter',
-          'is_enabled': true,
-          'sort_order': baseSort + (i * 10),
-          'breed_scope': 'all',
-          'allowed_breed_ids': null,
-        });
-      }
-    }
-
-    addSections(kind: 'open', count: _openCount, baseSort: 10, label: 'Open');
-    addSections(
-      kind: 'youth',
-      count: _youthCount,
-      baseSort: 100,
-      label: 'Youth',
-    );
-
-    return rows;
-  }
-
-  List<DropdownMenuItem<String>> _nationalShowSectionItems() {
-    final items = <DropdownMenuItem<String>>[];
-    void addItems(String kind, String label, int count) {
-      for (var index = 0; index < count; index++) {
-        final letter = String.fromCharCode(65 + index);
-        items.add(
-          DropdownMenuItem(
-            value: '$kind:$letter',
-            child: Text('$label $letter'),
-          ),
+        yield (
+          kind: kind,
+          letter: letter,
+          name: '$label $letter',
+          sortOrder: baseSort + i * 10,
         );
       }
     }
-
-    addItems('open', 'Open', _openCount);
-    addItems('youth', 'Youth', _youthCount);
-    return items;
   }
 
-  bool _nationalShowSectionKeyIsAvailable(String? key) {
-    if (key == null) return false;
-    return _nationalShowSectionItems().any((item) => item.value == key);
-  }
+  void _removeUnavailableNationalSections() =>
+      _nationalShowSectionKeys.retainAll(
+        _sectionOptions.map((section) => '${section.kind}:${section.letter}'),
+      );
+
+  Widget _nationalSectionChoice(String key, String name) => CheckboxListTile(
+    contentPadding: EdgeInsets.zero,
+    dense: true,
+    controlAffinity: ListTileControlAffinity.leading,
+    title: Text(name),
+    value: _nationalShowSectionKeys.contains(key),
+    onChanged: _saving
+        ? null
+        : (selected) {
+            setState(() {
+              if (selected == true) {
+                _nationalShowSectionKeys.add(key);
+              } else {
+                _nationalShowSectionKeys.remove(key);
+              }
+            });
+          },
+  );
 
   Future<void> _create() async {
     if (!_validate()) return;
@@ -360,7 +344,6 @@ class _CreateShowScreenState extends State<CreateShowScreen> {
           .update({
             'timezone': 'America/Indiana/Indianapolis',
             'is_published': _published,
-            'is_national_show': _isNationalShow,
             'entry_close_at': _entryCloseAt?.toUtc().toIso8601String(),
             'auto_email_checkin_sheets': _autoEmailCheckInSheets,
             'club_id': clubId,
@@ -368,23 +351,34 @@ class _CreateShowScreenState extends State<CreateShowScreen> {
           })
           .eq('id', showId);
 
-      final sectionRows = _buildSectionRows(showId);
-      if (sectionRows.isNotEmpty) {
-        final insertedSections = await supabase
-            .from('show_sections')
-            .insert(sectionRows)
-            .select('id,kind,letter');
-        if (_isNationalShow && _nationalShowSectionKey != null) {
-          final selected = (insertedSections as List).cast<Map>().firstWhere(
-            (section) =>
-                '${section['kind']}:${section['letter']}' ==
-                _nationalShowSectionKey,
-          );
-          await supabase
-              .from('shows')
-              .update({'national_show_section_id': selected['id']})
-              .eq('id', showId);
-        }
+      final insertedSections = await supabase
+          .from('show_sections')
+          .insert([
+            for (final section in _sectionOptions)
+              {
+                'show_id': showId,
+                'kind': section.kind,
+                'letter': section.letter,
+                'display_name': section.name,
+                'is_enabled': true,
+                'sort_order': section.sortOrder,
+                'breed_scope': 'all',
+                'allowed_breed_ids': null,
+              },
+          ])
+          .select('id,kind,letter');
+      if (_isNationalShow) {
+        final selectedIds = [
+          for (final section in insertedSections)
+            if (_nationalShowSectionKeys.contains(
+              '${section['kind']}:${section['letter']}',
+            ))
+              section['id'] as String,
+        ];
+        await supabase
+            .from('shows')
+            .update(NationalShowDesignation.selected(selectedIds).toUpdate())
+            .eq('id', showId);
       }
 
       if (!mounted) return;
@@ -588,24 +582,16 @@ class _CreateShowScreenState extends State<CreateShowScreen> {
                                   ? null
                                   : (v) => setState(() {
                                       _isNationalShow = v;
-                                      if (!v) _nationalShowSectionKey = null;
+                                      if (!v) _nationalShowSectionKeys.clear();
                                     }),
                             ),
                             if (_isNationalShow) ...[
-                              const SizedBox(height: 8),
-                              DropdownButtonFormField<String>(
-                                initialValue: _nationalShowSectionKey,
-                                decoration: const InputDecoration(
-                                  labelText: 'Which show is the national show?',
-                                  border: OutlineInputBorder(),
+                              const Text('Select national show sections'),
+                              for (final section in _sectionOptions)
+                                _nationalSectionChoice(
+                                  '${section.kind}:${section.letter}',
+                                  section.name,
                                 ),
-                                items: _nationalShowSectionItems(),
-                                onChanged: _saving
-                                    ? null
-                                    : (value) => setState(
-                                        () => _nationalShowSectionKey = value,
-                                      ),
-                              ),
                             ],
                           ],
                         ),
@@ -754,11 +740,7 @@ class _CreateShowScreenState extends State<CreateShowScreen> {
                                   ? null
                                   : (v) => setState(() {
                                       _openCount = v ?? 0;
-                                      if (!_nationalShowSectionKeyIsAvailable(
-                                        _nationalShowSectionKey,
-                                      )) {
-                                        _nationalShowSectionKey = null;
-                                      }
+                                      _removeUnavailableNationalSections();
                                     }),
                             ),
                             const SizedBox(height: 12),
@@ -799,11 +781,7 @@ class _CreateShowScreenState extends State<CreateShowScreen> {
                                   ? null
                                   : (v) => setState(() {
                                       _youthCount = v ?? 0;
-                                      if (!_nationalShowSectionKeyIsAvailable(
-                                        _nationalShowSectionKey,
-                                      )) {
-                                        _nationalShowSectionKey = null;
-                                      }
+                                      _removeUnavailableNationalSections();
                                     }),
                             ),
                             const SizedBox(height: 8),
@@ -845,16 +823,16 @@ class _CreateShowScreenState extends State<CreateShowScreen> {
                           width: double.infinity,
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: Colors.red.withValues(alpha: .08),
+                            color: AppColors.dangerBg,
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
-                              color: Colors.red.withValues(alpha: .25),
+                              color: AppColors.danger.withValues(alpha: .25),
                             ),
                           ),
                           child: Text(
                             _msg!,
                             style: const TextStyle(
-                              color: Colors.red,
+                              color: AppColors.danger,
                               fontWeight: FontWeight.w600,
                             ),
                           ),

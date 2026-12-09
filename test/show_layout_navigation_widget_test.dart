@@ -13,6 +13,7 @@ import 'package:ringmaster_show/screens/admin/edit_show_settings_screen.dart';
 import 'package:ringmaster_show/screens/admin/show_checkin_dashboard_screen.dart';
 import 'package:ringmaster_show/screens/admin/show_overview_charts.dart';
 import 'package:ringmaster_show/screens/cart_screen.dart';
+import 'package:ringmaster_show/screens/create_show_screen.dart';
 import 'package:ringmaster_show/screens/show_addon_registrations_screen.dart';
 import 'package:ringmaster_show/screens/show_list_screen.dart';
 import 'package:ringmaster_show/services/page_refresh_navigation.dart';
@@ -106,6 +107,8 @@ void main() {
   final showUpdates = <Map<String, dynamic>>[];
   final sectionWrites = <String>[];
   var failShowUpdate = false;
+  var mixedNationalSections = false;
+  var creatingNationalShow = false;
   const pastShows = [
     {
       'show_id': 'spring-2025',
@@ -167,14 +170,22 @@ void main() {
         if (path == 'shows' && request.method == 'PATCH') {
           final update = jsonDecode(request.body) as Map<String, dynamic>;
           showUpdates.add(update);
+          if (creatingNationalShow) {
+            return http.Response('', 204, request: request);
+          }
           if (update.containsKey('national_show_section_id')) {
             sectionWrites.add('national');
             final sectionFilter = show['national_show_section_id'] == null
                 ? 'is.null'
                 : 'eq.${show['national_show_section_id']}';
+            final savedIds = show['national_show_section_ids'] as List?;
+            final sectionsFilter = savedIds == null
+                ? 'is.null'
+                : 'eq.{${savedIds.join(',')}}';
             if (failShowUpdate ||
                 query['is_national_show'] != 'eq.${show['is_national_show']}' ||
                 query['national_show_section_id'] != sectionFilter ||
+                query['national_show_section_ids'] != sectionsFilter ||
                 show['is_locked'] == true ||
                 show['finalized_at'] != null) {
               return http.Response('[]', 200, request: request);
@@ -198,6 +209,18 @@ void main() {
         }
         if (path == 'show_sections' && request.method != 'GET') {
           sectionWrites.add(request.method);
+          if (creatingNationalShow && request.method == 'POST') {
+            final rows = (jsonDecode(request.body) as List).cast<Map>();
+            return http.Response(
+              jsonEncode([
+                for (final row in rows)
+                  {...row, 'id': "created-${row['kind']}-${row['letter']}"},
+              ]),
+              201,
+              headers: {'content-type': 'application/json'},
+              request: request,
+            );
+          }
           return request.method == 'POST'
               ? http.Response(
                   '{"id":"new-section"}',
@@ -247,6 +270,12 @@ void main() {
           }
         }
         Object? data = switch (path) {
+          'get_hosting_clubs_for_user' when creatingNationalShow => [
+            {'id': 'fixture-club', 'name': 'Oak Club', 'role': 'owner'},
+          ],
+          'has_active_secretary_license_for_user' when creatingNationalShow =>
+            true,
+          'create_show_with_license' when creatingNationalShow => showId,
           'super_admins' =>
             administrator
                 ? [
@@ -404,9 +433,17 @@ void main() {
                 {
                   'id': 'section-$letter',
                   'show_id': showId,
-                  'kind': 'open',
-                  'letter': letter,
-                  'display_name': letter == 'C' ? 'Rare Breed' : 'Open $letter',
+                  'kind': mixedNationalSections && letter == 'B'
+                      ? 'youth'
+                      : 'open',
+                  'letter': mixedNationalSections && letter == 'B'
+                      ? 'A'
+                      : letter,
+                  'display_name': switch (letter) {
+                    'C' => 'Rare Breed',
+                    'B' when mixedNationalSections => 'Youth A',
+                    _ => 'Open $letter',
+                  },
                   'is_enabled': true,
                   'sort_order': letter.codeUnitAt(0) - 64,
                 },
@@ -1285,9 +1322,10 @@ void main() {
     },
   );
 
-  testWidgets('Show Sections edits the national designation at phone width', (
+  testWidgets('Show Sections saves multiple national selections', (
     tester,
   ) async {
+    mixedNationalSections = true;
     show.addAll({
       'is_national_show': true,
       'national_show_section_id': 'section-A',
@@ -1296,6 +1334,8 @@ void main() {
       show['is_national_show'] = false;
       show['is_locked'] = false;
       show.remove('national_show_section_id');
+      show.remove('national_show_section_ids');
+      mixedNationalSections = false;
       sectionWrites.clear();
     });
     await _signIn(superAdmin);
@@ -1388,11 +1428,13 @@ void main() {
     expect(dialog, findsNothing);
     expect(showUpdates.last, {
       'is_national_show': true,
-      'national_show_section_id': 'section-B',
+      'national_show_section_id': 'section-A',
+      'national_show_section_ids': ['section-A', 'section-B'],
     });
 
     await openSections();
-    expect(tester.widget<SwitchListTile>(nationalA).value, isFalse);
+    await reveal(nationalA);
+    expect(tester.widget<SwitchListTile>(nationalA).value, isTrue);
     await reveal(enabledB);
     expect(tester.widget<SwitchListTile>(nationalB).value, isTrue);
     await tester.tap(enabledB);
@@ -1402,8 +1444,9 @@ void main() {
     await tester.tap(save);
     await _render(tester);
     expect(showUpdates.last, {
-      'is_national_show': false,
-      'national_show_section_id': null,
+      'is_national_show': true,
+      'national_show_section_id': 'section-A',
+      'national_show_section_ids': ['section-A'],
     });
 
     await openSections();
@@ -1422,10 +1465,11 @@ void main() {
     await tester.tap(save);
     await _render(tester);
     expect(sectionWrites, ['PATCH', 'PATCH', 'PATCH', 'POST', 'national']);
-    expect(show['national_show_section_id'], 'new-section');
+    expect(show['national_show_section_ids'], ['section-A', 'new-section']);
     expect(dialog, findsNothing);
 
     show['national_show_section_id'] = null;
+    show.remove('national_show_section_ids');
     await openSections();
     expect(
       find.textContaining('National reporting applies to all sections'),
@@ -1442,6 +1486,89 @@ void main() {
     await reveal(nationalA);
     expect(tester.widget<SwitchListTile>(nationalA).onChanged, isNull);
     expect(tester.widget<FilledButton>(save).onPressed, isNull);
+    expect(tester.takeException(), isNull);
+    await _close(tester);
+  });
+
+  testWidgets('Create Show saves Open and Youth as national sections', (
+    tester,
+  ) async {
+    creatingNationalShow = true;
+    addTearDown(() {
+      creatingNationalShow = false;
+      showUpdates.clear();
+      sectionWrites.clear();
+    });
+    await _signIn(superAdmin);
+    await _open(tester, const CreateShowScreen());
+
+    Future<void> tapVisible(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await _render(tester);
+    }
+
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Show name (required)'),
+      'National Fixture',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Location (required)'),
+      'Lebanon, IN',
+    );
+    final youthCount = find.widgetWithText(
+      DropdownButtonFormField<int>,
+      'Youth shows',
+    );
+    await tapVisible(youthCount);
+    await tapVisible(find.text('2 (Youth A, B)').last);
+
+    await tapVisible(find.widgetWithText(SwitchListTile, 'National Show'));
+    final create = find.widgetWithText(FilledButton, 'Create');
+    await tapVisible(create);
+    final validation = find.text('Select at least one national show section.');
+    expect(validation, findsOneWidget);
+    final messageBox = tester.widget<Container>(
+      find.ancestor(of: validation, matching: find.byType(Container)).first,
+    );
+    final message = tester.widget<Text>(validation);
+    final background = (messageBox.decoration! as BoxDecoration).color!;
+    expect(
+      (background.computeLuminance() + .05) /
+          (message.style!.color!.computeLuminance() + .05),
+      greaterThanOrEqualTo(4.5),
+    );
+    final openA = find.widgetWithText(CheckboxListTile, 'Open A');
+    final youthA = find.widgetWithText(CheckboxListTile, 'Youth A');
+    final youthB = find.widgetWithText(CheckboxListTile, 'Youth B');
+    await tapVisible(openA);
+    await tapVisible(youthA);
+    await tapVisible(youthB);
+    final optionLabel = tester.widget<RichText>(
+      find
+          .descendant(of: find.text('Youth B'), matching: find.byType(RichText))
+          .first,
+    );
+    expect(
+      (Colors.white.computeLuminance() + .05) /
+          (optionLabel.text.style!.color!.computeLuminance() + .05),
+      greaterThanOrEqualTo(4.5),
+    );
+    expect(tester.widget<CheckboxListTile>(openA).value, isTrue);
+    expect(tester.widget<CheckboxListTile>(youthA).value, isTrue);
+    expect(tester.widget<CheckboxListTile>(youthB).value, isTrue);
+
+    await tapVisible(youthCount);
+    await tapVisible(find.text('1 (Youth A)').last);
+    expect(tester.widget<CheckboxListTile>(openA).value, isTrue);
+    expect(tester.widget<CheckboxListTile>(youthA).value, isTrue);
+    expect(youthB, findsNothing);
+    await tapVisible(create);
+    expect(showUpdates.last, {
+      'is_national_show': true,
+      'national_show_section_id': 'created-open-A',
+      'national_show_section_ids': ['created-open-A', 'created-youth-A'],
+    });
     expect(tester.takeException(), isNull);
     await _close(tester);
   });

@@ -18,6 +18,7 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:ringmaster_show/reporting_core/assets/report_asset_loader.dart';
+import 'package:ringmaster_show/reporting_core/national_show_designation.dart';
 import 'package:ringmaster_show/screens/admin/closeout/data/closeout_repository.dart';
 import 'package:ringmaster_show/screens/admin/closeout/data/loaders/arba_report_loader.dart';
 import 'package:ringmaster_show/screens/admin/closeout/data/loaders/best_display_report_loader.dart';
@@ -206,7 +207,7 @@ final class RegistryArtifactRenderer implements ArtifactRenderer {
     }
     final show = await client
         .from('shows')
-        .select('name,start_date,is_national_show,national_show_section_id')
+        .select('name,start_date,${NationalShowDesignation.columns}')
         .eq('id', artifact.showId)
         .single();
     final metadata = artifact.metadata;
@@ -229,9 +230,7 @@ final class RegistryArtifactRenderer implements ArtifactRenderer {
       sanctionNumber: _text(metadata, 'sanction_number'),
       exhibitorId: _text(metadata, 'exhibitor_id'),
       exhibitorName: _text(metadata, 'exhibitor_name'),
-      isNationalShow: reportScopeIsNationalShow(
-        isNationalShow: show['is_national_show'] == true,
-        nationalShowSectionId: show['national_show_section_id']?.toString(),
+      isNationalShow: NationalShowDesignation.fromRow(show).matchesScope(
         sectionId: _text(metadata, 'section_id'),
         sectionIds: artifact.sectionIds,
       ),

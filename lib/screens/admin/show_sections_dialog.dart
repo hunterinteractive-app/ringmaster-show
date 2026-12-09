@@ -1,7 +1,9 @@
 // lib/screens/admin/show_sections_dialog.dart
 // ignore_for_file: deprecated_member_use
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
+import 'package:ringmaster_show/reporting_core/national_show_designation.dart';
 import 'package:ringmaster_show/services/page_refresh_navigation.dart';
 import 'package:ringmaster_show/theme/app_theme.dart';
 import 'package:ringmaster_show/services/ringmaster_backend.dart';
@@ -9,10 +11,6 @@ import 'package:ringmaster_show/services/show_lock_service.dart';
 import 'package:ringmaster_show/utils/grouped_specialty_breed_scopes.dart';
 
 SupabaseClient get supabase => ringMasterClient;
-
-typedef _NationalDesignation = ({bool isNational, String? sectionId});
-
-const _regularDesignation = (isNational: false, sectionId: null);
 
 class ShowSectionsDialog {
   static Future<bool> open(
@@ -55,8 +53,8 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
   bool _isFinalized = false;
   DateTime? _showStartDate;
   DateTime? _showEndDate;
-  _NationalDesignation _savedNational = _regularDesignation;
-  _EditableSection? _nationalSection;
+  NationalShowDesignation _savedNational = const NationalShowDesignation();
+  final Set<_EditableSection> _nationalSections = {};
   bool _legacyNational = false;
 
   bool get _isReadOnly => _isLocked || _isFinalized;
@@ -105,7 +103,7 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
       final show = await supabase
           .from('shows')
           .select(
-            'is_locked,finalized_at,start_date,end_date,is_national_show,national_show_section_id',
+            'is_locked,finalized_at,start_date,end_date,${NationalShowDesignation.columns}',
           )
           .eq('id', widget.showId)
           .single();
@@ -119,17 +117,18 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
 
       if (!mounted) return;
       setState(() {
-        _savedNational = (
-          isNational: show['is_national_show'] == true,
-          sectionId: show['national_show_section_id']?.toString(),
-        );
-        _legacyNational =
-            _savedNational.isNational && _savedNational.sectionId == null;
-        _nationalSection = _savedNational.isNational
-            ? _sections
-                  .where((s) => s.id == _savedNational.sectionId)
-                  .firstOrNull
-            : null;
+        _savedNational = NationalShowDesignation.fromRow(show);
+        final selectedIds = _savedNational.sectionIds;
+        _legacyNational = _savedNational.isNational && selectedIds == null;
+        _nationalSections
+          ..clear()
+          ..addAll(
+            _sections.where(
+              (s) =>
+                  _savedNational.isNational &&
+                  (selectedIds?.contains(s.id) ?? false),
+            ),
+          );
         _loading = false;
       });
     } catch (e) {
@@ -278,7 +277,7 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
       if (row.id != null && row.id!.isNotEmpty) {
         _deletedIds.add(row.id!);
       }
-      if (_nationalSection == row) _nationalSection = null;
+      _nationalSections.remove(row);
       row.dispose();
       _sections.removeAt(index);
       _normalizeSortOrder();
@@ -392,11 +391,18 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
 
       for (final id in _deletedIds.toList()) {
         final beforeDelete = _savedNational;
+        final savedSections = beforeDelete.sectionIds;
         final clearsNational =
-            beforeDelete.isNational && beforeDelete.sectionId == id;
-        // The foreign key becomes null on delete. Clear the flag first so
-        // deleting this section cannot imply that every section is national.
-        if (clearsNational) await _saveNationalDesignation(_regularDesignation);
+            beforeDelete.isNational && (savedSections?.contains(id) ?? false);
+        // Save before deleting so the legacy foreign key cannot change while
+        // the national designation is being updated.
+        if (clearsNational) {
+          await _saveNationalDesignation(
+            NationalShowDesignation.selected(
+              savedSections!.where((sectionId) => sectionId != id).toList(),
+            ),
+          );
+        }
         try {
           await supabase.from('show_sections').delete().eq('id', id);
         } on PostgrestException {
@@ -439,10 +445,14 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
       }
 
       await _ensureCommercialClassesForMeatSections();
-      await _saveNationalDesignation((
-        isNational: _legacyNational || _nationalSection != null,
-        sectionId: _nationalSection?.id,
-      ));
+      if (!_legacyNational) {
+        await _saveNationalDesignation(
+          NationalShowDesignation.selected([
+            for (final s in _sections)
+              if (_nationalSections.contains(s) && s.id != null) s.id!,
+          ]),
+        );
+      }
 
       if (!mounted) return;
       Navigator.pop(context, true);
@@ -456,26 +466,32 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
   }
 
   Future<void> _saveNationalDesignation(
-    _NationalDesignation designation,
+    NationalShowDesignation designation,
   ) async {
-    if (designation == _savedNational) return;
-    final update = supabase
+    if (designation.isNational == _savedNational.isNational &&
+        (!designation.isNational ||
+            setEquals(
+              designation.sectionIds?.toSet(),
+              _savedNational.sectionIds?.toSet(),
+            ))) {
+      return;
+    }
+    var update = supabase
         .from('shows')
-        .update({
-          'is_national_show': designation.isNational,
-          'national_show_section_id': designation.sectionId,
-        })
+        .update(designation.toUpdate())
         .eq('id', widget.showId)
         .eq('is_locked', false)
         .isFilter('finalized_at', null)
         .eq('is_national_show', _savedNational.isNational);
-    final savedId = _savedNational.sectionId;
-    final updated =
-        await (savedId == null
-                ? update.isFilter('national_show_section_id', null)
-                : update.eq('national_show_section_id', savedId))
-            .select('id')
-            .maybeSingle();
+    final savedId = _savedNational.legacySectionId;
+    update = savedId == null
+        ? update.isFilter('national_show_section_id', null)
+        : update.eq('national_show_section_id', savedId);
+    final savedIds = _savedNational.storedSectionIds;
+    update = savedIds == null
+        ? update.isFilter('national_show_section_ids', null)
+        : update.eq('national_show_section_ids', '{${savedIds.join(',')}}');
+    final updated = await update.select('id').maybeSingle();
     if (updated == null) {
       throw StateError(
         'The national designation could not be updated. Reload the sections.',
@@ -870,7 +886,7 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
   Widget _sectionCard(int index) {
     final s = _sections[index];
     final id = s.id;
-    final isNational = _nationalSection == s;
+    final isNational = _nationalSections.contains(s);
 
     return AppTheme.surfaceTextScope(
       context,
@@ -976,7 +992,7 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
                     : (v) {
                         setState(() {
                           s.isEnabled = v;
-                          if (!v && isNational) _nationalSection = null;
+                          if (!v) _nationalSections.remove(s);
                         });
                       },
                 title: const Text('Enabled'),
@@ -1006,7 +1022,11 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
                     ? null
                     : (v) {
                         setState(() {
-                          _nationalSection = v ? s : null;
+                          if (v) {
+                            _nationalSections.add(s);
+                          } else {
+                            _nationalSections.remove(s);
+                          }
                           _legacyNational = false;
                         });
                       },
@@ -1206,7 +1226,7 @@ class _ShowSectionsDialogState extends State<_ShowSectionsDialog> {
                                             Text(
                                               _isReadOnly
                                                   ? 'National reporting applies to all sections.'
-                                                  : 'National reporting applies to all sections. Choose one section to narrow the designation.',
+                                                  : 'National reporting applies to all sections. Select one or more sections to set a specific scope.',
                                             ),
                                             if (!_isReadOnly)
                                               OutlinedButton(

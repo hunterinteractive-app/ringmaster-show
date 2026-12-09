@@ -1,3 +1,4 @@
+import 'package:ringmaster_show/reporting_core/national_show_designation.dart';
 import 'package:supabase/supabase.dart';
 
 import '../csv/builders/other_reports_csv.dart';
@@ -46,7 +47,7 @@ class OtherReportsCsvService {
     }
     final show = await client
         .from('shows')
-        .select('name,start_date,is_national_show,national_show_section_id')
+        .select('name,start_date,${NationalShowDesignation.columns}')
         .eq('id', showId)
         .single();
     final sections = await client
@@ -240,12 +241,9 @@ ReportRequest otherReportCsvRequest({
     showName: _text(show['name']),
     showDate: _text(show['start_date']),
     sanctionNumber: meta('sanction_number'),
-    isNationalShow: reportScopeIsNationalShow(
-      isNationalShow: show['is_national_show'] == true,
-      nationalShowSectionId: show['national_show_section_id']?.toString(),
-      sectionId: meta('section_id'),
-      sectionIds: sectionIds,
-    ),
+    isNationalShow: NationalShowDesignation.fromRow(
+      show,
+    ).matchesScope(sectionId: meta('section_id'), sectionIds: sectionIds),
   );
 }
 
