@@ -28,6 +28,7 @@ import 'package:ringmaster_show/screens/admin/closeout/data/loaders/breed_awards
 import 'package:ringmaster_show/screens/admin/closeout/pdf/builders/breed_awards_overview_pdf.dart';
 
 import 'package:flutter/material.dart';
+import 'package:ringmaster_show/theme/app_theme.dart';
 import '../../widgets/show_layout_scope.dart';
 import 'package:ringmaster_show/reporting_core/assets/flutter_report_asset_loader.dart';
 import 'package:ringmaster_show/screens/admin/closeout/csv/builders/michelles_special_report_csv.dart';
@@ -3794,6 +3795,33 @@ class _DeliveryTile extends StatelessWidget {
   );
 }
 
+typedef _ArbaReportVersion = (String artifactId, int generation);
+
+_ArbaReportVersion _arbaReportVersion(ReportArtifactSummary report) =>
+    (report.id, report.generation);
+
+Future<List<ReportArtifactSummary>> _loadCurrentArbaReports(
+  String showId,
+) async {
+  final rows = await ringMasterClient
+      .from('show_report_artifacts')
+      .select(
+        'id,show_id,finalize_run_id,report_name,artifact_status,file_name,storage_bucket,storage_path,generated_at,is_current,scope_key,section_ids,generation,created_at,error_count,metadata',
+      )
+      .eq('show_id', showId)
+      .eq('report_name', 'arba_report')
+      .eq('is_current', true)
+      .order('generated_at', ascending: false)
+      .order('created_at', ascending: false);
+  final seenSections = <String>{};
+  return rows.map(ReportArtifactSummary.fromJson).where((report) {
+    final sectionId = report.metadata['section_id']?.toString().trim();
+    return seenSections.add(
+      sectionId == null || sectionId.isEmpty ? report.id : sectionId,
+    );
+  }).toList();
+}
+
 class _FinalCloseoutPreviewPanel extends StatefulWidget {
   final String showId;
   final String showName;
@@ -3819,24 +3847,6 @@ class _FinalCloseoutPreviewPanelState
   bool _isFinalized = false;
   String? _error;
   _FinalCloseoutReadiness? _readiness;
-
-  List<ReportArtifactSummary> _currentArbaReports(List rows) {
-    final reports = rows.map((row) {
-      final raw = Map<String, dynamic>.from(row as Map);
-      final metadata = Map<String, dynamic>.from(
-        raw['metadata'] as Map? ?? const {},
-      );
-      raw['metadata'] = metadata;
-      return ReportArtifactSummary.fromJson(raw);
-    }).toList();
-    final seenSections = <String>{};
-    return reports.where((report) {
-      final sectionId = report.metadata['section_id']?.toString().trim();
-      return seenSections.add(
-        sectionId == null || sectionId.isEmpty ? report.id : sectionId,
-      );
-    }).toList();
-  }
 
   @override
   void initState() {
@@ -3887,16 +3897,7 @@ class _FinalCloseoutPreviewPanelState
             )
             .eq('show_id', widget.showId)
             .maybeSingle(),
-        ringMasterClient
-            .from('show_report_artifacts')
-            .select(
-              'id,show_id,finalize_run_id,report_name,artifact_status,file_name,storage_bucket,storage_path,generated_at,is_current,scope_key,section_ids,generation,created_at,error_count,metadata',
-            )
-            .eq('show_id', widget.showId)
-            .eq('report_name', 'arba_report')
-            .eq('is_current', true)
-            .order('generated_at', ascending: false)
-            .order('created_at', ascending: false),
+        _loadCurrentArbaReports(widget.showId),
         ringMasterClient
             .from('show_closeout_state')
             .select('exhibitor_emails_sent_at,club_reports_sent_at')
@@ -3915,7 +3916,7 @@ class _FinalCloseoutPreviewPanelState
           arba: values[1] == null
               ? const <String, dynamic>{}
               : Map<String, dynamic>.from(values[1] as Map),
-          arbaReports: _currentArbaReports(values[2] as List),
+          arbaReports: values[2] as List<ReportArtifactSummary>,
           exhibitorReportsSentAt:
               (values[3] as Map?)?['exhibitor_emails_sent_at']?.toString(),
           clubReportsSentAt: (values[3] as Map?)?['club_reports_sent_at']
@@ -4225,8 +4226,10 @@ class _ArbaReportActions extends StatefulWidget {
 }
 
 class _ArbaReportActionsState extends State<_ArbaReportActions> {
-  final Set<String> _viewedIds = <String>{};
-  final Set<String> _downloadingIds = <String>{};
+  final _reviews = <_ArbaReportVersion, String>{};
+  final _downloading = <_ArbaReportVersion>{};
+  bool _loadingReviews = true;
+  bool _reviewHistoryUnavailable = false;
   bool _queueing = false;
   bool _sending = false;
 
@@ -4238,6 +4241,52 @@ class _ArbaReportActionsState extends State<_ArbaReportActions> {
       artifact.artifactStatus == 'generated' &&
       artifact.storageBucket?.isNotEmpty == true &&
       artifact.storagePath?.isNotEmpty == true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadReviews();
+  }
+
+  Future<void> _loadReviews() async {
+    setState(() {
+      _loadingReviews = true;
+      _reviewHistoryUnavailable = false;
+    });
+    try {
+      final artifactIds = widget.reports
+          .where(_canView)
+          .map((r) => r.id)
+          .toList();
+      if (artifactIds.isEmpty) return;
+      final rows = await ringMasterClient
+          .from('arba_report_reviews')
+          .select('artifact_id,generation,reviewed_at')
+          .inFilter('artifact_id', artifactIds);
+      if (!mounted) return;
+      setState(() {
+        for (final row in rows) {
+          _reviews[(row['artifact_id'] as String, row['generation'] as int)] =
+              row['reviewed_at'] as String;
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => _reviewHistoryUnavailable = true);
+    } finally {
+      if (mounted) setState(() => _loadingReviews = false);
+    }
+  }
+
+  bool get _readyToSend =>
+      !AppSession.supportReadOnly &&
+      !_loadingReviews &&
+      !_reviewHistoryUnavailable &&
+      widget.reports.isNotEmpty &&
+      widget.reports.every(
+        (report) =>
+            _canView(report) &&
+            _reviews.containsKey(_arbaReportVersion(report)),
+      );
 
   Future<void> _generateReports() async {
     final reportsToQueue = widget.reports.where((report) => !_canView(report));
@@ -4299,12 +4348,15 @@ class _ArbaReportActionsState extends State<_ArbaReportActions> {
   }
 
   Future<void> _viewReport(ReportArtifactSummary artifact) async {
-    if (!_canView(artifact)) return;
-    setState(() => _downloadingIds.add(artifact.id));
+    final version = _arbaReportVersion(artifact);
+    if (!_canView(artifact) || _downloading.contains(version)) return;
+    setState(() => _downloading.add(version));
+    var opened = false;
     try {
       final bytes = await ringMasterClient.storage
           .from(artifact.storageBucket!)
           .download(artifact.storagePath!);
+      if (bytes.isEmpty) throw StateError('The ARBA report file is empty.');
       await downloadFileBytes(
         bytes,
         fileName: artifact.fileName?.trim().isNotEmpty == true
@@ -4312,18 +4364,35 @@ class _ArbaReportActionsState extends State<_ArbaReportActions> {
             : 'ARBA Report.pdf',
         mimeType: 'application/pdf',
       );
+      opened = true;
+      if (AppSession.supportReadOnly || _reviews.containsKey(version)) return;
+      // A second opening, including in another tab, keeps the original time.
+      final reviews = ringMasterClient.from('arba_report_reviews');
+      await reviews.upsert({
+        'artifact_id': artifact.id,
+        'generation': artifact.generation,
+      }, ignoreDuplicates: true);
+      final row = await reviews
+          .select('reviewed_at')
+          .eq('artifact_id', artifact.id)
+          .eq('generation', artifact.generation)
+          .single();
+      if (mounted) {
+        setState(() => _reviews[version] = row['reviewed_at'] as String);
+      }
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Unable to open ARBA report: $error')),
+        SnackBar(
+          content: Text(
+            opened
+                ? 'The report opened, but its review could not be saved. Reload Step 8 and try again.'
+                : 'Unable to open ARBA report: $error',
+          ),
+        ),
       );
     } finally {
-      if (mounted) {
-        setState(() {
-          _downloadingIds.remove(artifact.id);
-          _viewedIds.add(artifact.id);
-        });
-      }
+      if (mounted) setState(() => _downloading.remove(version));
     }
   }
 
@@ -4341,7 +4410,8 @@ class _ArbaReportActionsState extends State<_ArbaReportActions> {
   }
 
   Future<void> _sendAllArbaReports() async {
-    if (_sending || widget.reports.isEmpty) return;
+    if (_sending || !_readyToSend) return;
+    final reviewedReports = widget.reports.map(_arbaReportVersion).toSet();
     final email = await _loadArbaEmailTarget();
     if (!mounted) return;
     if (email == null) {
@@ -4356,35 +4426,56 @@ class _ArbaReportActionsState extends State<_ArbaReportActions> {
     }
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Send All ARBA Reports?'),
-        content: Text(
-          'This will send one email to $email with all ${widget.reports.length} generated ARBA report${widget.reports.length == 1 ? '' : 's'} attached.',
+      builder: (dialogContext) => Theme(
+        data: AppTheme.surfaceDialogTheme(Theme.of(dialogContext)),
+        child: AlertDialog(
+          title: const Text('Send All ARBA Reports?'),
+          content: Text(
+            'This will send one email to $email with all ${widget.reports.length} generated ARBA report${widget.reports.length == 1 ? '' : 's'} attached.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Send Reports'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Send Reports'),
-          ),
-        ],
       ),
     );
     if (confirmed != true || !mounted) return;
 
     setState(() => _sending = true);
-    _activeDeliveryProgress.value = const _ActiveDeliveryProgress(
-      recipientType: 'ARBA',
-      totalBatches: 1,
-      completedBatches: 0,
-    );
     try {
+      final currentReports = await _loadCurrentArbaReports(widget.showId);
+      if (!mounted) return;
+      if (currentReports.length != reviewedReports.length ||
+          currentReports.any(
+            (report) =>
+                !_canView(report) ||
+                !reviewedReports.contains(_arbaReportVersion(report)),
+          )) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'The ARBA reports changed. Review the new versions before sending.',
+            ),
+          ),
+        );
+        await widget.onChanged();
+        return;
+      }
+      _activeDeliveryProgress.value = const _ActiveDeliveryProgress(
+        recipientType: 'ARBA',
+        totalBatches: 1,
+        completedBatches: 0,
+      );
       final result = await ReportEmailService().sendArbaReportEmail(
         showId: widget.showId,
-        artifactIds: widget.reports.map((report) => report.id).toList(),
+        artifactIds: currentReports.map((report) => report.id).toList(),
         to: email,
         subject: '${widget.showName} - ARBA Show Report',
         message:
@@ -4420,9 +4511,6 @@ class _ArbaReportActionsState extends State<_ArbaReportActions> {
   @override
   Widget build(BuildContext context) {
     final reports = widget.reports;
-    final allViewed =
-        reports.isNotEmpty &&
-        reports.every((report) => _viewedIds.contains(report.id));
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(14),
@@ -4466,7 +4554,7 @@ class _ArbaReportActionsState extends State<_ArbaReportActions> {
                   ),
                 ),
               ),
-              if (allViewed)
+              if (_readyToSend)
                 FilledButton.icon(
                   onPressed: _sending ? null : _sendAllArbaReports,
                   icon: const Icon(Icons.send_outlined),
@@ -4480,24 +4568,43 @@ class _ArbaReportActionsState extends State<_ArbaReportActions> {
           ),
           if (reports.any(_canView)) ...[
             const SizedBox(height: 12),
-            const Text('View each ARBA report before sending.'),
+            if (_reviewHistoryUnavailable)
+              TextButton.icon(
+                onPressed: _loadReviews,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Retry loading saved reviews'),
+              )
+            else if (_loadingReviews)
+              const Text('Checking saved reviews…')
+            else
+              Text(
+                _readyToSend
+                    ? 'All current ARBA reports have been viewed.'
+                    : 'View any ARBA reports below that have not been reviewed.',
+              ),
             const SizedBox(height: 8),
             Wrap(
               spacing: 10,
               runSpacing: 10,
               children: reports.where(_canView).map((report) {
                 final label = arbaSectionDisplayName(metadata: report.metadata);
-                return OutlinedButton.icon(
-                  onPressed: _downloadingIds.contains(report.id)
+                final version = _arbaReportVersion(report);
+                final viewedAt = _reviews[version];
+                final button = OutlinedButton.icon(
+                  onPressed: _downloading.contains(version)
                       ? null
                       : () => _viewReport(report),
                   icon: const Icon(Icons.visibility_outlined),
                   label: Text(
-                    _viewedIds.contains(report.id)
-                        ? 'Viewed $label'
-                        : 'View $label',
+                    viewedAt == null ? 'View $label' : 'Viewed $label',
                   ),
                 );
+                return viewedAt == null
+                    ? button
+                    : Tooltip(
+                        message: 'Viewed ${_formatDateTime(viewedAt)}',
+                        child: button,
+                      );
               }).toList(),
             ),
           ],
