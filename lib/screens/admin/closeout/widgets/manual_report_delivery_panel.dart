@@ -83,14 +83,20 @@ class ManualReportDeliveryPanel extends StatefulWidget {
       _ManualReportDeliveryPanelState();
 }
 
+enum _PacketAction { download, print }
+
 class _ManualReportDeliveryPanelState extends State<ManualReportDeliveryPanel> {
   bool _loading = true, _busy = false;
+  bool _reportsLoaded = false;
+  bool _canDownloadAll = false, _includeAll = false;
   String? _error;
   String _family = 'results';
   List<ReportArtifactSummary> _artifacts = [];
   Map<String, Map<String, dynamic>> _contacts = {};
   Map<String, String> _delivered = {};
   Map<String, dynamic>? _pack;
+  _PacketAction? _packetAction;
+  bool _includeCheckoutSheet = false;
   Timer? _poll;
   @override
   void initState() {
@@ -106,6 +112,8 @@ class _ManualReportDeliveryPanelState extends State<ManualReportDeliveryPanel> {
 
   String _key(ReportArtifactSummary a) => '${a.id}:${a.generation}';
   String _id(ReportArtifactSummary a) => '${a.metadata['exhibitor_id'] ?? ''}';
+  bool _hasEmail(String id) =>
+      (_contacts[id]?['email'] ?? '').toString().trim().isNotEmpty;
   String _name(String id) {
     final c = _contacts[id]!;
     return [
@@ -120,9 +128,9 @@ class _ManualReportDeliveryPanelState extends State<ManualReportDeliveryPanel> {
   Map<String, List<ReportArtifactSummary>> get _groups {
     final groups = <String, List<ReportArtifactSummary>>{};
     for (final a in _artifacts) {
-      final c = _contacts[_id(a)];
-      if (c != null && (c['email'] ?? '').toString().trim().isEmpty) {
-        groups.putIfAbsent(_id(a), () => []).add(a);
+      final id = _id(a);
+      if (_contacts.containsKey(id) && (_includeAll || !_hasEmail(id))) {
+        groups.putIfAbsent(id, () => []).add(a);
       }
     }
     return groups;
@@ -130,6 +138,10 @@ class _ManualReportDeliveryPanelState extends State<ManualReportDeliveryPanel> {
 
   Future<void> _load() async {
     try {
+      final canDownloadAll = await ringMasterClient.rpc(
+        'can_access_exhibitor_print_pack',
+        params: {'p_show_id': widget.showId},
+      );
       final rows = <Map<String, dynamic>>[];
       for (var offset = 0; ; offset += 500) {
         final page = await ringMasterClient
@@ -199,6 +211,12 @@ class _ManualReportDeliveryPanelState extends State<ManualReportDeliveryPanel> {
         _artifacts = artifacts;
         _contacts = contacts;
         _delivered = deliveries;
+        _reportsLoaded = true;
+        _canDownloadAll = canDownloadAll == true;
+        if (!_canDownloadAll && _includeAll) {
+          _includeAll = false;
+          _pack = null;
+        }
         _loading = false;
         _error = null;
       });
@@ -206,6 +224,7 @@ class _ManualReportDeliveryPanelState extends State<ManualReportDeliveryPanel> {
       if (mounted) {
         setState(() {
           _loading = false;
+          _reportsLoaded = false;
           _error = 'Unable to load print/mail reports: $e';
         });
       }
@@ -220,67 +239,127 @@ class _ManualReportDeliveryPanelState extends State<ManualReportDeliveryPanel> {
     try {
       await action();
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted) {
+        setState(() {
+          _packetAction = null;
+          _error = e is PostgrestException ? e.message : '$e';
+        });
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _queue() async {
+  Future<String> _queuePack() async {
     final id = await ringMasterClient.rpc(
       'queue_manual_report_print_pack',
       params: {
         'p_show_id': widget.showId,
         'p_section_id': widget.sectionId,
         'p_family': _family,
+        if (_includeAll || _includeCheckoutSheet)
+          'p_include_all_exhibitors': _includeAll,
+        if (_includeCheckoutSheet) 'p_include_checkout_sheet': true,
       },
     );
-    await _readPack('$id');
+    return '$id';
+  }
+
+  Future<void> _downloadPacket() async {
+    if (_family == 'checkin') {
+      await _run(() => _requestPack(_PacketAction.download));
+      return;
+    }
+    var includeSheet = false;
+    final choice = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => Theme(
+        data: AppTheme.surfaceDialogTheme(Theme.of(dialogContext)),
+        child: StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            title: const Text('Download checkout packet'),
+            content: CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Include checkout sheet'),
+              subtitle: const Text(
+                'Add an exhibitor sign-off sheet to the front of the PDF.',
+              ),
+              value: includeSheet,
+              onChanged: (value) =>
+                  setDialogState(() => includeSheet = value ?? false),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, includeSheet),
+                child: const Text('Download'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    await _run(
+      () => _requestPack(_PacketAction.download, includeCheckoutSheet: choice),
+    );
+  }
+
+  Future<void> _requestPack(
+    _PacketAction action, {
+    bool includeCheckoutSheet = false,
+  }) async {
+    setState(() {
+      _packetAction = action;
+      _includeCheckoutSheet = includeCheckoutSheet;
+      _pack = null;
+    });
+    final id = await _queuePack();
+    if (mounted) await _readPack(id);
   }
 
   Future<void> _readPack(String id) async {
-    _poll?.cancel();
-    try {
-      final row = await ringMasterClient
-          .from('exhibitor_print_packs')
-          .select()
-          .eq('id', id)
-          .single();
-      if (!mounted) return;
-      setState(() => _pack = Map<String, dynamic>.from(row));
-      if (['queued', 'running'].contains(row['artifact_status'])) {
-        _poll = Timer(const Duration(seconds: 5), () => _readPack(id));
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(
-          () => _error = 'Unable to check packet progress. Reopen or retry: $e',
+    final pack = await ringMasterClient
+        .from('exhibitor_print_packs')
+        .select()
+        .eq('id', id)
+        .single();
+    if (!mounted) return;
+    setState(() => _pack = pack);
+    switch (pack['artifact_status']) {
+      case 'queued' || 'running':
+        _poll = Timer(
+          const Duration(seconds: 5),
+          () => _run(() => _readPack(id)),
         );
-      }
+      case 'generated':
+        await _openPack(pack);
+      default:
+        setState(() => _packetAction = null);
     }
   }
 
-  Future<void> _openPack({required bool print}) async {
-    final pack = _pack!;
+  Future<void> _openPack(Map<String, dynamic> pack) async {
     // Revalidate the manifest before handing out an existing packet.
-    final id = await ringMasterClient.rpc(
-      'queue_manual_report_print_pack',
-      params: {
-        'p_show_id': widget.showId,
-        'p_section_id': widget.sectionId,
-        'p_family': _family,
-      },
-    );
+    final id = await _queuePack();
+    if (!mounted) return;
     if (id != pack['id']) {
-      await _readPack('$id');
-      throw StateError(
-        'Reports or contacts changed. An updated packet is being prepared.',
+      _poll = Timer(
+        const Duration(seconds: 5),
+        () => _run(() => _readPack(id)),
       );
+      return;
     }
     final bytes = await ringMasterClient.storage
         .from('${pack['storage_bucket']}')
         .download('${pack['storage_path']}');
-    if (print && mounted) {
+    if (!mounted) return;
+    final action = _packetAction;
+    setState(() => _packetAction = null);
+    if (action == _PacketAction.print) {
       await showDialog<void>(
         context: context,
         builder: (context) => Theme(
@@ -314,7 +393,7 @@ class _ManualReportDeliveryPanelState extends State<ManualReportDeliveryPanel> {
           ),
         ),
       );
-    } else if (!print) {
+    } else if (action == _PacketAction.download) {
       await downloadFileBytes(
         bytes,
         fileName: '${pack['file_name']}',
@@ -400,8 +479,13 @@ class _ManualReportDeliveryPanelState extends State<ManualReportDeliveryPanel> {
     final groups = _groups.entries.toList()
       ..sort((a, b) => _name(a.key).compareTo(_name(b.key)));
     final pending = groups
-        .where((g) => g.value.any((a) => !_delivered.containsKey(_key(a))))
+        .where(
+          (g) =>
+              !_hasEmail(g.key) &&
+              g.value.any((a) => !_delivered.containsKey(_key(a))),
+        )
         .length;
+    final working = _busy || _loading || _packetAction != null;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -416,22 +500,40 @@ class _ManualReportDeliveryPanelState extends State<ManualReportDeliveryPanel> {
             ),
             DropdownMenuItem(value: 'checkin', child: Text('Check-in sheets')),
           ],
-          onChanged: _busy || _loading
+          onChanged: working
               ? null
               : (v) {
-                  _poll?.cancel();
                   setState(() {
                     _family = v!;
+                    _includeAll = false;
                     _pack = null;
                     _loading = true;
                   });
                   _load();
                 },
         ),
+        if (_canDownloadAll && _family == 'results') ...[
+          const SizedBox(height: 12),
+          DropdownButtonFormField<bool>(
+            key: ValueKey(_includeAll),
+            initialValue: _includeAll,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Exhibitors'),
+            items: const [
+              DropdownMenuItem(value: false, child: Text('Without email')),
+              DropdownMenuItem(value: true, child: Text('All exhibitors')),
+            ],
+            onChanged: working
+                ? null
+                : (value) => setState(() {
+                    _includeAll = value!;
+                    _pack = null;
+                    _error = null;
+                  }),
+          ),
+        ],
         const SizedBox(height: 12),
-        const Text(
-          'No email — print or download reports. Printing does not mark reports as delivered. Record when they are mailed or handed out.',
-        ),
+        const Text('Record delivery after reports are mailed or handed out.'),
         if (_loading) const LinearProgressIndicator(),
         if (_error != null)
           Text(
@@ -439,17 +541,21 @@ class _ManualReportDeliveryPanelState extends State<ManualReportDeliveryPanel> {
             style: TextStyle(color: Theme.of(context).colorScheme.error),
           ),
         OutlinedButton.icon(
-          onPressed: _busy ? null : () => _run(_load),
+          onPressed: working ? null : () => _run(_load),
           icon: const Icon(Icons.refresh),
           label: const Text('Refresh'),
         ),
-        if (!_loading && _error == null) ...[
+        if (!_loading && _reportsLoaded) ...[
           Text(
-            '${groups.length} exhibitors without email • $pending print/mail outstanding',
+            _includeAll
+                ? '${groups.length} exhibitors • $pending without email awaiting print/mail'
+                : '${groups.length} exhibitors without email • $pending print/mail outstanding',
           ),
           if (groups.isEmpty)
-            const Text(
-              'No no-email reports in this selection. Generate the reports first if they are not listed.',
+            Text(
+              _includeAll
+                  ? 'No reports in this selection. Generate the reports in Step 5.'
+                  : 'No reports for exhibitors without email in this selection. Generate the reports in Step 5 if needed.',
             ),
           if (groups.isNotEmpty)
             Wrap(
@@ -457,46 +563,43 @@ class _ManualReportDeliveryPanelState extends State<ManualReportDeliveryPanel> {
               runSpacing: 8,
               children: [
                 FilledButton.icon(
-                  onPressed: _busy ? null : () => _run(_queue),
+                  onPressed: working ? null : _downloadPacket,
                   icon: const Icon(Icons.picture_as_pdf),
-                  label: const Text('Prepare print packet'),
+                  label: Text(
+                    _family == 'results'
+                        ? 'Download checkout packet'
+                        : 'Download check-in packet',
+                  ),
                 ),
                 OutlinedButton.icon(
-                  onPressed: _busy ? null : () => _run(_labels),
-                  icon: const Icon(Icons.mail_outline),
-                  label: const Text('Mailing labels'),
+                  onPressed: working
+                      ? null
+                      : () => _run(() => _requestPack(_PacketAction.print)),
+                  icon: const Icon(Icons.print),
+                  label: const Text('Print reports'),
                 ),
+                if (!_includeAll)
+                  OutlinedButton.icon(
+                    onPressed: working ? null : () => _run(_labels),
+                    icon: const Icon(Icons.mail_outline),
+                    label: const Text('Mailing labels'),
+                  ),
               ],
             ),
-          if (_pack != null) ...[
-            Text('Print packet: ${_pack!['artifact_status']}'),
-            if (_pack!['artifact_status'] == 'queued' ||
-                _pack!['artifact_status'] == 'running')
-              const Text(
-                'The server is preparing the packet. You can continue sending emails and return here.',
+          if (_packetAction != null)
+            Semantics(
+              liveRegion: true,
+              child: const Text(
+                'Preparing the PDF. Keep this window open for it to start automatically.',
               ),
-            if (_pack!['error_message'] != null)
-              Text('${_pack!['error_message']}'),
-            if (_pack!['artifact_status'] == 'generated')
-              Wrap(
-                spacing: 8,
-                children: [
-                  FilledButton.icon(
-                    onPressed: _busy
-                        ? null
-                        : () => _run(() => _openPack(print: true)),
-                    icon: const Icon(Icons.print),
-                    label: const Text('Print reports'),
-                  ),
-                  OutlinedButton(
-                    onPressed: _busy
-                        ? null
-                        : () => _run(() => _openPack(print: false)),
-                    child: const Text('Download packet'),
-                  ),
-                ],
-              ),
-          ],
+            )
+          else if (_pack?['artifact_status'] == 'generated' && _error == null)
+            const Text('Packet ready.')
+          else if (_pack != null && _error == null)
+            Text(
+              '${_pack!['error_message'] ?? 'The packet could not be prepared. Try again.'}',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
           for (final group in groups)
             Card(
               child: Padding(
@@ -532,6 +635,8 @@ class _ManualReportDeliveryPanelState extends State<ManualReportDeliveryPanel> {
                             ? 'Mailed'
                             : _delivered[_key(a)] == 'handed_out'
                             ? 'Handed out'
+                            : _hasEmail(group.key)
+                            ? 'No manual delivery recorded'
                             : 'Print/mail required'}',
                       ),
                     Wrap(
@@ -544,7 +649,7 @@ class _ManualReportDeliveryPanelState extends State<ManualReportDeliveryPanel> {
                         ])
                           TextButton(
                             onPressed:
-                                _busy ||
+                                working ||
                                     group.value.any(
                                       (a) => a.artifactStatus != 'generated',
                                     )

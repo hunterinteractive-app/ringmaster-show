@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DictionaryObject, DecodedStreamObject, NameObject, NumberObject
 from print_pack import merge_pdfs, verify_sources, SourceChangedError
@@ -109,13 +110,17 @@ class ManualPackWorkerTests(unittest.TestCase):
         writer.write(output)
         source = {'id': 'artifact', 'generation': 1, 'storage_bucket': 'show-files',
                   'storage_path': 'report.pdf', 'report_name': 'exhibitor_report',
-                  'label': 'Fixture - Report', 'artifact_status': 'generated'}
+                  'label': 'Fixture - Report', 'artifact_status': 'generated',
+                  'exhibitor_id': 'exhibitor', 'exhibitor_name': 'Zoë & Co.'}
         class FakeApi:
-            def __init__(self): self.manifest_reads=0; self.updates=[]; self.uploaded=None
+            def __init__(self, include_sheet):
+                self.manifest_reads=0; self.updates=[]; self.uploaded=None
+                self.sheet = {'show_name': 'Example Show', 'section_name': 'Open A'} if include_sheet else None
             def request(self, path, method='GET', data=None, binary=False, headers=None):
                 if path.endswith('claim_exhibitor_print_pack'):
                     return [{'id':'pack','show_id':'show','claim_token':'claim','manual_delivery':True,
-                             'sources':[source],'storage_bucket':'exhibitor-print-packs','storage_path':'merged.pdf'}]
+                             'sources':[source],'storage_bucket':'exhibitor-print-packs','storage_path':'merged.pdf',
+                             'checkout_sheet':self.sheet}]
                 if path.endswith('manual_print_pack_current_sources'):
                     self.manifest_reads+=1
                     return [source]
@@ -127,11 +132,21 @@ class ManualPackWorkerTests(unittest.TestCase):
                     self.updates.append(data)
                     return None
                 raise AssertionError('Unexpected endpoint '+path)
-        api=FakeApi()
-        run_once(api)
-        self.assertEqual(api.manifest_reads,2)
-        self.assertEqual(api.updates[-1]['artifact_status'],'generated')
-        self.assertEqual(len(PdfReader(io.BytesIO(api.uploaded)).pages),1)
+        assets = Path(__file__).resolve().parents[3] / 'assets'
+        for include_sheet in (False, True):
+            with self.subTest(include_sheet=include_sheet), patch.dict('os.environ', {'ASSET_ROOT': str(assets)}):
+                api = FakeApi(include_sheet)
+                run_once(api)
+                self.assertEqual(api.manifest_reads, 2)
+                self.assertEqual(api.updates[-1]['artifact_status'], 'generated')
+                artifact = PdfReader(io.BytesIO(api.uploaded))
+                self.assertEqual(len(artifact.pages), 2 if include_sheet else 1)
+                if include_sheet:
+                    sheet = artifact.pages[0].extract_text()
+                    self.assertIn('Report Checkout Sheet', sheet)
+                    self.assertIn('Open A', sheet)
+                    self.assertIn('Zoë & Co.', sheet)
+                    self.assertEqual(artifact.outline[0].title, 'Report Checkout Sheet')
 
     def test_revoked_staff_access_fails_before_downloading_private_reports(self):
         from print_pack import run_once

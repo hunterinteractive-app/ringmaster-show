@@ -7,6 +7,7 @@ import tempfile
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from xml.sax.saxutils import escape
 
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import DictionaryObject
@@ -14,6 +15,46 @@ from pypdf.generic import DictionaryObject
 
 class SourceChangedError(Exception):
     pass
+
+
+def write_checkout_sheet(destination, details, sources):
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate, Spacer
+
+    fonts = Path(os.environ.get('ASSET_ROOT', '/app/assets')) / 'fonts'
+    pdfmetrics.registerFont(TTFont('Checkout', str(fonts / 'NotoSans-Regular.ttf')))
+    pdfmetrics.registerFont(TTFont('CheckoutBold', str(fonts / 'NotoSans-Bold.ttf')))
+    normal = ParagraphStyle('Checkout', fontName='Checkout', fontSize=10, leading=14)
+    title = ParagraphStyle('Checkout title', parent=normal, fontName='CheckoutBold',
+                           fontSize=20, leading=25)
+    document = SimpleDocTemplate(
+        str(destination), pagesize=letter, leftMargin=42, rightMargin=42,
+        topMargin=38, bottomMargin=38,
+    )
+    exhibitors = {source['exhibitor_id']: source['exhibitor_name'] for source in sources}
+    rows = [['Exhibitor', 'Signature or staff initials', 'Date', 'Notes']]
+    rows.extend([Paragraph(escape(name), normal), '', '', ''] for name in exhibitors.values())
+    table = LongTable(
+        rows, colWidths=[170, 152, 66, 128], repeatRows=1, minRowHeights=[28] * len(rows),
+        style=[
+            ('FONTNAME', (0, 0), (-1, 0), 'CheckoutBold'),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f0f0f0')),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('GRID', (0, 0), (-1, -1), .5, colors.HexColor('#808080')),
+        ],
+    )
+    document.build([
+        Paragraph('Report Checkout Sheet', title),
+        Spacer(1, 6),
+        Paragraph(escape(details['show_name']), normal),
+        Paragraph(escape(details['section_name']), normal),
+        Spacer(1, 12),
+        table,
+    ])
 
 
 def merge_pdfs(sources, destination):
@@ -122,7 +163,7 @@ def verify_sources(manifest, current):
         if row is None or row['artifact_status'] != 'generated' or any(
             source[key] != row[key]
             for key in ('generation', 'storage_bucket', 'storage_path')
-        ):
+        ) or source.get('exhibitor_name') != row.get('exhibitor_name'):
             raise SourceChangedError()
 
 
@@ -164,6 +205,10 @@ def run_once(api):
             # map preserves the manifest's exhibitor/report order.
             with ThreadPoolExecutor(max_workers=4) as executor:
                 local_sources = list(executor.map(download_source, enumerate(job['sources'])))
+            if job.get('checkout_sheet'):
+                sheet = Path(directory) / 'checkout-sheet.pdf'
+                write_checkout_sheet(sheet, job['checkout_sheet'], job['sources'])
+                local_sources.insert(0, {'file': sheet, 'label': 'Report Checkout Sheet'})
             output = Path(directory) / 'report.pdf'
             page_count = merge_pdfs(local_sources, output)
             verify_sources(job['sources'], current_sources())
