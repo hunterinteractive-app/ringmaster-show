@@ -1,5 +1,6 @@
 import 'package:ringmaster_show/services/page_refresh_navigation.dart';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:uuid/uuid.dart';
 import '../models/contest_settings.dart';
 import '../widgets/contests/contest_registration_fields.dart';
@@ -92,6 +93,24 @@ class _ShowAddonsScreenState extends State<ShowAddonsScreen> {
         (r) => r['offering_id'] == item.id && r['exhibitor_id'] == _exhibitorId,
       )
       .firstOrNull;
+
+  int? _remainingForExhibitor(ShowAddon item) {
+    final remaining = item.remainingQuantity;
+    if (remaining == null) return null;
+    final otherSelections = _cart.where(
+      (row) =>
+          row['offering_id'] == item.id && row['exhibitor_id'] != _exhibitorId,
+    );
+    return math.max(
+      0,
+      remaining -
+          otherSelections.fold<int>(
+            0,
+            (total, row) => total + (row['quantity'] as num).toInt(),
+          ),
+    );
+  }
+
   Future<void> _choose(ShowAddon item, {Map<String, dynamic>? existing}) async {
     final exhibitorId = _exhibitorId!;
     List<Map<String, dynamic>> animals = [];
@@ -122,6 +141,7 @@ class _ShowAddonsScreenState extends State<ShowAddonsScreen> {
         item: item,
         currency: _currency,
         existing: existing ?? (item.isContest ? null : _selection(item)),
+        remainingQuantity: _remainingForExhibitor(item),
         upload: () => _service.upload(item.id),
         openFile: _service.openAttachment,
         animals: animals,
@@ -175,7 +195,12 @@ class _ShowAddonsScreenState extends State<ShowAddonsScreen> {
         );
       }
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted && !item.isContest) await _load();
+      if (mounted) {
+        setState(
+          () => _error = e is PostgrestException ? e.message : e.toString(),
+        );
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -230,6 +255,13 @@ class _ShowAddonsScreenState extends State<ShowAddonsScreen> {
     title: 'Contests & Add-Ons',
     subtitle: widget.showName,
     showBackButton: true,
+    actions: [
+      IconButton(
+        tooltip: 'Reload contests and add-ons',
+        onPressed: _loading || _busy ? null : _load,
+        icon: const Icon(Icons.refresh),
+      ),
+    ],
     body: _loading
         ? const Center(child: CircularProgressIndicator())
         : AppTheme.surfaceTextScope(
@@ -352,6 +384,8 @@ class _ShowAddonsScreenState extends State<ShowAddonsScreen> {
                                     Text(
                                       'Limit ${item.maxPerExhibitor} per exhibitor for this show.',
                                     ),
+                                  if (item.inventoryLabel case final label?)
+                                    Text(label),
                                   const SizedBox(height: 12),
                                   if (item.isContest) ...[
                                     for (final row in _cart.where(
@@ -446,6 +480,8 @@ class _ShowAddonsScreenState extends State<ShowAddonsScreen> {
                                             _busy ||
                                                 _exhibitorId == null ||
                                                 !item.registrationIsOpen ||
+                                                _remainingForExhibitor(item) ==
+                                                    0 ||
                                                 AppSession.supportReadOnly
                                             ? null
                                             : () => _choose(item),
@@ -524,6 +560,7 @@ class AddonEntryDialog extends StatefulWidget {
     required this.item,
     required this.currency,
     this.existing,
+    this.remainingQuantity,
     this.animals = const [],
     this.exhibitorName,
     this.upload,
@@ -534,6 +571,7 @@ class AddonEntryDialog extends StatefulWidget {
   final ShowAddon item;
   final String currency;
   final Map<String, dynamic>? existing;
+  final int? remainingQuantity;
   final List<Map<String, dynamic>> animals;
   final String? exhibitorName;
   final bool allowDraft;
@@ -546,6 +584,10 @@ class AddonEntryDialog extends StatefulWidget {
 
 class _AddonEntryDialogState extends State<AddonEntryDialog> {
   final _form = GlobalKey<FormState>();
+  int get _maximumQuantity => math.min(
+    widget.item.maxPerExhibitor,
+    widget.remainingQuantity ?? widget.item.maxPerExhibitor,
+  );
   late final String _id =
       widget.existing?['id']?.toString() ?? const Uuid().v4();
   late final Map<String, dynamic> _data = Map<String, dynamic>.from(
@@ -605,7 +647,7 @@ class _AddonEntryDialogState extends State<AddonEntryDialog> {
 
   @override
   Widget build(BuildContext context) => Theme(
-    data: AppTheme.surfaceTheme(Theme.of(context)),
+    data: AppTheme.surfaceDialogTheme(Theme.of(context)),
     child: AlertDialog(
       backgroundColor: Colors.white,
       titleTextStyle: Theme.of(context).textTheme.headlineSmall?.copyWith(
@@ -709,17 +751,23 @@ class _AddonEntryDialogState extends State<AddonEntryDialog> {
                       controller: _quantity,
                       decoration: InputDecoration(
                         labelText: 'Quantity',
-                        helperText:
-                            'Maximum ${widget.item.maxPerExhibitor} per exhibitor',
+                        helperText: widget.remainingQuantity == null
+                            ? 'Maximum ${widget.item.maxPerExhibitor} per exhibitor'
+                            : 'Up to $_maximumQuantity available for this exhibitor.',
+                        helperMaxLines: 2,
                       ),
                       keyboardType: TextInputType.number,
                       validator: (v) {
                         final n = int.tryParse(v ?? '');
-                        return n == null ||
-                                n < 1 ||
-                                n > widget.item.maxPerExhibitor
-                            ? 'Enter a valid quantity.'
-                            : null;
+                        if (n != null && n >= 1 && n <= _maximumQuantity) {
+                          return null;
+                        }
+                        if (widget.remainingQuantity == null) {
+                          return 'Enter a valid quantity.';
+                        }
+                        return _maximumQuantity == 1
+                            ? 'Enter a quantity of 1.'
+                            : 'Enter a quantity from 1 to $_maximumQuantity.';
                       },
                     ),
                   ),

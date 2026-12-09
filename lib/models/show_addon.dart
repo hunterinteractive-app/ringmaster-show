@@ -121,6 +121,8 @@ class ShowAddon {
     this.hostShowName,
     List<String>? divisions,
     this.maxPerExhibitor = 1,
+    this.maxAvailableQuantity,
+    this.remainingQuantity,
     List<ContestField>? fields,
     ContestSettings? contestSettings,
   }) : id = id ?? const Uuid().v4(),
@@ -154,6 +156,13 @@ class ShowAddon {
 
   List<String> divisions;
   int maxPerExhibitor;
+  int? maxAvailableQuantity;
+  final int? remainingQuantity;
+  String? get inventoryLabel => switch (remainingQuantity) {
+    null => null,
+    0 => 'Sold out',
+    final quantity => '$quantity remaining',
+  };
   List<ContestField> fields;
   ContestSettings contest;
   bool get isContest => kind == 'contest';
@@ -179,6 +188,8 @@ class ShowAddon {
     hostShowName: row['host_show_name'] as String?,
     divisions: (row['divisions'] as List? ?? []).cast<String>(),
     maxPerExhibitor: (row['max_per_exhibitor'] as num).toInt(),
+    maxAvailableQuantity: (row['max_available_quantity'] as num?)?.toInt(),
+    remainingQuantity: (row['remaining_quantity'] as num?)?.toInt(),
     contestSettings: ContestSettings(
       Map<String, dynamic>.from(row['contest_config'] as Map? ?? {}),
     ),
@@ -204,6 +215,7 @@ class ShowAddon {
         : registrationCloseAt?.toUtc().toIso8601String(),
     'divisions': divisions,
     'max_per_exhibitor': maxPerExhibitor,
+    if (!isContest) 'max_available_quantity': maxAvailableQuantity,
     'fields': fields.map((f) => f.toJson()).toList(),
     'contest_config': contest.toJson(),
   };

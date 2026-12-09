@@ -20,6 +20,7 @@ void main() {
   String? animalExhibitor;
   var pageFixture = false;
   var registrationStatus = 'open';
+  int? availableStock;
   var addonFixture = false;
   var deleted = false;
   var failDelete = false;
@@ -74,13 +75,22 @@ void main() {
             response = {
               'currency': 'usd',
               'items': [
-                ShowAddon(
-                  id: 'contest',
-                  kind: 'contest',
-                  name: 'Showmanship',
-                  divisions: ['Junior', 'Senior'],
-                  animalSelection: 'required',
-                ).toJson()..addAll({'registration_status': registrationStatus}),
+                if (availableStock == null)
+                  ShowAddon(
+                      id: 'contest',
+                      kind: 'contest',
+                      name: 'Showmanship',
+                      divisions: ['Junior', 'Senior'],
+                      animalSelection: 'required',
+                    ).toJson()
+                    ..addAll({'registration_status': registrationStatus})
+                else
+                  ShowAddon(
+                    id: 'camping',
+                    kind: 'extra',
+                    name: 'Camping',
+                    maxAvailableQuantity: 3,
+                  ).toJson()..addAll({'remaining_quantity': availableStock}),
               ],
             };
           }
@@ -135,6 +145,7 @@ void main() {
     animalExhibitor = null;
     pageFixture = false;
     registrationStatus = 'open';
+    availableStock = null;
     addonFixture = false;
     deleted = false;
     failDelete = false;
@@ -153,6 +164,95 @@ void main() {
     await tester.tap(finder);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('add-on stock limit sits below the per-exhibitor limit', (
+    tester,
+  ) async {
+    await size(tester, 390);
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: ShowAddonEditorScreen(
+          showId: 'show',
+          currency: 'usd',
+          item: ShowAddon(kind: 'extra', name: 'Camping'),
+          service: ShowAddonService(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final perExhibitor = find.widgetWithText(
+      TextFormField,
+      'Maximum quantity per exhibitor',
+    );
+    final stock = find.widgetWithText(
+      TextFormField,
+      'Maximum quantity available',
+    );
+    await tester.ensureVisible(stock);
+    expect(
+      tester.getTopLeft(stock).dy,
+      greaterThan(tester.getTopLeft(perExhibitor).dy),
+    );
+    final surface = Theme.of(tester.element(stock)).inputDecorationTheme;
+    final fill = surface.fillColor!.computeLuminance();
+    final decoration = tester
+        .widget<TextField>(
+          find.descendant(of: stock, matching: find.byType(TextField)),
+        )
+        .decoration!;
+    for (final style in [
+      decoration.labelStyle,
+      decoration.floatingLabelStyle,
+    ]) {
+      final label = style!.color!.computeLuminance();
+      expect((fill + .05) / (label + .05), greaterThanOrEqualTo(4.5));
+    }
+    await tester.enterText(stock, '-2');
+    await tapVisible(tester, find.text('Save'));
+    expect(find.text('Enter a nonnegative whole number.'), findsOneWidget);
+    expect(saved, isNull);
+    await tester.ensureVisible(stock);
+    await tester.enterText(stock, '15');
+    await tapVisible(tester, find.text('Save'));
+    expect(saved?['max_available_quantity'], 15);
+  });
+
+  testWidgets('exhibitors see remaining stock and cannot add sold-out items', (
+    tester,
+  ) async {
+    pageFixture = true;
+    availableStock = 1;
+    HouseholdSession.selection.value = 'owner';
+    await size(tester, 390);
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: const ShowAddonsScreen(
+          showId: 'show',
+          showName: 'Test Show',
+          cartId: 'cart',
+          exhibitorId: 'ex1',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('1 remaining'), findsOneWidget);
+    final add = find.widgetWithText(FilledButton, 'Add to Cart');
+    await tapVisible(tester, add);
+    final dialog = find.byType(AlertDialog);
+    await tester.enterText(find.widgetWithText(TextFormField, 'Quantity'), '2');
+    await tapVisible(tester, find.descendant(of: dialog, matching: add));
+    expect(find.text('Enter a quantity of 1.'), findsOneWidget);
+    expect(registration, isNull);
+    await tapVisible(tester, find.text('Cancel'));
+    availableStock = 0;
+    await tapVisible(tester, find.byTooltip('Reload contests and add-ons'));
+    expect(find.text('Sold out'), findsOneWidget);
+    expect(tester.widget<FilledButton>(add).onPressed, isNull);
+  });
 
   testWidgets(
     'add-on deletion confirms, cancels, and refreshes after success',

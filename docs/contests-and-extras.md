@@ -80,10 +80,12 @@ purchase history; cart drafts and private application answers are excluded.
 These reports need no additional database or worker deployment.
 
 Show Add-Ons offers suggested names for extra coops, parking passes, banquet
-tickets, and tour tickets, along with arbitrary custom names, descriptions,
-prices, and a maximum quantity per exhibitor across the full show. These items
-are purchases; they do not automatically allocate physical coop numbers, parking
-spaces, or reserved seats.
+tickets, and tour tickets, along with custom names, descriptions, prices, and a
+maximum quantity per exhibitor. Set an optional **Maximum quantity available**
+directly below the per-exhibitor limit. Submitted orders and active checkouts
+count toward the show-wide stock. Exhibitors see the remaining quantity or
+**Sold out**. Physical coop numbers, parking spaces, and reserved seats are
+assigned separately.
 
 The exhibitor’s optional **Contests & Add-Ons** step follows adding animal entries
 and precedes the cart. Enter Show also provides a shortcut for people registering

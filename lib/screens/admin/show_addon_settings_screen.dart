@@ -260,7 +260,17 @@ class _ShowAddonSettingsScreenState extends State<ShowAddonSettingsScreen> {
                           ),
                           title: Text(item.name),
                           subtitle: Text(
-                            '${item.priceCents == 0 ? 'Free' : addonMoney(item.priceCents, _currency)} • ${item.enabled ? 'Available when enabled' : 'Hidden'}${item.requiresAnimalEntry ? ' • Animal entry required' : ''}',
+                            [
+                              item.priceCents == 0
+                                  ? 'Free'
+                                  : addonMoney(item.priceCents, _currency),
+                              if (item.inventoryLabel case final label?) label,
+                              if (!item.enabled) 'Hidden',
+                              if (item.enabled && item.inventoryLabel == null)
+                                'Available when enabled',
+                              if (item.requiresAnimalEntry)
+                                'Animal entry required',
+                            ].join(' • '),
                           ),
                           trailing: PopupMenuButton<String>(
                             tooltip: _contest
@@ -332,6 +342,9 @@ class _ShowAddonEditorScreenState extends State<ShowAddonEditorScreen> {
   );
   late final _limit = TextEditingController(
     text: widget.item.maxPerExhibitor.toString(),
+  );
+  late final _inventoryLimit = TextEditingController(
+    text: widget.item.maxAvailableQuantity?.toString() ?? '',
   );
   late List<String> _divisions = List.of(widget.item.divisions);
   bool _saving = false;
@@ -419,6 +432,7 @@ class _ShowAddonEditorScreenState extends State<ShowAddonEditorScreen> {
     _description.dispose();
     _price.dispose();
     _limit.dispose();
+    _inventoryLimit.dispose();
     super.dispose();
   }
 
@@ -579,6 +593,9 @@ class _ShowAddonEditorScreenState extends State<ShowAddonEditorScreen> {
     item.description = _description.text;
     item.priceCents = addonPriceCents(_price.text)!;
     item.maxPerExhibitor = int.parse(_limit.text);
+    if (!item.isContest) {
+      item.maxAvailableQuantity = int.tryParse(_inventoryLimit.text.trim());
+    }
     item.divisions = item.isContest ? _divisionNames() : [];
     final configError = item.contest.validate(item.divisions);
     if (item.isContest && configError != null) {
@@ -816,6 +833,33 @@ class _ShowAddonEditorScreenState extends State<ShowAddonEditorScreen> {
                       final n = int.tryParse(v ?? '');
                       return n == null || n < 1 || n > 999
                           ? 'Enter a number from 1 to 999.'
+                          : null;
+                    },
+                  ),
+                ],
+                if (!item.isContest) ...[
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: _inventoryLimit,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Maximum quantity available',
+                      labelStyle: TextStyle(color: AppColors.muted),
+                      floatingLabelStyle: TextStyle(
+                        color: AppColors.secondaryButton,
+                      ),
+                      helperText:
+                          'Total for the show. Leave blank for unlimited stock.',
+                      helperMaxLines: 2,
+                    ),
+                    validator: (value) {
+                      final text = (value ?? '').trim();
+                      if (text.isEmpty) return null;
+                      final quantity = int.tryParse(text, radix: 10);
+                      return quantity == null ||
+                              quantity < 0 ||
+                              quantity > 2147483647
+                          ? 'Enter a nonnegative whole number.'
                           : null;
                     },
                   ),
