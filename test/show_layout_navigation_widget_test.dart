@@ -109,6 +109,10 @@ void main() {
   var failShowUpdate = false;
   var mixedNationalSections = false;
   var creatingNationalShow = false;
+  const feeSetupCreatedAt = '2026-01-01T00:00:00Z';
+  final feeSetupRows = <Map<String, dynamic>>[];
+  final feeSetupPayment = <String, dynamic>{};
+  Map<String, dynamic>? feeSetupCheckout;
   const pastShows = [
     {
       'show_id': 'spring-2025',
@@ -396,10 +400,20 @@ void main() {
               'club_earned_cents': null,
             },
           ],
-          'get_show_checkout_options' => {
-            'payment_timing_mode': 'pay_at_show_only',
-            'allow_at_show': true,
-          },
+          'get_show_checkout_options' =>
+            feeSetupCheckout ??
+                {
+                  'payment_timing_mode': 'pay_at_show_only',
+                  'allow_at_show': true,
+                },
+          'show_sections' when query['select'] == 'id,created_at' => [
+            {'id': 'section-A', 'created_at': feeSetupCreatedAt},
+            {'id': 'section-B', 'created_at': feeSetupCreatedAt},
+          ],
+          'show_section_fee_settings' => feeSetupRows,
+          'show_payment_settings' => [
+            if (feeSetupPayment.isNotEmpty) feeSetupPayment,
+          ],
           'entries' when query['exhibitor_user_id'] == 'eq.$superAdmin' => [
             for (final letter in ['A', 'B', 'C'])
               {
@@ -1569,6 +1583,120 @@ void main() {
       'national_show_section_id': 'created-open-A',
       'national_show_section_ids': ['created-open-A', 'created-youth-A'],
     });
+    expect(tester.takeException(), isNull);
+    await _close(tester);
+  });
+
+  testWidgets('Fees status follows saved prices and online readiness', (
+    tester,
+  ) async {
+    addTearDown(() {
+      feeSetupRows.clear();
+      feeSetupPayment.clear();
+      feeSetupCheckout = null;
+    });
+    feeSetupRows.addAll([
+      {
+        'section_id': 'section-A',
+        'fee_per_entry': 4,
+        'fur_fee': 0,
+        'updated_at': feeSetupCreatedAt,
+      },
+      {
+        'section_id': 'section-B',
+        'fee_per_entry': 0,
+        'fur_fee': 0,
+        'updated_at': feeSetupCreatedAt,
+      },
+    ]);
+    await _signIn(superAdmin);
+    await _open(
+      tester,
+      const EditShowSettingsScreen(
+        showId: showId,
+        restore: RefreshLocation(
+          RefreshPage.showSettings,
+          showId: showId,
+          section: 'finances',
+        ),
+      ),
+      phase: ShowLayoutRollout.launched,
+    );
+
+    final fees = find.widgetWithText(ListTile, 'Fees & Payment Setup');
+    final complete = find.descendant(
+      of: fees,
+      matching: find.text('Setup complete'),
+    );
+
+    Future<void> refreshAfterDialog(VoidCallback update) async {
+      await tester.ensureVisible(fees);
+      await tester.tap(fees);
+      await _render(tester);
+      expect(find.text('Show Fees & Payments — $showName'), findsOneWidget);
+      update();
+      await tester.tap(find.byTooltip('Close show fees and payments'));
+      await _render(tester);
+    }
+
+    expect(
+      find.text('Save entry prices for each enabled section.'),
+      findsOneWidget,
+    );
+    expect(complete, findsNothing);
+
+    await refreshAfterDialog(() {
+      // The club saved an intentionally free Youth section.
+      feeSetupRows.last['updated_at'] = '2026-01-02T00:00:00Z';
+    });
+    expect(find.text('Save how exhibitors will pay.'), findsOneWidget);
+    expect(complete, findsNothing);
+
+    await refreshAfterDialog(() {
+      feeSetupPayment.addAll({
+        'payment_mode': 'pay_day_of_show',
+        'updated_by': superAdmin,
+      });
+    });
+    expect(complete, findsOneWidget);
+    final check = find.descendant(
+      of: fees,
+      matching: find.byIcon(Icons.check_circle),
+    );
+    expect(check, findsOneWidget);
+    expect(IconTheme.of(tester.element(check)).color, AppColors.success);
+    final completionStyle = tester.widget<Text>(complete).style!;
+    expect(
+      (AppColors.surface.computeLuminance() + .05) /
+          (completionStyle.color!.computeLuminance() + .05),
+      greaterThanOrEqualTo(4.5),
+    );
+
+    Map<String, dynamic> onlineCheckout({required bool ready}) => {
+      'payment_timing_mode': 'online_or_at_show',
+      'allow_online': true,
+      'allow_at_show': true,
+      'default_online_provider': 'square',
+      'providers': [
+        {'provider': 'square', 'enabled': true, 'ready': ready},
+        {'provider': 'stripe', 'enabled': true, 'ready': true},
+      ],
+    };
+
+    await refreshAfterDialog(() {
+      feeSetupPayment['payment_mode'] = 'online_or_day_of_show';
+      feeSetupCheckout = onlineCheckout(ready: false);
+    });
+    expect(
+      find.text('Set up the default online payment processor.'),
+      findsOneWidget,
+    );
+    expect(complete, findsNothing);
+
+    await refreshAfterDialog(
+      () => feeSetupCheckout = onlineCheckout(ready: true),
+    );
+    expect(complete, findsOneWidget);
     expect(tester.takeException(), isNull);
     await _close(tester);
   });

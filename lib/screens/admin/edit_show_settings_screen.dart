@@ -18,6 +18,7 @@ import '../../services/club_service.dart';
 import '../../services/app_session.dart';
 import '../../services/show_comparison_service.dart';
 import '../../services/show_finances_service.dart';
+import '../../services/show_fees_setup_service.dart';
 import 'show_breed_settings_screen.dart';
 import 'show_sanctions_dialog.dart';
 import 'show_fees_dialog.dart';
@@ -168,6 +169,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
   Future<ShowOverviewEntryData>? _overviewEntries;
   Future<List<Map<String, dynamic>>>? _financeSummary;
   Future<ShowComparison>? _showHistory;
+  Future<ShowFeesSetupStatus>? _feesSetup;
   Future<void> _loadStaffPins() async {
     setState(() => _loadingPins = true);
 
@@ -721,6 +723,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       _loading = true;
       _msg = null;
       _savedSetup = null;
+      _feesSetup = null;
       _resetOverviewData();
     });
 
@@ -833,6 +836,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       if (!mounted) return;
       setState(() {
         _msg = 'Stripe status refreshed.';
+        _feesSetup = null;
       });
     } catch (e) {
       if (!mounted) return;
@@ -1035,15 +1039,21 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       showId: widget.showId,
       showName: _effectiveShowName(),
     );
-    if (saved && mounted) _refreshOverview();
+    if (saved && mounted) {
+      setState(() {
+        _feesSetup = null;
+        _resetOverviewData();
+      });
+    }
   }
 
-  void _openFees() {
-    ShowFeesDialog.open(
+  Future<void> _openFees() async {
+    await ShowFeesDialog.open(
       context,
       showId: widget.showId,
       showName: _effectiveShowName(),
     );
+    if (mounted) setState(() => _feesSetup = null);
   }
 
   void _openPaybacks() {
@@ -1837,12 +1847,26 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       subtitle: 'Add or edit ARBA and breed/club sanction numbers',
       onTap: _saving ? null : _openSanctions,
     ),
-    _ShowTool.fees: _buildSettingsActionTile(
-      icon: Icons.attach_money,
-      title: updated ? 'Fees & Payment Setup' : 'Show Fees & Payments',
-      subtitle:
-          'Per-animal fees, discounts, day-of-show, and online payment setup',
-      onTap: _saving ? null : _openFees,
+    _ShowTool.fees: Builder(
+      builder: (context) => FutureBuilder<ShowFeesSetupStatus>(
+        future: _feesSetup ??= ShowFeesSetupService.load(widget.showId),
+        builder: (context, snapshot) {
+          final status = snapshot.connectionState == ConnectionState.done
+              ? snapshot.data
+              : null;
+          return _buildSettingsActionTile(
+            icon: Icons.attach_money,
+            title: updated ? 'Fees & Payment Setup' : 'Show Fees & Payments',
+            subtitle:
+                status?.label ??
+                (snapshot.hasError
+                    ? 'Unable to check setup.'
+                    : 'Checking setup…'),
+            onTap: _saving ? null : _openFees,
+            complete: status == ShowFeesSetupStatus.complete,
+          );
+        },
+      ),
     ),
     _ShowTool.waves: _buildSettingsActionTile(
       icon: Icons.schedule,
@@ -1975,22 +1999,36 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     required String title,
     required String subtitle,
     required VoidCallback? onTap,
+    bool complete = false,
   }) {
+    final leadingIcon = complete ? Icons.check_circle : icon;
+    final subtitleText = Text(
+      subtitle,
+      style: complete
+          ? const TextStyle(
+              color: AppColors.success,
+              fontWeight: FontWeight.w700,
+            )
+          : null,
+    );
     if (!widget.demoMode && ShowLayoutScope.isUpdated(context)) {
       return RMCard(
         padding: EdgeInsets.zero,
         child: ListTile(
           enabled: onTap != null,
           onTap: onTap,
-          leading: ShowNavigationIcon(
-            icon: icon,
-            accent: _workspaceArea.accent,
+          leading: IconTheme.merge(
+            data: IconThemeData(color: complete ? AppColors.success : null),
+            child: ShowNavigationIcon(
+              icon: leadingIcon,
+              accent: complete ? AppColors.successBg : _workspaceArea.accent,
+            ),
           ),
           title: Text(
             title,
             style: const TextStyle(fontWeight: FontWeight.w700),
           ),
-          subtitle: Text(subtitle),
+          subtitle: subtitleText,
           trailing: const Icon(Icons.chevron_right),
         ),
       );
@@ -2003,9 +2041,9 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
         border: Border.all(color: Colors.black.withValues(alpha: .05)),
       ),
       child: ListTile(
-        leading: Icon(icon),
+        leading: Icon(leadingIcon, color: complete ? AppColors.success : null),
         title: Text(title),
-        subtitle: Text(subtitle),
+        subtitle: subtitleText,
         trailing: const Icon(Icons.chevron_right),
         onTap: onTap,
       ),
