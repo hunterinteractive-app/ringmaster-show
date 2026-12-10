@@ -16,6 +16,7 @@ enum ContestTemplate {
   teamQuizbowl,
   educational,
   artCraft,
+  woolSkeinGarment,
   photography,
   creativeWriting,
   illustratedTalk,
@@ -39,6 +40,7 @@ enum ContestTemplate {
     teamQuizbowl => 'Team Quizbowl',
     educational => 'Educational Exhibit',
     artCraft => 'Art / Craft',
+    woolSkeinGarment => 'Wool, Skein & Garment',
     photography => 'Photography',
     creativeWriting => 'Creative Writing',
     illustratedTalk => 'Illustrated Talk',
@@ -52,6 +54,7 @@ enum ContestTemplate {
     teamJudging || teamBreedId || teamQuizbowl => 'Teams',
     educational ||
     artCraft ||
+    woolSkeinGarment ||
     photography ||
     creativeWriting ||
     illustratedTalk ||
@@ -75,6 +78,8 @@ enum ContestTemplate {
   };
 
   ShowAddon createDraft() {
+    if (this == woolSkeinGarment) return _woolSkeinGarmentDraft();
+
     final team = group == 'Teams';
     final project = group == 'Projects';
     final application = group == 'Applications';
@@ -207,4 +212,78 @@ enum ContestTemplate {
             ],
     );
   }
+
+  ShowAddon _woolSkeinGarmentDraft() => ShowAddon(
+    kind: 'contest',
+    name: title,
+    description:
+        'Register each item in its judging class. Open and Youth compete together. Bring a separate comment card for each item.',
+    maxPerExhibitor: 999,
+    contestSettings: ContestSettings({
+      'group': group,
+      'entry_type': 'project',
+      'report_format': 'narbc_wsg',
+      'places': 10,
+      'categories': [
+        for (final (code, breed) in const [
+          ('A', 'English'),
+          ('B', 'French'),
+          ('C', 'Giant'),
+          ('D', 'Satin'),
+        ]) ...[
+          'Wool ${code}1 · $breed spinner’s sample',
+          'Wool ${code}2 · $breed whole fleece',
+        ],
+        for (final (code, fiber) in const [
+          ('A', '100% Angora, natural'),
+          ('B', '100% Angora, dyed'),
+          ('C', 'Carded Angora blend'),
+          ('D', 'Angora plied with other fiber'),
+        ]) ...[
+          'Skein ${code}1 · $fiber, fine (1–2 ply)',
+          'Skein ${code}2 · $fiber, medium/bulky (2–3 ply)',
+          'Skein ${code}3 · $fiber, novelty or other ply',
+        ],
+        'Skein E · Novice spinner',
+        'Garment A1 · Large wearable, 100% Angora',
+        'Garment A2 · Large wearable, Angora blend',
+        'Garment B1 · Small wearable, 100% Angora',
+        'Garment B2 · Small wearable, Angora blend',
+        'Garment C · Baby or children’s item',
+        'Garment D1 · Cottage, entrant-raised Angora',
+        'Garment D2 · Cottage, other Angora source',
+        'Garment E1 · Handwoven large wearable',
+        'Garment E2 · Handwoven small wearable',
+        'Garment F1 · Felted large wearable',
+        'Garment F2 · Felted small wearable',
+        'Garment G · Novelty',
+        'Processed Fiber A · Blended batt',
+        'Processed Fiber B · Textured batt',
+        'Processed Fiber C · Art batt',
+        'Processed Fiber D · Color scheme batt with inspiration photo',
+      ],
+      'awards': [
+        for (final name in [
+          'Best Wool',
+          'Best Skein',
+          'Best Garment',
+          'Best in Show',
+          'Judge’s Choice',
+        ])
+          {'name': name, 'recipients': 1, 'scope': 'contest'},
+      ],
+    }),
+    fields: [
+      ContestField(label: 'Fiber content and percentages'),
+      ContestField(label: 'Weight (oz)', type: 'number'),
+      ContestField(
+        label: 'Fiber preparation or spinning notes',
+        type: 'long_text',
+      ),
+      ContestField(
+        label: 'Pattern credit or construction notes',
+        type: 'long_text',
+      ),
+    ],
+  );
 }

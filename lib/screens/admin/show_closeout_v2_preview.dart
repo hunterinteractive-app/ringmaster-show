@@ -12,6 +12,7 @@ import 'closeout/data/loaders/breed_judged_totals_report_loader.dart';
 import 'closeout/pdf/builders/breed_judged_totals_report_pdf.dart';
 import 'closeout/widgets/manual_report_delivery_panel.dart';
 import '../../services/show_addon_report_service.dart';
+import '../../services/wsg_host_report_service.dart';
 import '../../widgets/show_addon_report_downloads.dart';
 import 'closeout/models/report_recipient.dart';
 import 'closeout/data/report_data_reader.dart';
@@ -2908,6 +2909,22 @@ class _PublishResultsPanelState extends State<_PublishResultsPanel> {
   Future<void> _sendReports({required bool clubs}) async {
     await _loadArtifacts();
     if (!mounted || _error != null) return;
+    final wsgService = WsgHostReportService();
+    List<WsgHostReport> wsgReports = const [];
+    var wsgLookupFailed = false;
+    if (clubs && _scopeId == 'all' && !AppSession.supportReadOnly) {
+      try {
+        wsgReports = (await wsgService.reports(
+          widget.showId,
+        )).where((report) => report.readyToSend).toList();
+      } catch (error) {
+        // Club reports are also available to staff without contest access.
+        wsgLookupFailed =
+            error is! PostgrestException ||
+            !const {'42501', 'PGRST202'}.contains(error.code);
+      }
+      if (!mounted) return;
+    }
     if (!clubs &&
         _artifacts.any(
           (a) =>
@@ -2946,11 +2963,13 @@ class _PublishResultsPanelState extends State<_PublishResultsPanel> {
                         artifact.reportName == 'legs'),
         )
         .toList();
-    if (eligible.isEmpty) {
+    if (eligible.isEmpty && wsgReports.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'No generated ${clubs ? 'club' : 'exhibitor'} reports are ready to send.',
+            wsgLookupFailed
+                ? 'Unable to check whether NARBC host reports are ready. Try again.'
+                : 'No generated ${clubs ? 'club' : 'exhibitor'} reports are ready to send.',
           ),
         ),
       );
@@ -2958,11 +2977,21 @@ class _PublishResultsPanelState extends State<_PublishResultsPanel> {
     }
     final groups = _deliveryGroups(eligible, clubs: clubs);
     final recipientCount = groups.length;
+    final wsgDescription = wsgLookupFailed
+        ? '\n\nNARBC host report status is unavailable. This send includes the club report packages.'
+        : wsgReports.isEmpty
+        ? ''
+        : '\n\nNARBC host reports will also be emailed for '
+              '${wsgReports.map((report) => '${report.name} (${report.recipient})').join(', ')}.';
+    final clubDescription = recipientCount == 0
+        ? 'Only the configured NARBC host reports are ready.'
+        : 'This will send one email to each of $recipientCount club '
+              '${recipientCount == 1 ? 'recipient' : 'recipients'} with that club’s generated report package.';
     final confirmation = await showReportEmailConfirmation(
       context,
       title: 'Send ${clubs ? 'Club' : 'Exhibitor'} Reports?',
       description: clubs
-          ? 'This will send one email to each of $recipientCount club ${recipientCount == 1 ? 'recipient' : 'recipients'}. Each email includes that club\'s generated report package.'
+          ? '$clubDescription$wsgDescription'
           : 'This will send one email to each of $recipientCount exhibitor ${recipientCount == 1 ? 'recipient' : 'recipients'}, including their generated reports.',
       sendLabel: 'Send Reports',
       initialMessage: additionalMessage,
@@ -2972,7 +3001,7 @@ class _PublishResultsPanelState extends State<_PublishResultsPanel> {
     setState(() => _sending = true);
     _activeDeliveryProgress.value = _ActiveDeliveryProgress(
       recipientType: clubs ? 'club' : 'exhibitor',
-      totalBatches: groups.length,
+      totalBatches: groups.length + wsgReports.length,
       completedBatches: 0,
     );
     try {
@@ -2981,6 +3010,8 @@ class _PublishResultsPanelState extends State<_PublishResultsPanel> {
       var skipped = 0;
       var attempted = 0;
       final failedRecipients = <String>[];
+      var wsgSent = 0;
+      var wsgFailed = 0;
       for (final entry in groups.entries) {
         final recipient = _recipientEmail(entry.value.first, clubs: clubs);
         if (recipient == null) continue;
@@ -3023,8 +3054,24 @@ class _PublishResultsPanelState extends State<_PublishResultsPanel> {
         }
         _activeDeliveryProgress.value = _ActiveDeliveryProgress(
           recipientType: clubs ? 'club' : 'exhibitor',
-          totalBatches: groups.length,
+          totalBatches: groups.length + wsgReports.length,
           completedBatches: attempted,
+        );
+      }
+      for (final report in wsgReports) {
+        try {
+          if (await wsgService.sendWithClubReports(widget.showId, report)) {
+            wsgSent++;
+          } else {
+            skipped++;
+          }
+        } catch (_) {
+          wsgFailed++;
+        }
+        _activeDeliveryProgress.value = _ActiveDeliveryProgress(
+          recipientType: 'club',
+          totalBatches: groups.length + wsgReports.length,
+          completedBatches: ++attempted,
         );
       }
       // Record the delivery attempt as soon as at least one batch was handed
@@ -3042,9 +3089,13 @@ class _PublishResultsPanelState extends State<_PublishResultsPanel> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            failedRecipients.isEmpty
-                ? '$successful $recipientLabel email batch${successful == 1 ? '' : 'es'} sent; $skipped skipped.'
-                : '$successful $recipientLabel email batch${successful == 1 ? '' : 'es'} sent; $skipped skipped; ${failedRecipients.length} failed. Review Report Delivery History.',
+            (failedRecipients.isEmpty
+                    ? '$successful $recipientLabel email batch${successful == 1 ? '' : 'es'} sent; $skipped skipped.'
+                    : '$successful $recipientLabel email batch${successful == 1 ? '' : 'es'} sent; $skipped skipped; ${failedRecipients.length} failed. Review Report Delivery History.') +
+                (wsgSent > 0 ? ' $wsgSent NARBC host report(s) sent.' : '') +
+                (wsgFailed > 0
+                    ? ' $wsgFailed WSG report(s) could not be sent. Review Manage Contests.'
+                    : ''),
           ),
         ),
       );

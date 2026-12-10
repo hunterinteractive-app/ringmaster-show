@@ -361,6 +361,43 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Wool, Skein & Garment saves its project classes at phone width',
+    (tester) async {
+      await size(tester, 390);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: ShowAddonEditorScreen(
+            showId: 'show',
+            currency: 'usd',
+            item: ShowAddon(kind: 'contest'),
+            service: ShowAddonService(),
+          ),
+        ),
+      );
+      await tapVisible(tester, find.widgetWithText(ChoiceChip, 'Projects'));
+      await tapVisible(
+        tester,
+        find.widgetWithText(ActionChip, 'Wool, Skein & Garment'),
+      );
+      expect(saved, isNull);
+      await tapVisible(tester, find.text('Save'));
+      final contest = ContestSettings(
+        Map<String, dynamic>.from(saved!['contest_config'] as Map),
+      );
+      expect(saved?['name'], 'Wool, Skein & Garment');
+      expect(saved?['max_per_exhibitor'], greaterThan(1));
+      expect(saved?['requires_animal_entry'], isFalse);
+      expect(saved?['divisions'], isEmpty);
+      expect(contest.isProject, isTrue);
+      expect(contest.categories, hasLength(37));
+      expect(contest.number('places'), 10);
+      expect(contest.awards, hasLength(5));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('category/session capacity saves and validates at phone width', (
     tester,
   ) async {

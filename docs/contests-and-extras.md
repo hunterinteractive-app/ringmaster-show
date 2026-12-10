@@ -12,13 +12,29 @@ requirement applies to the same exhibitor in the same full show, including an
 animal being checked out in the current cart. Scratched or removed animals do
 not qualify. It is checked again when checkout starts.
 
-Contest Setup offers 21 editable templates, grouped as Individual, Teams,
+Contest Setup offers 22 editable templates, grouped as Individual, Teams,
 Projects, and Applications. Royalty is Individual. Secretaries can search templates,
 start with a custom contest, or duplicate an offering. Templates are general
 starting points inspired by Houston, ARBA, ISRBA, and PaSRBA contest types; they
 are not official rulebooks. Names, divisions, questions, age rules, and awards
 remain editable. Applying a template preserves fee, availability, and registration
 dates and does not save or publish anything.
+
+The Wool, Skein & Garment template is under Projects. It includes Wool, Skein,
+Garment, and Processed Fiber classes from the NARBC rules packet. Exhibitors
+register each item separately, and Open and Youth compete together by default.
+Staff can record up to ten placings per class and assign the overall awards in
+Manage Contests. Select the WSG contest to track its sanction, adjust the report
+due date, and download the completed official NARBC Host Report. Placings for
+classes that share a line or lack a line on the form appear on a continuation
+page in that PDF. The due date starts at 30 days
+after the show ends. Record delivery there if you send it yourself. Automatic
+delivery uses the WSG contact from the club directory or a contest override
+when staff send club reports for All shows in Step 6 and the contest results
+have been published. Completed reports are archived in the restricted WSG
+folder in Supabase Storage. **Download Sent Copy** retrieves the exact PDF
+attached to the automatic email. NARBC provides the comment cards, host report
+form, and sweepstakes rules. [NARBC contest resources](https://nationalangorarabbitbreeders.com/WSG-main.php)
 
 Optional configuration includes individual/team/project format; per-exhibitor and
 category entry limits; overall/session capacities; divisions and age ranges using

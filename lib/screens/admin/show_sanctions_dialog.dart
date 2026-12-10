@@ -547,11 +547,12 @@ class _ShowSanctionsDialogState extends State<_ShowSanctionsDialog> {
     if (!_isExhibitorView) {
       final contactsRes = await supabase
           .from('breed_club_contacts')
-          .select('id,breed_club_id,email,is_primary,is_active')
+          .select('id,breed_club_id,email,is_primary,is_active,contact_role')
           .eq('is_active', true)
           .order('is_primary', ascending: false);
 
       for (final c in (contactsRes as List).cast<Map<String, dynamic>>()) {
+        if (c['contact_role'] == 'WSG Sweepstakes') continue;
         final clubId = (c['breed_club_id'] ?? '').toString().trim();
         final email = (c['email'] ?? '').toString().trim();
         if (clubId.isEmpty || email.isEmpty) continue;

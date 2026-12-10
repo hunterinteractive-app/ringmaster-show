@@ -8,6 +8,7 @@ import '../services/contest_report_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/ringmaster_page_shell.dart';
 import '../widgets/contests/contest_result_dialog.dart';
+import '../widgets/contests/wsg_host_report_panel.dart';
 
 class ShowAddonRegistrationsScreen extends StatefulWidget {
   const ShowAddonRegistrationsScreen({
@@ -569,6 +570,15 @@ class _ShowAddonRegistrationsScreenState
                       if (_tab == 'Results')
                         const Text(
                           'Record the judges’ decisions here. Draft results stay private until published. Every accepted entry needs a recorded status before publishing.',
+                        ),
+                      if (_offering?['contest_config']?['report_format'] ==
+                          'narbc_wsg')
+                        WsgHostReportPanel(
+                          key: ValueKey(
+                            '$_contest:${_offering?['results_published_at']}',
+                          ),
+                          showId: widget.showId!,
+                          offeringId: _contest!,
                         ),
                     ],
                     TextField(

@@ -29,6 +29,35 @@ void main() {
       }
     },
   );
+  test(
+    'wool, skein and garment can be placed by class with overall awards',
+    () {
+      final draft = ContestTemplate.woolSkeinGarment.createDraft();
+      final classes = draft.contest.categories;
+      expect(draft.contest.isProject, isTrue);
+      expect(draft.requiresAnimalEntry, isFalse);
+      expect(draft.divisions, isEmpty);
+      expect(draft.contest.number('places'), 10);
+      expect(draft.contest.number('category_limit'), 0);
+      expect(classes.where((name) => name.startsWith('Wool ')), hasLength(8));
+      expect(classes.where((name) => name.startsWith('Skein ')), hasLength(13));
+      expect(
+        classes.where((name) => name.startsWith('Garment ')),
+        hasLength(12),
+      );
+      expect(
+        classes.where((name) => name.startsWith('Processed Fiber ')),
+        hasLength(4),
+      );
+      expect(draft.contest.awards.map((award) => award['name']), [
+        'Best Wool',
+        'Best Skein',
+        'Best Garment',
+        'Best in Show',
+        'Judge’s Choice',
+      ]);
+    },
+  );
   test('category/session capacity requires categories and sessions', () {
     expect(ContestSettings().validate([]), isNull);
     for (final invalid in [-1, 1.5, '20', 100001]) {
