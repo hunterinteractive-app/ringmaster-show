@@ -11,3 +11,11 @@ export async function testTemplate(): Promise<Uint8Array> {
   }
   return pdf.save();
 }
+
+export async function testCommentCardTemplate(): Promise<Uint8Array> {
+  const pdf = await PDFDocument.create();
+  for (const side of ["Front", "Back"]) {
+    pdf.addPage([792, 612]).drawText(side, { x: 72, y: 550, size: 12 });
+  }
+  return pdf.save();
+}

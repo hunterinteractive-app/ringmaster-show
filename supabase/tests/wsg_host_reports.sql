@@ -117,7 +117,9 @@ select ok(not has_function_privilege('authenticated',
   'public.claim_wsg_host_delivery(uuid,uuid,text,timestamptz)', 'EXECUTE'), 'delivery claim is restricted to the server');
 select save_contest_registration(pg_temp.wsg_id('cart'), pg_temp.wsg_id('contest'),
   pg_temp.wsg_id('exhibitor'), 1, '{}', p_selection_id => pg_temp.wsg_id(key),
-  p_registration_data => jsonb_build_object('category','Wool A1', 'project_title', key))
+  p_registration_data => jsonb_build_object('category','Wool A1', 'project_title', key)
+    || case when key = 'absent' then '{}'::jsonb
+       else jsonb_build_object('wsg_display_allowed', key = 'tenth') end)
 from wsg_fixture where key in ('tenth','absent','dq');
 select commit_free_addon_cart(pg_temp.wsg_id('cart'));
 
@@ -126,6 +128,14 @@ select update_contest_registration(pg_temp.wsg_id('tenth'),
   '{"result":{"status":"recorded","place":10,"awards":["Best Wool"]}}');
 select update_contest_registration(pg_temp.wsg_id('absent'), '{"result":{"status":"absent"}}');
 select update_contest_registration(pg_temp.wsg_id('dq'), '{"result":{"status":"disqualified"}}');
+select is((select count(*) from jsonb_array_elements(
+  public.get_show_addon_registrations(pg_temp.wsg_id('show'))) entry
+  where entry->'registration_data'->'wsg_display_allowed' = 'true'::jsonb),
+  1::bigint, 'display permission persists only for the opted-in item');
+select is((select count(*) from jsonb_array_elements(
+  public.get_show_addon_registrations(pg_temp.wsg_id('show'))) entry
+  where entry->'registration_data'->'wsg_display_allowed' is null),
+  1::bigint, 'a legacy entry can keep its unrecorded consent');
 select is(jsonb_array_length(public.get_wsg_host_report(pg_temp.wsg_id('contest'))->'entries'),
   2, 'class count includes DQ and excludes absent items');
 select is((select entry->>'place' from jsonb_array_elements(
@@ -180,6 +190,35 @@ select is(public.get_wsg_host_reports(pg_temp.wsg_id('show'))->0->>'sent_copy_av
 select is(public.get_wsg_host_report(pg_temp.wsg_id('contest'))->>'sent_archive_path',
   'wsg-host-reports/' || pg_temp.wsg_id('show') || '/' || pg_temp.wsg_id('contest') || '/fixture.pdf',
   'staff can retrieve the stored sent report through the authorized endpoint');
+
+select is(jsonb_array_length(public.get_wsg_item_returns(pg_temp.wsg_id('contest'))),
+  2, 'returns include disqualified and exclude absent items');
+select throws_ok($$select public.sign_wsg_item_return(pg_temp.wsg_id('contest'),
+  pg_temp.wsg_id('exhibitor'), array[pg_temp.wsg_id('tenth')], 'Fiber Artist')$$,
+  'P0001', 'The items awaiting return changed. Reload the list before signing.',
+  'the signer must see all outstanding items for that exhibitor');
+select throws_ok($$select public.sign_wsg_item_return(pg_temp.wsg_id('contest'),
+  pg_temp.wsg_id('exhibitor'), array[pg_temp.wsg_id('tenth'), pg_temp.wsg_id('dq')], '  ')$$,
+  'P0001', 'Enter the exhibitor’s typed signature.', 'sign-off needs a typed name');
+select lives_ok($$select public.sign_wsg_item_return(pg_temp.wsg_id('contest'),
+  pg_temp.wsg_id('exhibitor'), array[pg_temp.wsg_id('tenth'), pg_temp.wsg_id('dq')], 'Fiber Artist')$$,
+  'staff can record an exhibitor’s signature against published results');
+select lives_ok($$select public.sign_wsg_item_return(pg_temp.wsg_id('contest'),
+  pg_temp.wsg_id('exhibitor'), array[pg_temp.wsg_id('dq'), pg_temp.wsg_id('tenth')], 'Fiber Artist')$$,
+  'an identical retry can safely return success');
+select is((select count(*) from jsonb_array_elements(
+  public.get_wsg_item_returns(pg_temp.wsg_id('contest'))) item
+  where item->>'typed_signature' = 'Fiber Artist' and item->>'signed_at' is not null),
+  2::bigint, 'both items return the persisted signature and date without duplicates');
+select pg_temp.wsg_actor('buyer');
+select throws_ok($$select public.get_wsg_item_returns(pg_temp.wsg_id('contest'))$$,
+  '42501', 'Contest management permission is required.', 'receipt details are private');
+select throws_ok($$select public.sign_wsg_item_return(pg_temp.wsg_id('contest'),
+  pg_temp.wsg_id('exhibitor'), array[pg_temp.wsg_id('tenth'), pg_temp.wsg_id('dq')], 'Fiber Artist')$$,
+  '42501', 'Contest management permission is required.', 'an exhibitor cannot sign through staff RPCs');
 reset role;
+select is((select recorded_by from show_addons_private.wsg_item_return_receipts
+  where offering_id = pg_temp.wsg_id('contest')), pg_temp.wsg_id('owner'),
+  'the receipt ties the signature to the staff account');
 select * from finish();
 rollback;

@@ -7,8 +7,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:ringmaster_show/models/contest_template.dart';
 import 'package:ringmaster_show/screens/admin/show_closeout_v2_preview.dart';
 import 'package:ringmaster_show/screens/show_addon_registrations_screen.dart';
+import 'package:ringmaster_show/screens/show_addons_screen.dart';
 import 'package:ringmaster_show/theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -26,6 +28,8 @@ void main() {
   };
   Map<String, dynamic>? saved;
   Map<String, dynamic>? sent;
+  Map<String, dynamic>? signed;
+  String? printOffering;
 
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
@@ -59,6 +63,24 @@ void main() {
             };
           case 'get_wsg_host_reports':
             payload = [tracking];
+          case 'get_wsg_item_returns':
+            payload = [
+              for (final (id, title) in [
+                ('1', 'Blue skein'),
+                ('2', 'White fleece'),
+              ])
+                {
+                  'exhibitor_id': 'exhibitor',
+                  'exhibitor_name': 'Fiber Artist',
+                  'exhibitor_number': '7123',
+                  'selection_id': id,
+                  'project_title': title,
+                  'signed_at': signed == null ? null : '2026-12-10T16:00:00Z',
+                  'typed_signature': signed?['p_signature'],
+                },
+            ];
+          case 'sign_wsg_item_return':
+            signed = jsonDecode(request.body) as Map<String, dynamic>;
           case 'update_wsg_host_report':
             saved = jsonDecode(request.body) as Map<String, dynamic>;
             if (saved!['p_record_sent'] == true) {
@@ -74,7 +96,19 @@ void main() {
               });
             }
           case 'wsg-host-report':
-            sent = jsonDecode(request.body) as Map<String, dynamic>;
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            if (body['action'] == 'comment_cards') {
+              printOffering = body['offering_id'] as String;
+              return http.Response(
+                jsonEncode({
+                  'error': 'There are no accepted WSG entries to print.',
+                }),
+                404,
+                request: request,
+                headers: {'content-type': 'application/json'},
+              );
+            }
+            sent = body;
             payload = {'sent': true};
         }
         return http.Response(
@@ -114,11 +148,29 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.text('Print Comment Cards'), findsNothing);
     await tapVisible(
       find.widgetWithText(DropdownButtonFormField<String>, 'Contest'),
     );
     await tapVisible(find.text('Wool, Skein & Garment').last);
     expect(find.text('NARBC Host Report'), findsOneWidget);
+    final print = find.widgetWithText(OutlinedButton, 'Print Comment Cards');
+    final printContext = tester.element(print);
+    final card = printContext.findAncestorWidgetOfExactType<Card>()!;
+    final foreground = OutlinedButtonTheme.of(
+      printContext,
+    ).style!.foregroundColor!.resolve({})!;
+    expect(
+      (card.color!.computeLuminance() + .05) /
+          (foreground.computeLuminance() + .05),
+      greaterThanOrEqualTo(4.5),
+    );
+    await tapVisible(print);
+    expect(printOffering, 'wsg');
+    expect(
+      find.text('There are no accepted WSG entries to print.'),
+      findsOneWidget,
+    );
     expect(find.text('Due Jan 1, 2027'), findsOneWidget);
     expect(find.text('Club directory: directory@example.test'), findsOneWidget);
     expect(find.text('Download Sent Copy'), findsNothing);
@@ -179,7 +231,90 @@ void main() {
     );
     expect(saved, containsPair('p_record_sent', true));
     expect(find.textContaining('Sent Dec 5, 2026'), findsOneWidget);
+
+    await tapVisible(find.text('Item Returns'));
+    await tapVisible(find.text('Sign for Items'));
+    expect(find.text('Blue skein'), findsOneWidget);
+    expect(find.text('White fleece'), findsOneWidget);
+    expect(find.textContaining('all 2 WSG items'), findsOneWidget);
+    final signingDialog = find.byType(AlertDialog);
+    final signingTheme = Theme.of(tester.element(signingDialog));
+    expect(signingTheme.dialogTheme.backgroundColor, AppColors.surface);
+    expect(signingTheme.dialogTheme.contentTextStyle?.color, AppColors.text);
+    await tapVisible(find.text('Sign and Save'));
+    expect(find.text('Enter your name to sign.'), findsOneWidget);
+    final signature = find.widgetWithText(
+      TextField,
+      'Exhibitor’s typed signature',
+    );
+    await tester.ensureVisible(signature);
+    await tester.enterText(signature, '  Fiber Artist  ');
+    await tapVisible(find.text('Sign and Save'));
+    expect(signed, containsPair('p_offering', 'wsg'));
+    expect(signed, containsPair('p_exhibitor', 'exhibitor'));
+    expect(signed, containsPair('p_selection_ids', ['1', '2']));
+    expect(signed, containsPair('p_signature', 'Fiber Artist'));
+    expect(find.text('2 of 2 items signed for'), findsOneWidget);
+    expect(find.textContaining('Signed by Fiber Artist'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('WSG registration saves the item’s explicit display choice', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 980);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final item = ContestTemplate.woolSkeinGarment.createDraft();
+    AddonEntryValues? result;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                result = await showDialog<AddonEntryValues>(
+                  context: context,
+                  builder: (_) => AddonEntryDialog(
+                    item: item,
+                    currency: 'usd',
+                    existing: {
+                      'registration_data': {
+                        'category': item.contest.categories.first,
+                        'project_title': 'Blue wool',
+                      },
+                    },
+                  ),
+                );
+              },
+              child: const Text('Register'),
+            ),
+          ),
+        ),
+      ),
+    );
+    final consent = find.widgetWithText(
+      CheckboxListTile,
+      'Allow this item to be displayed',
+    );
+    for (final allow in [false, true]) {
+      await tester.tap(find.text('Register'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(consent);
+      expect(tester.widget<CheckboxListTile>(consent).value, isFalse);
+      final theme = Theme.of(tester.element(consent));
+      expect(theme.dialogTheme.backgroundColor, AppColors.surface);
+      if (allow) {
+        await tester.tap(consent);
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.text('Add to Cart'));
+      await tester.pumpAndSettle();
+      expect(result?.registrationData['wsg_display_allowed'], allow);
+    }
   });
 
   testWidgets('Step 6 confirms and includes the opted-in NARBC host report', (

@@ -5,10 +5,13 @@ import '../models/contest_settings.dart';
 import '../services/app_session.dart';
 import '../services/show_addon_service.dart';
 import '../services/contest_report_service.dart';
+import '../services/wsg_host_report_service.dart';
 import '../theme/app_theme.dart';
+import '../services/ringmaster_backend.dart';
 import '../widgets/ringmaster_page_shell.dart';
 import '../widgets/contests/contest_result_dialog.dart';
 import '../widgets/contests/wsg_host_report_panel.dart';
+import '../widgets/contests/wsg_item_returns_dialog.dart';
 
 class ShowAddonRegistrationsScreen extends StatefulWidget {
   const ShowAddonRegistrationsScreen({
@@ -105,6 +108,8 @@ class _ShowAddonRegistrationsScreenState
       .toList();
   Map<String, dynamic>? get _offering =>
       _offerings.where((o) => o['id'] == _contest).firstOrNull;
+  bool get _isWsg =>
+      _offering?['contest_config']?['report_format'] == 'narbc_wsg';
   Future<void> _action(Future<void> Function() action) async {
     setState(() {
       _busy = true;
@@ -375,6 +380,37 @@ class _ShowAddonRegistrationsScreenState
     }
   }
 
+  Future<void> _printWsgCommentCards(String offeringId) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await WsgHostReportService().printCommentCards(offeringId);
+    } on FunctionException catch (error) {
+      final details = error.details;
+      if (mounted) {
+        setState(
+          () => _error = details is Map
+              ? details['error']?.toString() ?? 'Unable to load comment cards.'
+              : 'Unable to load comment cards.',
+        );
+      }
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Unable to print comment cards.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openWsgItemReturns(String offeringId) => showDialog<void>(
+    context: context,
+    builder: (dialogContext) => Theme(
+      data: AppTheme.surfaceDialogTheme(Theme.of(dialogContext)),
+      child: WsgItemReturnsDialog(offeringId: offeringId),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) => RingMasterPageShell(
     useScrollView: true,
@@ -539,6 +575,28 @@ class _ShowAddonRegistrationsScreenState
                               child: Text('Download PDF / CSV'),
                             ),
                           ),
+                          if (_isWsg)
+                            Tooltip(
+                              message:
+                                  'Print two-sided on Letter paper, flipping on the short edge.',
+                              child: OutlinedButton.icon(
+                                onPressed: _busy
+                                    ? null
+                                    : () => _printWsgCommentCards(_contest!),
+                                icon: const Icon(Icons.print_outlined),
+                                label: const Text('Print Comment Cards'),
+                              ),
+                            ),
+                          if (_isWsg)
+                            OutlinedButton.icon(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _openWsgItemReturns(_contest!),
+                              icon: const Icon(
+                                Icons.assignment_turned_in_outlined,
+                              ),
+                              label: const Text('Item Returns'),
+                            ),
                           if (_offering != null && _tab == 'Results')
                             FilledButton(
                               onPressed: _busy || AppSession.supportReadOnly
@@ -571,8 +629,7 @@ class _ShowAddonRegistrationsScreenState
                         const Text(
                           'Record the judges’ decisions here. Draft results stay private until published. Every accepted entry needs a recorded status before publishing.',
                         ),
-                      if (_offering?['contest_config']?['report_format'] ==
-                          'narbc_wsg')
+                      if (_isWsg)
                         WsgHostReportPanel(
                           key: ValueKey(
                             '$_contest:${_offering?['results_published_at']}',
@@ -623,6 +680,9 @@ class _ShowAddonRegistrationsScreenState
     final team = data['team'] as Map?;
     final published = r['results_published_at'] != null;
     final writable = _manage && !_busy && !AppSession.supportReadOnly;
+    final wsg =
+        r['config_snapshot']?['report_format'] == 'narbc_wsg' ||
+        (_isWsg && r['offering_id'] == _contest);
     return Card(
       child: ExpansionTile(
         key: ValueKey('${r['id']}:$_tab'),
@@ -651,6 +711,14 @@ class _ShowAddonRegistrationsScreenState
                     r['checked_in'] == true ? 'Checked in' : 'Not checked in',
                   ),
                 ),
+                if (wsg)
+                  Chip(
+                    label: Text(switch (data['wsg_display_allowed']) {
+                      true => 'Display allowed',
+                      false => 'Display declined',
+                      _ => 'Display permission unrecorded',
+                    }),
+                  ),
                 if (_manage && _tab == 'Check-In')
                   FilledButton.icon(
                     onPressed: writable

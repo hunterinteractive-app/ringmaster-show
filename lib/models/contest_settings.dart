@@ -28,6 +28,7 @@ class ContestSettings {
   bool get needsBirthdate => ageRules.isNotEmpty || flag('collect_birthdate');
   bool get isTeam => entryType == 'team';
   bool get isProject => entryType == 'project';
+  bool get isWsg => data['report_format'] == 'narbc_wsg';
   bool get expandedAnimals =>
       animalSources.isNotEmpty || animalRoles.isNotEmpty;
   Map<String, dynamic> toJson() => jsonDecode(jsonEncode(data));

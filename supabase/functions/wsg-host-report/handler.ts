@@ -6,6 +6,11 @@ import {
   readArchivedWsgReport,
   type WsgSnapshot,
 } from "./archive.ts";
+import {
+  renderWsgCommentCards,
+  wsgCommentCards,
+  type WsgRegistration,
+} from "./comment_cards.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -17,12 +22,12 @@ const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: cors });
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function filename(report: WsgReport) {
+function filename(report: WsgReport, label = "Host Report") {
   const show = report.show_name.replace(/[^a-z0-9 ._-]/gi, "").trim().slice(
     0,
     90,
   );
-  return `${show || "Show"} - NARBC WSG Host Report.pdf`;
+  return `${show || "Show"} - NARBC WSG ${label}.pdf`;
 }
 
 export async function handleWsgHostReport(
@@ -59,14 +64,15 @@ export async function handleWsgHostReport(
   } = body ?? {};
   if (
     !uuid.test(offeringId ?? "") ||
-    !["download", "download_sent", "send_with_club_reports"].includes(action)
+    !["download", "download_sent", "comment_cards", "send_with_club_reports"]
+      .includes(action)
   ) {
     return json({ error: "Choose a valid WSG contest and action." }, 400);
   }
-  const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-  if (action === "download" || action === "download_sent") {
+  if (
+    action === "download" || action === "download_sent" ||
+    action === "comment_cards"
+  ) {
     const { data, error } = await caller.rpc("get_wsg_host_report", {
       p_offering: offeringId,
     });
@@ -80,6 +86,35 @@ export async function handleWsgHostReport(
       const { sent_archive_path: sentPath, ...report } = data as WsgSnapshot & {
         sent_archive_path: string | null;
       };
+      if (action === "comment_cards") {
+        const { data: registrations, error } = await caller.rpc(
+          "get_show_addon_registrations",
+          { p_show_id: report.show_id },
+        );
+        if (error) throw error;
+        const cards = wsgCommentCards(
+          registrations as WsgRegistration[],
+          offeringId,
+        );
+        if (!cards.length) {
+          return json(
+            { error: "There are no accepted WSG entries to print." },
+            404,
+          );
+        }
+        const bytes = await renderWsgCommentCards(cards, template);
+        return json({
+          filename: filename(report, "Comment Cards"),
+          pdf: reportAttachmentBase64(bytes),
+        });
+      }
+      const admin = createClient(
+        url,
+        Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+        {
+          auth: { persistSession: false, autoRefreshToken: false },
+        },
+      );
       if (action === "download_sent" && !sentPath) {
         return json({
           error: "There is no archived sent copy for this contest.",
@@ -96,7 +131,11 @@ export async function handleWsgHostReport(
       });
     } catch (error) {
       console.error("WSG report rendering failed", error);
-      return json({ error: "Unable to prepare the WSG report PDF." }, 500);
+      return json({
+        error: action === "comment_cards"
+          ? "Unable to prepare the NARBC comment cards."
+          : "Unable to prepare the WSG report PDF.",
+      }, 500);
     }
   }
 
@@ -126,6 +165,9 @@ export async function handleWsgHostReport(
     return json({ error: "Report email is unavailable." }, 503);
   }
 
+  const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
   const { data: claim, error: claimError } = await admin.rpc(
     "claim_wsg_host_delivery",
     {

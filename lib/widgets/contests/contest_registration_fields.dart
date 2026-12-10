@@ -86,6 +86,19 @@ class _ContestRegistrationFieldsState extends State<ContestRegistrationFields> {
         if (rules.categories.isNotEmpty)
           choice('Category', 'category', rules.categories),
         if (rules.isProject) field('Project title', data, 'project_title'),
+        if (rules.isWsg)
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Allow this item to be displayed'),
+            subtitle: const Text(
+              'Visitors may handle or examine items on display.',
+            ),
+            value: data['wsg_display_allowed'] == true,
+            onChanged: (value) {
+              data['wsg_display_allowed'] = value == true;
+              changed();
+            },
+          ),
         if (!rules.isTeam && rules.needsBirthdate)
           field('Date of birth', data, 'birthdate', date: true),
         if (rules.needsBirthdate || rules.isTeam)

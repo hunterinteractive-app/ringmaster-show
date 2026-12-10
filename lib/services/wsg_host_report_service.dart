@@ -1,5 +1,8 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:pdf/pdf.dart';
+import 'package:printing/printing.dart';
 import 'package:ringmaster_show/services/ringmaster_backend.dart';
 
 import '../utils/file_download.dart';
@@ -76,18 +79,64 @@ class WsgHostReportService {
   }
 
   Future<void> download(String offeringId, {bool sentCopy = false}) async {
-    final response = await _client.functions.invoke(
-      'wsg-host-report',
-      body: {
-        'action': sentCopy ? 'download_sent' : 'download',
-        'offering_id': offeringId,
+    final pdf = await _pdf(offeringId, sentCopy ? 'download_sent' : 'download');
+    await downloadFileBytes(
+      pdf.bytes,
+      fileName: pdf.filename,
+      mimeType: 'application/pdf',
+    );
+  }
+
+  Future<void> printCommentCards(String offeringId) async {
+    final pdf = await _pdf(offeringId, 'comment_cards');
+    await Printing.layoutPdf(
+      name: pdf.filename,
+      format: PdfPageFormat.letter.landscape,
+      dynamicLayout: false,
+      onLayout: (_) => pdf.bytes,
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> itemReturns(String offeringId) async {
+    final rows =
+        await _client.rpc(
+              'get_wsg_item_returns',
+              params: {'p_offering': offeringId},
+            )
+            as List;
+    return [for (final row in rows) Map<String, dynamic>.from(row as Map)];
+  }
+
+  Future<void> signItemReturn({
+    required String offeringId,
+    required String exhibitorId,
+    required List<String> selectionIds,
+    required String signature,
+  }) async {
+    _checkWrite();
+    await _client.rpc(
+      'sign_wsg_item_return',
+      params: {
+        'p_offering': offeringId,
+        'p_exhibitor': exhibitorId,
+        'p_selection_ids': selectionIds,
+        'p_signature': signature,
       },
     );
+  }
+
+  Future<({String filename, Uint8List bytes})> _pdf(
+    String offeringId,
+    String action,
+  ) async {
+    final response = await _client.functions.invoke(
+      'wsg-host-report',
+      body: {'action': action, 'offering_id': offeringId},
+    );
     final data = Map<String, dynamic>.from(response.data as Map);
-    await downloadFileBytes(
-      base64Decode(data['pdf'] as String),
-      fileName: data['filename'] as String,
-      mimeType: 'application/pdf',
+    return (
+      filename: data['filename'] as String,
+      bytes: base64Decode(data['pdf'] as String),
     );
   }
 

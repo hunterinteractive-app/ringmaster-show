@@ -603,6 +603,9 @@ class _AddonEntryDialogState extends State<AddonEntryDialog> {
         if (_answers.containsKey(f.id)) f.id: _answers[f.id],
     };
     final data = Map<String, dynamic>.from(jsonDecode(jsonEncode(_data)));
+    if (widget.item.contest.isWsg) {
+      data['wsg_display_allowed'] = data['wsg_display_allowed'] == true;
+    }
     if (data['animals'] is List) {
       data['animals'] = (data['animals'] as List)
           .where((a) => '${a['source'] ?? ''}'.isNotEmpty)

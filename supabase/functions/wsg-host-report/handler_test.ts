@@ -1,6 +1,7 @@
 import { handleWsgHostReport } from "./handler.ts";
 import type { WsgSnapshot } from "./archive.ts";
-import { testTemplate } from "./test_template.ts";
+import type { WsgRegistration } from "./comment_cards.ts";
+import { testCommentCardTemplate, testTemplate } from "./test_template.ts";
 
 const userId = "00000000-0000-4000-8000-000000000001";
 const showId = "00000000-0000-4000-8000-000000000002";
@@ -42,6 +43,7 @@ Deno.test("download and automatic club delivery produce the same filled PDF", as
   let sentPath: string | null = null;
   let claimCalls = 0;
   let allowContests = false;
+  let registrations: WsgRegistration[] = [];
   let receipt: Record<string, unknown> | null = null;
   const template = await testTemplate();
   try {
@@ -99,6 +101,13 @@ Deno.test("download and automatic club delivery produce the same filled PDF", as
             : Response.json({ code: "42501", message: "Forbidden" }, {
               status: 403,
             });
+        case "/rest/v1/rpc/get_show_addon_registrations":
+          return request.json().then((body) => {
+            if (!allowContests || body.p_show_id !== showId) {
+              throw new Error("Unexpected access to contest registrations.");
+            }
+            return Response.json(registrations);
+          });
         case "/rest/v1/rpc/claim_wsg_host_delivery":
           claimCalls++;
           return request.json().then((body) => {
@@ -118,7 +127,7 @@ Deno.test("download and automatic club delivery produce the same filled PDF", as
           throw new Error(`Unexpected request ${url.pathname}`);
       }
     };
-    const invoke = (action: string) =>
+    const invoke = (action: string, pdfTemplate = template) =>
       handleWsgHostReport(
         new Request("https://fixture.invalid/wsg-host-report", {
           method: "POST",
@@ -132,7 +141,7 @@ Deno.test("download and automatic club delivery produce the same filled PDF", as
             to: "unconfirmed@example.invalid",
           }),
         }),
-        template,
+        pdfTemplate,
       );
 
     if (
@@ -141,7 +150,34 @@ Deno.test("download and automatic club delivery produce the same filled PDF", as
     ) {
       throw new Error("A staff member without contest access tried to send.");
     }
+    if ((await invoke("comment_cards")).status !== 403) {
+      throw new Error(
+        "A staff member without contest access could print cards.",
+      );
+    }
     allowContests = true;
+    if ((await invoke("comment_cards")).status !== 404) {
+      throw new Error("Empty contests should return a clear message.");
+    }
+    registrations = [{
+      offering_id: offeringId,
+      kind: "contest",
+      exhibitor_id: userId,
+      exhibitor_number: 700,
+      approval_status: "accepted",
+    }];
+    const cards = await (
+      await invoke("comment_cards", await testCommentCardTemplate())
+    ).json();
+    if (
+      !cards.pdf?.startsWith("JVBER") ||
+      !cards.filename?.endsWith("WSG Comment Cards.pdf") ||
+      uploadCount || providerCalls.length
+    ) {
+      throw new Error(
+        "The print action should return a PDF without sending or archiving it.",
+      );
+    }
     const download = await invoke("download");
     if (!download.ok) throw new Error("The host report download failed.");
     const downloaded = await download.json();

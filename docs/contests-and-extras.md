@@ -36,6 +36,17 @@ folder in Supabase Storage. **Download Sent Copy** retrieves the exact PDF
 attached to the automatic email. NARBC provides the comment cards, host report
 form, and sweepstakes rules. [NARBC contest resources](https://nationalangorarabbitbreeders.com/WSG-main.php)
 
+Select the WSG contest and choose **Print Comment Cards** to print one NARBC card
+per accepted item, in groups of three on Letter sheets. Each card includes the
+exhibitor number, class code, and the item's number out of that exhibitor's
+entries in the class. Print two-sided and flip on the short edge.
+
+Exhibitors can grant display permission for each WSG item during registration.
+Staff can check the recorded answer in Manage Contests. At pickup, choose
+**Item Returns**, find the exhibitor, and have them review the outstanding items
+and type their name to acknowledge receipt. The sign-off records the items,
+signature, date, and staff account.
+
 Optional configuration includes individual/team/project format; per-exhibitor and
 category entry limits; overall/session capacities; divisions and age ranges using
 show start, show end, or a custom cutoff; team size, alternates, oldest/all-member
