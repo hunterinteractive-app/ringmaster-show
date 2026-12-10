@@ -271,6 +271,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
   final _name = TextEditingController();
   final _location = TextEditingController();
   Map<String, Object?>? _savedSetup;
+  final _expandedSetupCards = <String>{};
 
   DateTime? _startDate;
   DateTime? _endDate;
@@ -388,6 +389,28 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
   DateTime? _parseTs(String? s) {
     if (s == null || s.trim().isEmpty) return null;
     return DateTime.tryParse(s);
+  }
+
+  List<String> _savedChangeDeadlineSummary() {
+    final fieldsByDeadline = <String, List<String>>{};
+    var usesEntryClose = false;
+    for (final field in EntryChangeField.values) {
+      final date = _parseDateOnly(_savedSetup?[field.dateColumn] as String?);
+      if (date == null) {
+        usesEntryClose = true;
+        continue;
+      }
+      final time = parseEntryChangeTime(_savedSetup?[field.timeColumn]);
+      final deadline =
+          '${_fmtDate(date)} · ${time?.format(context) ?? 'End of day'}';
+      fieldsByDeadline.putIfAbsent(deadline, () => []).add(field.label);
+    }
+    if (fieldsByDeadline.isEmpty) return ['All fields use entry close.'];
+    return [
+      for (final entry in fieldsByDeadline.entries)
+        '${entry.value.join(', ')} · ${entry.key}',
+      if (usesEntryClose) 'Other fields use entry close.',
+    ];
   }
 
   String _finalAwardModeLabel(String mode) => finalAwardFormatLabel(mode);
@@ -2076,13 +2099,28 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     required String title,
     required List<Widget> children,
     String? instructions,
+    List<String> summary = const [],
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 16),
     child: RMCard(
       padding: EdgeInsets.zero,
       child: ExpansionTile(
-        key: PageStorageKey(title),
+        key: ValueKey(title),
+        initiallyExpanded: _expandedSetupCards.contains(title),
+        onExpansionChanged: (expanded) => setState(() {
+          if (expanded) {
+            _expandedSetupCards.add(title);
+          } else {
+            _expandedSetupCards.remove(title);
+          }
+        }),
         title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+        subtitle: summary.isEmpty || _expandedSetupCards.contains(title)
+            ? null
+            : Text(
+                summary.join('\n'),
+                style: const TextStyle(color: AppColors.muted),
+              ),
         textColor: AppColors.text,
         collapsedTextColor: AppColors.text,
         iconColor: AppColors.secondaryButton,
@@ -2979,6 +3017,10 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                             canManageShowSettings)
                           _buildCollapsibleSectionCard(
                             title: 'Show Date',
+                            summary: [
+                              'Start · ${_fmtDate(_parseDateOnly(_savedSetup?['start_date'] as String?))}',
+                              'End · ${_fmtDate(_parseDateOnly(_savedSetup?['end_date'] as String?))}',
+                            ],
                             children: [
                               Row(
                                 children: [
@@ -3016,6 +3058,10 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                             canManageShowSettings)
                           _buildCollapsibleSectionCard(
                             title: 'Entry Window',
+                            summary: [
+                              'Opens · ${_fmtDateTime(_parseTs(_savedSetup?['entry_open_at'] as String?))}',
+                              'Closes · ${_fmtDateTime(_parseTs(_savedSetup?['entry_close_at'] as String?))}',
+                            ],
                             instructions:
                                 'Date and time for when exhibitors can begin and stop entering.',
                             children: [
@@ -3076,6 +3122,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                             canManageShowSettings)
                           _buildCollapsibleSectionCard(
                             title: 'Change Deadlines',
+                            summary: _savedChangeDeadlineSummary(),
                             instructions:
                                 'Exhibitors can edit submitted entries until the selected date and time in the show’s timezone. Setting a deadline also updates every field below it. Unset fields use entry close.',
                             children: [
@@ -3095,7 +3142,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                           ),
                         if (showingSetupSection(_ShowSetupSection.publishing) &&
                             canManageShowSettings)
-                          _buildSectionCard(
+                          _buildCollapsibleSectionCard(
                             title: 'Publication & Awards',
                             children: [
                               SwitchListTile(

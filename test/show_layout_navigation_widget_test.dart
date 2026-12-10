@@ -1190,6 +1190,13 @@ void main() {
         await _render(tester);
       }
 
+      Future<void> toggleSection(String title) async {
+        final header = find.text(title);
+        await tester.ensureVisible(header);
+        await tester.tap(header.hitTestable());
+        await _render(tester);
+      }
+
       expect(find.byKey(const ValueKey('show-setup-tabs')), findsNothing);
       expect(setupCard('Show Sections'), findsOneWidget);
       expect(setupCard('Breed Settings'), findsOneWidget);
@@ -1200,12 +1207,20 @@ void main() {
       final saveButton = find.widgetWithText(FilledButton, 'Save Changes');
       expect(saveButton, findsNothing);
       await openSetupCard('Publication & Awards');
+      final published = find.widgetWithText(SwitchListTile, 'Published');
+      expect(published, findsNothing);
+      expect(find.text('Final award format'), findsNothing);
+      await toggleSection('Publication & Awards');
+      expect(published, findsOneWidget);
+      expect(find.text('Final award format'), findsWidgets);
       expect(
         find.widgetWithText(SwitchListTile, 'National Show'),
         findsNothing,
       );
       expect(find.text('Make National Show'), findsNothing);
       expect(saveButton, findsNothing);
+      await toggleSection('Publication & Awards');
+      expect(published, findsNothing);
       await backToSetup();
       await openSetupCard('Show Details');
       expect(find.text('Basic Show Info'), findsOneWidget);
@@ -1242,35 +1257,43 @@ void main() {
       final showDateTile = tester.widget<ExpansionTile>(showDate);
       expect(showDateTile.collapsedTextColor, AppColors.text);
       expect(showDateTile.collapsedIconColor, AppColors.secondaryButton);
-      await tester.tap(find.text('Show Date'));
-      await _render(tester);
+      final savedShowDates = find.text(
+        'Start · ${show['start_date']}\nEnd · ${show['end_date']}',
+      );
+      String savedTime(String key) =>
+          (show[key] as String).substring(0, 16).replaceFirst('T', ' ');
+      final savedEntryWindow = find.text(
+        'Opens · ${savedTime('entry_open_at')}\n'
+        'Closes · ${savedTime('entry_close_at')}',
+      );
+      expect(savedShowDates, findsOneWidget);
+      expect(tester.widget<Text>(savedShowDates).style?.color, AppColors.muted);
+      expect(savedEntryWindow, findsOneWidget);
+      expect(find.text('All fields use entry close.'), findsOneWidget);
+      await toggleSection('Show Date');
+      expect(savedShowDates, findsNothing);
       expect(
         find.descendant(of: showDate, matching: find.text('Pick')),
         findsNWidgets(2),
       );
-      await tester.tap(find.text('Show Date'));
-      await _render(tester);
+      await toggleSection('Show Date');
       expect(
         find.descendant(of: showDate, matching: find.text('Pick')),
         findsNothing,
       );
-      await tester.tap(find.text('Entry Window'));
-      await _render(tester);
+      await toggleSection('Entry Window');
       final clearClose = find.widgetWithText(TextButton, 'Clear').last;
       await tester.ensureVisible(clearClose);
       await _render(tester);
       await tester.tap(clearClose.hitTestable());
       await _render(tester);
       expect(find.text('Entry close: (not set)'), findsOneWidget);
-      await tester.tap(find.text('Entry Window'));
-      await _render(tester);
+      await toggleSection('Entry Window');
       expect(find.text('Entry close: (not set)'), findsNothing);
-      await tester.tap(find.text('Entry Window'));
-      await _render(tester);
+      expect(savedEntryWindow, findsOneWidget);
+      await toggleSection('Entry Window');
       expect(find.text('Entry close: (not set)'), findsOneWidget);
-      await tester.ensureVisible(find.text('Change Deadlines'));
-      await tester.tap(find.text('Change Deadlines').hitTestable());
-      await _render(tester);
+      await toggleSection('Change Deadlines');
       await tester.ensureVisible(earDate);
       await _render(tester);
       await tester.tap(earDate.hitTestable());
@@ -1304,8 +1327,7 @@ void main() {
       await _render(tester);
       expect(setupCard('Breed Settings'), findsOneWidget);
       await openSetupCard('Publication & Awards');
-      expect(find.text('Published'), findsOneWidget);
-      expect(find.text('Final award format'), findsWidgets);
+      expect(published, findsNothing);
       expect(find.text('Entry Window'), findsNothing);
       expect(find.text('Change Deadlines'), findsNothing);
       expect(saveButton.hitTestable(), findsOneWidget);
@@ -1314,8 +1336,7 @@ void main() {
       expect(setupCard('Breed Settings'), findsOneWidget);
       await openSetupCard('Dates & Deadlines');
       if (find.text('Entry close: (not set)').evaluate().isEmpty) {
-        await tester.tap(find.text('Entry Window'));
-        await _render(tester);
+        await toggleSection('Entry Window');
       }
       expect(find.text('Entry close: (not set)'), findsOneWidget);
       await backToSetup();
@@ -1359,8 +1380,18 @@ void main() {
       expect(showUpdates.last['entry_change_breed_through'], isNull);
       expect(showUpdates.last['entry_change_breed_time'], isNull);
       await backToSetup();
+      await openSetupCard('Dates & Deadlines');
+      await toggleSection('Entry Window');
+      expect(find.textContaining('Closes · (not set)'), findsOneWidget);
+      await toggleSection('Change Deadlines');
+      expect(find.textContaining('Ear Number · 2030-02-03'), findsOneWidget);
+      expect(
+        find.textContaining('Other fields use entry close.'),
+        findsOneWidget,
+      );
+      await backToSetup();
       await openSetupCard('Publication & Awards');
-      final published = find.widgetWithText(SwitchListTile, 'Published');
+      await toggleSection('Publication & Awards');
       await tester.tap(published);
       await _render(tester);
       expect(find.text('Show unpublished.'), findsOneWidget);
