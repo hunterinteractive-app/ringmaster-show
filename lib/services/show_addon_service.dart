@@ -35,6 +35,15 @@ class ShowAddonService {
     }
   }
 
+  Future<bool> contestsEnabled(String showId) async {
+    final show = await _client
+        .from('shows')
+        .select('contests_enabled')
+        .eq('id', showId)
+        .maybeSingle();
+    return show?['contests_enabled'] == true;
+  }
+
   Future<List<Map<String, dynamic>>> openContestShows() async {
     try {
       return _rows(await _client.rpc('get_open_contest_shows'));

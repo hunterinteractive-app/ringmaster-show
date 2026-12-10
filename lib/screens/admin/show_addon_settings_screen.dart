@@ -16,9 +16,11 @@ class ShowAddonSettingsScreen extends StatefulWidget {
     required this.showName,
     required this.kind,
     this.service,
+    this.onEnabledChanged,
   });
   final String showId, showName, kind;
   final ShowAddonService? service;
+  final ValueChanged<bool>? onEnabledChanged;
   @override
   State<ShowAddonSettingsScreen> createState() =>
       _ShowAddonSettingsScreenState();
@@ -47,14 +49,17 @@ class _ShowAddonSettingsScreenState extends State<ShowAddonSettingsScreen> {
     });
     try {
       final data = await _service.catalog(widget.showId, admin: true);
+      final allowed =
+          data[_contest ? 'can_manage_contests' : 'can_manage_extras'] != false;
+      // The catalog also reports contests enabled when it finds saved offerings.
+      final enabled = _contest
+          ? allowed && await _service.contestsEnabled(widget.showId)
+          : data['extras_enabled'] == true;
       if (!mounted) return;
       setState(() {
-        _allowed =
-            data[_contest ? 'can_manage_contests' : 'can_manage_extras'] !=
-            false;
+        _allowed = allowed;
         if (!_allowed) return;
-        _enabled =
-            data[_contest ? 'contests_enabled' : 'extras_enabled'] == true;
+        _enabled = enabled;
         _currency = data['currency'].toString();
         _showEntryOpenAt = DateTime.tryParse('${data['entry_open_at'] ?? ''}');
         _showEntryCloseAt = DateTime.tryParse(
@@ -79,7 +84,9 @@ class _ShowAddonSettingsScreenState extends State<ShowAddonSettingsScreen> {
     });
     try {
       await _service.enable(widget.showId, widget.kind, value);
-      if (mounted) setState(() => _enabled = value);
+      if (!mounted) return;
+      setState(() => _enabled = value);
+      widget.onEnabledChanged?.call(value);
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {

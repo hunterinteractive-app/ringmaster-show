@@ -158,6 +158,9 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
   bool _loadingPermissions = true;
   ShowPermissions _permissions = ShowPermissions.none;
   bool _canManageCheckinSettings = false;
+  bool _contestsEnabled = false;
+  bool get _canOpenManageContests =>
+      _permissions.canManageContests && _contestsEnabled;
   bool _saving = false;
   String? _msg;
   bool _loadingStripeStatus = false;
@@ -327,12 +330,13 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     try {
       final show = await supabase
           .from('shows')
-          .select('name')
+          .select('name,contests_enabled')
           .eq('id', widget.showId)
           .single();
       if (!mounted) return;
       setState(() {
         _showNameForTitle = (show['name'] ?? 'Show').toString();
+        _contestsEnabled = show['contests_enabled'] == true;
         _loading = false;
       });
     } catch (_) {
@@ -765,7 +769,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       final show = await supabase
           .from('shows')
           .select(
-            'id,name,location_name,start_date,end_date,timezone,is_published,entry_open_at,entry_close_at,final_award_mode,use_cavy_final_awards,club_id,club_name,is_locked,locked_at,finalized_at,'
+            'id,name,location_name,start_date,end_date,timezone,is_published,contests_enabled,entry_open_at,entry_close_at,final_award_mode,use_cavy_final_awards,club_id,club_name,is_locked,locked_at,finalized_at,'
             '${EntryChangeField.values.map((field) => '${field.dateColumn},${field.timeColumn}').join(',')}',
           )
           .eq('id', widget.showId)
@@ -781,6 +785,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
 
       _timezone = (show['timezone'] ?? _timezone).toString();
       _published = show['is_published'] == true;
+      _contestsEnabled = show['contests_enabled'] == true;
       _isLocked = show['is_locked'] == true;
 
       final checkinSettings = await supabase
@@ -1129,13 +1134,18 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
           showId: widget.showId,
           showName: _effectiveShowName(),
           kind: kind,
+          onEnabledChanged: kind == 'contest'
+              ? (enabled) {
+                  if (mounted) setState(() => _contestsEnabled = enabled);
+                }
+              : null,
         ),
       ),
     );
   }
 
   void _openManageContests() {
-    if (_saving || !_permissions.canManageContests) return;
+    if (_saving || !_canOpenManageContests) return;
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         settings: _workspaceLocation(
@@ -1410,13 +1420,13 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       if (permissions.canManageShow ||
           permissions.canEnterResults ||
           permissions.canManageJudges ||
-          permissions.canManageContests)
+          _canOpenManageContests)
         _ShowWorkspaceArea.judging: [
           if (permissions.canManageJudges) _ShowTool.judges,
           if (permissions.canManageShowSettings) _ShowTool.lineup,
           if (permissions.canManageShow) _ShowTool.controlSheets,
           if (permissions.canEnterResults) _ShowTool.results,
-          if (permissions.canManageContests) _ShowTool.manageContests,
+          if (_canOpenManageContests) _ShowTool.manageContests,
           if (permissions.canManageShowSettings) _ShowTool.audit,
         ],
       if (permissions.canManageEntries || permissions.canManageShowSettings)
@@ -2062,6 +2072,36 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     );
   }
 
+  Widget _buildCollapsibleSectionCard({
+    required String title,
+    required List<Widget> children,
+    String? instructions,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: RMCard(
+      padding: EdgeInsets.zero,
+      child: ExpansionTile(
+        key: PageStorageKey(title),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+        textColor: AppColors.text,
+        collapsedTextColor: AppColors.text,
+        iconColor: AppColors.secondaryButton,
+        collapsedIconColor: AppColors.secondaryButton,
+        shape: const Border(),
+        collapsedShape: const Border(),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        children: [
+          if (instructions != null) ...[
+            Text(instructions, style: const TextStyle(color: AppColors.muted)),
+            const SizedBox(height: 8),
+          ],
+          ...children,
+        ],
+      ),
+    ),
+  );
+
   Widget _buildSettingsActionTile({
     required IconData icon,
     required String title,
@@ -2438,9 +2478,10 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
           ),
         );
       }
-      _restoreWorkspaceTool(const {
+      _restoreWorkspaceTool({
         _ShowWorkspaceArea.setup: [_ShowTool.contests],
-        _ShowWorkspaceArea.judging: [_ShowTool.manageContests],
+        if (_canOpenManageContests)
+          _ShowWorkspaceArea.judging: [_ShowTool.manageContests],
       });
       final tools = _buildTools(updated: false);
       return RingMasterPageShell(
@@ -2452,10 +2493,11 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildSectionCard(
-                title: 'Post-Show Operations',
-                children: [tools[_ShowTool.manageContests]!],
-              ),
+              if (_canOpenManageContests)
+                _buildSectionCard(
+                  title: 'Post-Show Operations',
+                  children: [tools[_ShowTool.manageContests]!],
+                ),
               _buildSectionCard(
                 title: 'Show Settings',
                 children: [tools[_ShowTool.contests]!],
@@ -2935,7 +2977,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
 
                         if (showingSetupSection(_ShowSetupSection.dates) &&
                             canManageShowSettings)
-                          _buildSectionCard(
+                          _buildCollapsibleSectionCard(
                             title: 'Show Date',
                             children: [
                               Row(
@@ -2972,9 +3014,9 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                           ),
                         if (showingSetupSection(_ShowSetupSection.dates) &&
                             canManageShowSettings)
-                          _buildSectionCard(
+                          _buildCollapsibleSectionCard(
                             title: 'Entry Window',
-                            subtitle:
+                            instructions:
                                 'Date and time for when exhibitors can begin and stop entering.',
                             children: [
                               Row(
@@ -3032,10 +3074,9 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                           ),
                         if (showingSetupSection(_ShowSetupSection.dates) &&
                             canManageShowSettings)
-                          _buildSectionCard(
+                          _buildCollapsibleSectionCard(
                             title: 'Change Deadlines',
-                            backgroundColor: AppColors.surface,
-                            subtitle:
+                            instructions:
                                 'Exhibitors can edit submitted entries until the selected date and time in the show’s timezone. Setting a deadline also updates every field below it. Unset fields use entry close.',
                             children: [
                               EntryChangeDeadlineFields(
@@ -3162,14 +3203,14 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                           ),
 
                           if (canEnterResults ||
-                              _permissions.canManageContests ||
+                              _canOpenManageContests ||
                               canFinalizeShow ||
                               canManageShowSettings)
                             _buildSectionCard(
                               title: 'Post-Show Operations',
                               children: [
                                 if (canEnterResults) tools[_ShowTool.results]!,
-                                if (_permissions.canManageContests)
+                                if (_canOpenManageContests)
                                   tools[_ShowTool.manageContests]!,
                                 if (_showLegacyCloseoutActions &&
                                     canFinalizeShow)

@@ -153,6 +153,7 @@ void main() {
       'club_id': 'fixture-club',
       'club_name': 'Oak Club',
       'is_published': true,
+      'contests_enabled': true,
       'is_national_show': false,
       'entry_open_at': now.subtract(const Duration(days: 4)).toIso8601String(),
       'entry_close_at': now.add(const Duration(days: 1)).toIso8601String(),
@@ -547,6 +548,9 @@ void main() {
             'currency': 'usd',
             'items': [],
           },
+          'set_show_addons_enabled' => show['contests_enabled'] = jsonDecode(
+            request.body,
+          )['p_enabled'],
           'user_can_manage_show' || 'user_can_manage_entries' => !contestsOnly,
           'user_can_manage_show_settings' when secretaryWithoutContests => true,
           'user_can_manage_show_contests' => contestsOnly,
@@ -1230,13 +1234,43 @@ void main() {
       expect(find.text('Entry Window'), findsOneWidget);
       expect(find.text('Change Deadlines'), findsOneWidget);
       expect(find.text('Basic Show Info'), findsNothing);
+      expect(find.widgetWithText(TextButton, 'Pick'), findsNothing);
+      expect(find.widgetWithText(TextButton, 'Clear'), findsNothing);
+      final earDate = find.byKey(const ValueKey(EntryChangeField.earNumber));
+      expect(earDate, findsNothing);
+      final showDate = find.widgetWithText(ExpansionTile, 'Show Date');
+      final showDateTile = tester.widget<ExpansionTile>(showDate);
+      expect(showDateTile.collapsedTextColor, AppColors.text);
+      expect(showDateTile.collapsedIconColor, AppColors.secondaryButton);
+      await tester.tap(find.text('Show Date'));
+      await _render(tester);
+      expect(
+        find.descendant(of: showDate, matching: find.text('Pick')),
+        findsNWidgets(2),
+      );
+      await tester.tap(find.text('Show Date'));
+      await _render(tester);
+      expect(
+        find.descendant(of: showDate, matching: find.text('Pick')),
+        findsNothing,
+      );
+      await tester.tap(find.text('Entry Window'));
+      await _render(tester);
       final clearClose = find.widgetWithText(TextButton, 'Clear').last;
       await tester.ensureVisible(clearClose);
       await _render(tester);
       await tester.tap(clearClose.hitTestable());
       await _render(tester);
       expect(find.text('Entry close: (not set)'), findsOneWidget);
-      final earDate = find.byKey(const ValueKey(EntryChangeField.earNumber));
+      await tester.tap(find.text('Entry Window'));
+      await _render(tester);
+      expect(find.text('Entry close: (not set)'), findsNothing);
+      await tester.tap(find.text('Entry Window'));
+      await _render(tester);
+      expect(find.text('Entry close: (not set)'), findsOneWidget);
+      await tester.ensureVisible(find.text('Change Deadlines'));
+      await tester.tap(find.text('Change Deadlines').hitTestable());
+      await _render(tester);
       await tester.ensureVisible(earDate);
       await _render(tester);
       await tester.tap(earDate.hitTestable());
@@ -1279,6 +1313,10 @@ void main() {
       await _render(tester);
       expect(setupCard('Breed Settings'), findsOneWidget);
       await openSetupCard('Dates & Deadlines');
+      if (find.text('Entry close: (not set)').evaluate().isEmpty) {
+        await tester.tap(find.text('Entry Window'));
+        await _render(tester);
+      }
       expect(find.text('Entry close: (not set)'), findsOneWidget);
       await backToSetup();
       await openSetupCard('Show Details');
@@ -1356,7 +1394,10 @@ void main() {
     'a Contests Chair can open Manage Contests and Contest Settings',
     (tester) async {
       contestsOnly = true;
-      addTearDown(() => contestsOnly = false);
+      addTearDown(() {
+        contestsOnly = false;
+        show['contests_enabled'] = true;
+      });
       await _signIn(secretary);
       requests.clear();
       await _open(
@@ -1382,6 +1423,21 @@ void main() {
       await tester.tap(find.text('Contest Settings'));
       await _render(tester);
       expect(find.text('Add Contest'), findsOneWidget);
+      final toggle = find.widgetWithText(SwitchListTile, 'Enable contests');
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+      await tester.tap(toggle);
+      await _render(tester);
+      await tester.pageBack();
+      await _render(tester);
+      expect(find.text('Manage Contests'), findsNothing);
+      await tester.tap(find.text('Contest Settings'));
+      await _render(tester);
+      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+      await tester.tap(toggle);
+      await _render(tester);
+      await tester.pageBack();
+      await _render(tester);
+      expect(find.text('Manage Contests'), findsOneWidget);
       expect(
         requests.any((uri) => uri.path.endsWith('/get_hosting_clubs_for_user')),
         isFalse,
@@ -1415,6 +1471,7 @@ void main() {
   testWidgets(
     'classic Post-Show Operations places Manage Contests below Results Entry',
     (tester) async {
+      addTearDown(() => show['contests_enabled'] = true);
       await _signIn(superAdmin);
       await _open(
         tester,
@@ -1429,6 +1486,11 @@ void main() {
         tester.getTopLeft(manage).dy,
         greaterThan(tester.getTopLeft(find.text('Results Entry')).dy),
       );
+      show['contests_enabled'] = false;
+      await tester.tap(find.byTooltip('Reload'));
+      await _render(tester);
+      expect(manage, findsNothing);
+      expect(find.text('Results Entry'), findsOneWidget);
       await _close(tester);
     },
   );

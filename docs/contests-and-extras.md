@@ -66,7 +66,8 @@ adding a registration and again at checkout. Submitted application edits and
 cross-household invitation workflows are not part of this coordinator-based flow.
 
 Under **Post-Show Operations**, **Manage Contests** appears below
-**Results Entry**. In the updated workspace it appears in **Judging**.
+**Results Entry** when the show has contests enabled. In the updated workspace
+it appears in **Judging**.
 Manage Contests has Registrations, Check-In, and Results views with contest,
 division, category, session, and name filters. Secretaries can accept, hold,
 waitlist, or decline registrations and check contestants/teams in separately from
