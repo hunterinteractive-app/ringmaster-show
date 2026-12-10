@@ -14,6 +14,7 @@ import 'package:ringmaster_show/widgets/help_report_dialog.dart';
 import '../../services/locked_show_data_export.dart';
 
 import '../show_list_screen.dart';
+import '../show_addon_registrations_screen.dart';
 import '../../services/club_service.dart';
 import '../../services/app_session.dart';
 import '../../services/show_comparison_service.dart';
@@ -40,6 +41,7 @@ import '../../utils/entry_change_deadlines.dart';
 import '../../widgets/show_layout_scope.dart';
 import '../../widgets/show_navigation_cards.dart';
 import '../../widgets/show_section_tabs.dart';
+import '../../widgets/ringmaster_page_shell.dart';
 import '../../services/show_permissions_service.dart';
 import '../../services/stripe_connect_service.dart';
 
@@ -81,6 +83,7 @@ enum _ShowTool {
   printPacks,
   checkIn,
   results,
+  manageContests,
   legacyCloseout,
   closeout,
   lock,
@@ -1131,6 +1134,22 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     );
   }
 
+  void _openManageContests() {
+    if (_saving || !_permissions.canManageContests) return;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        settings: _workspaceLocation(
+          detail: _ShowTool.manageContests.name,
+        ).settings(),
+        builder: (_) => ShowAddonRegistrationsScreen(
+          showId: widget.showId,
+          showName: _effectiveShowName(),
+          kind: 'contest',
+        ),
+      ),
+    );
+  }
+
   void _openAuditLogTable() {
     Navigator.push(
       context,
@@ -1390,12 +1409,14 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
         ],
       if (permissions.canManageShow ||
           permissions.canEnterResults ||
-          permissions.canManageJudges)
+          permissions.canManageJudges ||
+          permissions.canManageContests)
         _ShowWorkspaceArea.judging: [
           if (permissions.canManageJudges) _ShowTool.judges,
           if (permissions.canManageShowSettings) _ShowTool.lineup,
           if (permissions.canManageShow) _ShowTool.controlSheets,
           if (permissions.canEnterResults) _ShowTool.results,
+          if (permissions.canManageContests) _ShowTool.manageContests,
           if (permissions.canManageShowSettings) _ShowTool.audit,
         ],
       if (permissions.canManageEntries || permissions.canManageShowSettings)
@@ -1723,7 +1744,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       _rememberWorkspace();
-      if (_savedSetup == null ||
+      if ((_savedSetup == null && !_permissions.contestsOnly) ||
           tool == null ||
           !available.values.any((tools) => tools.contains(tool))) {
         return;
@@ -1742,6 +1763,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
           controlSheetsOnly: true,
         ),
         _ShowTool.results => _openResultsEntry,
+        _ShowTool.manageContests => _openManageContests,
         _ShowTool.closeout => _openReportsAndCloseout,
         _ShowTool.checkIn => _openCheckinDashboard,
         _ShowTool.changeRequests => _openChangeRequests,
@@ -1836,6 +1858,13 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       title: 'Results Entry',
       subtitle: 'Enter placements, DQs, and specials by class',
       onTap: _saving ? null : _openResultsEntry,
+    ),
+    _ShowTool.manageContests: _buildSettingsActionTile(
+      icon: Icons.emoji_events_outlined,
+      title: 'Manage Contests',
+      subtitle:
+          'Review registrations, check in exhibitors, and record contest results',
+      onTap: _saving ? null : _openManageContests,
     ),
     _ShowTool.legacyCloseout: _buildSettingsActionTile(
       icon: Icons.archive,
@@ -2409,10 +2438,31 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
           ),
         );
       }
-      return ShowAddonSettingsScreen(
-        showId: widget.showId,
-        showName: _showNameForTitle,
-        kind: 'contest',
+      _restoreWorkspaceTool(const {
+        _ShowWorkspaceArea.setup: [_ShowTool.contests],
+        _ShowWorkspaceArea.judging: [_ShowTool.manageContests],
+      });
+      final tools = _buildTools(updated: false);
+      return RingMasterPageShell(
+        title: _showNameForTitle,
+        showBackButton: true,
+        useScrollView: true,
+        body: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildSectionCard(
+                title: 'Post-Show Operations',
+                children: [tools[_ShowTool.manageContests]!],
+              ),
+              _buildSectionCard(
+                title: 'Show Settings',
+                children: [tools[_ShowTool.contests]!],
+              ),
+            ],
+          ),
+        ),
       );
     }
     final updated = !widget.demoMode && ShowLayoutScope.isUpdated(context);
@@ -3112,12 +3162,15 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                           ),
 
                           if (canEnterResults ||
+                              _permissions.canManageContests ||
                               canFinalizeShow ||
                               canManageShowSettings)
                             _buildSectionCard(
                               title: 'Post-Show Operations',
                               children: [
                                 if (canEnterResults) tools[_ShowTool.results]!,
+                                if (_permissions.canManageContests)
+                                  tools[_ShowTool.manageContests]!,
                                 if (_showLegacyCloseoutActions &&
                                     canFinalizeShow)
                                   tools[_ShowTool.legacyCloseout]!,

@@ -9,6 +9,7 @@ declare
   section_id uuid:=extensions.gen_random_uuid(); exhibitor_id uuid:=extensions.gen_random_uuid();
   paid_cart uuid:=extensions.gen_random_uuid(); draft_cart uuid:=extensions.gen_random_uuid();
   offering_id uuid:=extensions.gen_random_uuid(); contest_id uuid:=extensions.gen_random_uuid();
+  unused_contest uuid:=extensions.gen_random_uuid(); registration_id uuid:=extensions.gen_random_uuid();
   orders_before jsonb; balances_before jsonb; carts_before jsonb; item jsonb;
   rejected boolean;
 begin
@@ -98,6 +99,45 @@ begin
   if jsonb_array_length(public.get_cart_addons(draft_cart))<>0 then raise exception 'Unavailable draft item cannot be removed'; end if;
   if exists(select 1 from public.show_exhibitor_balances where entry_cart_id=draft_cart) then raise exception 'Empty draft retained a balance'; end if;
   if public.get_show_addon_registrations(show_id,null) is distinct from orders_before then raise exception 'Removing a draft changed a submitted order'; end if;
+
+  perform public.set_show_addons_enabled(show_id,'contest',true);
+  perform public.save_show_addon(show_id,jsonb_build_object(
+    'id',unused_contest,'kind','contest','name','Unused Contest','price_cents',0));
+  perform public.save_contest_registration(
+    draft_cart,contest_id,exhibitor_id,1,'{}',p_selection_id=>registration_id);
+  perform public.commit_free_addon_cart(draft_cart);
+
+  perform public.delete_show_contest(show_id,unused_contest);
+  perform public.delete_show_contest(show_id,contest_id);
+  perform public.delete_show_contest(show_id,contest_id);
+  if exists(select 1 from jsonb_array_elements(public.get_show_addons(show_id,true)->'items') o
+    where o->>'id' in (contest_id::text,unused_contest::text)) then
+    raise exception 'Deleted contest is still in setup';
+  end if;
+  if exists(select 1 from jsonb_array_elements(public.get_show_addons(show_id,false)->'items') o
+    where o->>'id' in (contest_id::text,unused_contest::text)) then
+    raise exception 'Deleted contest is still available to exhibitors';
+  end if;
+  if (select array_agg(o->>'id') from jsonb_array_elements(
+    public.get_show_addons(show_id,true)->'archived_contests') o) is distinct from array[contest_id::text] then
+    raise exception 'Results management must retain the deleted contest with a submitted entry';
+  end if;
+  if public.get_show_addons(show_id,false) ? 'archived_contests' then
+    raise exception 'The exhibitor catalog exposes archived administration details';
+  end if;
+  perform public.update_contest_registration(registration_id,'{"result":{"status":"recorded","place":1}}');
+  perform public.publish_contest_results(contest_id,true);
+  if not exists(select 1 from jsonb_array_elements(public.get_show_addon_registrations(show_id,null)) registration
+    where registration->>'id'=registration_id::text and registration->'result'->>'place'='1') then
+    raise exception 'The deleted contest lost access to its results';
+  end if;
+  rejected:=false;
+  begin perform public.save_show_addon(show_id,jsonb_build_object(
+    'id',contest_id,'kind','contest','name','Revive Contest','price_cents',0));
+  exception when raise_exception then
+    if sqlerrm='This contest has been deleted. Reload the contest list.' then rejected:=true; else raise; end if;
+  end;
+  if not rejected then raise exception 'A stale editor restored the deleted contest'; end if;
 end;
 $test$;
 select 'Add-on deletion integration checks passed; all fixtures rolled back.' as result;

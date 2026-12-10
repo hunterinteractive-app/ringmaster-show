@@ -22,6 +22,7 @@ void main() {
   var registrationStatus = 'open';
   int? availableStock;
   var addonFixture = false;
+  var contestFixture = false;
   var deleted = false;
   var failDelete = false;
   Map<String, dynamic>? deletion;
@@ -41,21 +42,30 @@ void main() {
         if (request.url.path.endsWith('/save_show_addon')) {
           saved = Map<String, dynamic>.from(jsonDecode(request.body)['p_item']);
         }
-        if (addonFixture && path.endsWith('/get_show_addons')) {
+        if ((addonFixture || contestFixture) &&
+            path.endsWith('/get_show_addons')) {
           response = {
             'extras_enabled': true,
+            'contests_enabled': true,
             'currency': 'usd',
             'items': [
-              if (!deleted)
+              if (!deleted && addonFixture)
                 ShowAddon(
                   id: 'ticket',
                   kind: 'extra',
                   name: 'Banquet Ticket',
                 ).toJson(),
+              if (!deleted && contestFixture)
+                ShowAddon(
+                  id: 'contest',
+                  kind: 'contest',
+                  name: 'Showmanship',
+                ).toJson(),
             ],
           };
         }
-        if (path.endsWith('/delete_show_addon')) {
+        if (path.endsWith('/delete_show_addon') ||
+            (contestFixture && path.endsWith('/delete_show_contest'))) {
           deletion = Map<String, dynamic>.from(jsonDecode(request.body));
           if (failDelete) {
             return http.Response(
@@ -147,6 +157,7 @@ void main() {
     registrationStatus = 'open';
     availableStock = null;
     addonFixture = false;
+    contestFixture = false;
     deleted = false;
     failDelete = false;
     deletion = null;
@@ -288,6 +299,42 @@ void main() {
       expect(find.text('Banquet Ticket'), findsNothing);
       expect(find.text('No add-ons added yet.'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Contest options confirms deletion and reloads Contest Settings',
+    (tester) async {
+      contestFixture = true;
+      await size(tester, 390);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: const ShowAddonSettingsScreen(
+            showId: 'show',
+            showName: 'Test Show',
+            kind: 'contest',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Manage Contests'), findsNothing);
+      await tapVisible(tester, find.byTooltip('Contest options'));
+      await tapVisible(tester, find.text('Delete'));
+      final dialog = find.byType(AlertDialog);
+      expect(find.text('Delete Contest?'), findsOneWidget);
+      final theme = Theme.of(tester.element(dialog)).dialogTheme;
+      final ratio =
+          (theme.backgroundColor!.computeLuminance() + .05) /
+          (theme.contentTextStyle!.color!.computeLuminance() + .05);
+      expect(ratio, greaterThanOrEqualTo(4.5));
+      await tapVisible(tester, find.text('Cancel'));
+      expect(deletion, isNull);
+      await tapVisible(tester, find.byTooltip('Contest options'));
+      await tapVisible(tester, find.text('Delete'));
+      await tapVisible(tester, find.widgetWithText(FilledButton, 'Delete'));
+      expect(deletion, {'p_show_id': 'show', 'p_offering_id': 'contest'});
+      expect(find.text('No contests added yet.'), findsOneWidget);
     },
   );
 

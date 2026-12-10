@@ -117,15 +117,17 @@ class _ShowAddonSettingsScreenState extends State<ShowAddonSettingsScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => Theme(
-        data: AppTheme.surfaceTheme(Theme.of(context)),
+        data: AppTheme.surfaceDialogTheme(Theme.of(context)),
         child: AlertDialog(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.transparent,
-          title: const Text('Delete Add-On?'),
+          title: Text(_contest ? 'Delete Contest?' : 'Delete Add-On?'),
           content: Text(
-            'Delete “${item.name}”? It will no longer be available to order. '
-            'Existing orders and payment history will be kept. '
-            'Deleting an add-on does not cancel or refund existing orders.',
+            _contest
+                ? 'Delete “${item.name}”? This closes registration and removes '
+                      'the contest from settings. Submitted entries, payments, '
+                      'and results stay available in Manage Contests.'
+                : 'Delete “${item.name}”? It will no longer be available to order. '
+                      'Existing orders and payment history will be kept. '
+                      'Deleting an add-on does not cancel or refund existing orders.',
           ),
           actions: [
             TextButton(
@@ -150,7 +152,7 @@ class _ShowAddonSettingsScreenState extends State<ShowAddonSettingsScreen> {
       _error = null;
     });
     try {
-      await _service.deleteOffering(widget.showId, item.id);
+      await _service.deleteOffering(widget.showId, item.id, contest: _contest);
       if (!mounted) return;
       await _load();
     } catch (e) {
@@ -244,23 +246,22 @@ class _ShowAddonSettingsScreenState extends State<ShowAddonSettingsScreen> {
                           icon: const Icon(Icons.add),
                           label: Text(_contest ? 'Add Contest' : 'Add Add-On'),
                         ),
-                        OutlinedButton.icon(
-                          onPressed: () => Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => ShowAddonRegistrationsScreen(
-                                showId: widget.showId,
-                                showName: widget.showName,
-                                kind: widget.kind,
-                                service: _service,
+                        if (!_contest)
+                          OutlinedButton.icon(
+                            onPressed: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => ShowAddonRegistrationsScreen(
+                                  showId: widget.showId,
+                                  showName: widget.showName,
+                                  kind: widget.kind,
+                                  service: _service,
+                                ),
                               ),
                             ),
+                            icon: const Icon(Icons.list_alt),
+                            label: const Text('Add-On Orders'),
                           ),
-                          icon: const Icon(Icons.list_alt),
-                          label: Text(
-                            _contest ? 'Manage Contests' : 'Add-On Orders',
-                          ),
-                        ),
                       ],
                     ),
                     const SizedBox(height: 18),
@@ -313,11 +314,10 @@ class _ShowAddonSettingsScreenState extends State<ShowAddonSettingsScreen> {
                                 value: 'copy',
                                 child: Text('Duplicate'),
                               ),
-                              if (!_contest)
-                                const PopupMenuItem(
-                                  value: 'delete',
-                                  child: Text('Delete'),
-                                ),
+                              const PopupMenuItem(
+                                value: 'delete',
+                                child: Text('Delete'),
+                              ),
                             ],
                           ),
                           onTap: _busy ? null : () => _edit(item),

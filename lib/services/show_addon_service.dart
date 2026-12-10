@@ -60,10 +60,14 @@ class ShowAddonService {
     );
   }
 
-  Future<void> deleteOffering(String showId, String offeringId) async {
+  Future<void> deleteOffering(
+    String showId,
+    String offeringId, {
+    bool contest = false,
+  }) async {
     _writeAllowed();
     await _client.rpc(
-      'delete_show_addon',
+      contest ? 'delete_show_contest' : 'delete_show_addon',
       params: {'p_show_id': showId, 'p_offering_id': offeringId},
     );
   }

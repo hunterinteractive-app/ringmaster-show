@@ -65,7 +65,9 @@ Drafts do not create a fee or reserve capacity. Required details are enforced wh
 adding a registration and again at checkout. Submitted application edits and
 cross-household invitation workflows are not part of this coordinator-based flow.
 
-**Manage Contests** has Registrations, Check-In, and Results views with contest,
+Under **Post-Show Operations**, **Manage Contests** appears below
+**Results Entry**. In the updated workspace it appears in **Judging**.
+Manage Contests has Registrations, Check-In, and Results views with contest,
 division, category, session, and name filters. Secretaries can accept, hold,
 waitlist, or decline registrations and check contestants/teams in separately from
 payment and animal check-in. Optional walk-up registration looks up an existing
@@ -144,7 +146,11 @@ orders, balances, and payment history. It does not cancel or refund purchases.
 Only authorized show-settings staff can delete, and locked/finalized shows are
 protected. Unsubmitted carts must remove deleted items before checkout; removing
 the final add-on leaves an empty cart with no obsolete balance. Stale editors
-cannot restore a deleted item. Contest deletion is outside this add-on change.
+cannot restore a deleted item.
+
+In Contest Settings, use **Contest options → Delete** to close registration and
+remove a contest from setup. Manage Contests retains deleted contests with
+submitted entries so staff can still access records and enter results.
 
 Prices, names, and form questions are snapshotted when added or edited in the
 cart. Animal discounts do not reduce contest or extra fees. Existing one-time

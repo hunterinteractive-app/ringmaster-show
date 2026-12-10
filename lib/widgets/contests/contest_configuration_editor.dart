@@ -435,7 +435,7 @@ class _ContestConfigurationEditorState
         ]),
       section('Schedule and sessions', [
         const Text(
-          'Contest check-in is recorded by staff under Contest Settings → Manage Contests → Check-In. It is separate from the animal check-in portal. These dates tell exhibitors when to report for contest check-in.',
+          'Staff record contest check-in under Manage Contests → Check-In in Post-Show Operations. These dates tell exhibitors when to report for contest check-in.',
         ),
         const SizedBox(height: 12),
         toggle(

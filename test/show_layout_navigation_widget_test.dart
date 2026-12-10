@@ -1156,6 +1156,11 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Results Entry'), findsOneWidget);
+      expect(find.text('Manage Contests'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Manage Contests')).dy,
+        greaterThan(tester.getTopLeft(find.text('Results Entry')).dy),
+      );
       expect(find.text('Superintendent Lineup'), findsOneWidget);
       expect(find.text('Control Sheets'), findsOneWidget);
       expect(find.text('Basic Show Info'), findsNothing);
@@ -1347,32 +1352,43 @@ void main() {
     },
   );
 
-  testWidgets('a Contests Chair opens Contest Settings on mobile', (
-    tester,
-  ) async {
-    contestsOnly = true;
-    addTearDown(() => contestsOnly = false);
-    await _signIn(secretary);
-    requests.clear();
-    await _open(
-      tester,
-      const EditShowSettingsScreen(showId: showId),
-      phase: ShowLayoutRollout.launched,
-    );
-    expect(find.text('Contest Settings'), findsOneWidget);
-    expect(find.text('Manage Contests'), findsOneWidget);
-    expect(find.text('Show Add-Ons'), findsNothing);
-    expect(find.text('Role Assignments'), findsNothing);
-    expect(
-      requests.any((uri) => uri.path.endsWith('/get_show_addons')),
-      isTrue,
-    );
-    expect(
-      requests.any((uri) => uri.path.endsWith('/get_hosting_clubs_for_user')),
-      isFalse,
-    );
-    await _close(tester);
-  });
+  testWidgets(
+    'a Contests Chair can open Manage Contests and Contest Settings',
+    (tester) async {
+      contestsOnly = true;
+      addTearDown(() => contestsOnly = false);
+      await _signIn(secretary);
+      requests.clear();
+      await _open(
+        tester,
+        const EditShowSettingsScreen(showId: showId),
+        phase: ShowLayoutRollout.launched,
+      );
+      expect(find.text('Contest Settings'), findsOneWidget);
+      expect(find.text('Manage Contests'), findsOneWidget);
+      expect(find.text('Post-Show Operations'), findsOneWidget);
+      expect(find.text('Results Entry'), findsNothing);
+      expect(find.text('Show Add-Ons'), findsNothing);
+      expect(find.text('Role Assignments'), findsNothing);
+      await tester.tap(find.text('Manage Contests'));
+      await _render(tester);
+      expect(find.text('All contests'), findsOneWidget);
+      expect(
+        requests.any((uri) => uri.path.endsWith('/get_show_addons')),
+        isTrue,
+      );
+      await tester.pageBack();
+      await _render(tester);
+      await tester.tap(find.text('Contest Settings'));
+      await _render(tester);
+      expect(find.text('Add Contest'), findsOneWidget);
+      expect(
+        requests.any((uri) => uri.path.endsWith('/get_hosting_clubs_for_user')),
+        isFalse,
+      );
+      await _close(tester);
+    },
+  );
 
   testWidgets('a secretary without contests still has Show Add-Ons', (
     tester,
@@ -1390,8 +1406,32 @@ void main() {
     expect(find.text('Show Add-Ons'), findsOneWidget);
     expect(find.text('Role Assignments'), findsOneWidget);
     expect(find.text('Contest Settings'), findsNothing);
+    await tester.tap(find.widgetWithText(TextButton, 'Judging'));
+    await _render(tester);
+    expect(find.text('Manage Contests'), findsNothing);
     await _close(tester);
   });
+
+  testWidgets(
+    'classic Post-Show Operations places Manage Contests below Results Entry',
+    (tester) async {
+      await _signIn(superAdmin);
+      await _open(
+        tester,
+        const EditShowSettingsScreen(showId: showId),
+        phase: ShowLayoutRollout.classic,
+      );
+      final manage = find.text('Manage Contests');
+      await tester.ensureVisible(manage);
+      await _render(tester);
+      expect(find.text('Post-Show Operations'), findsOneWidget);
+      expect(
+        tester.getTopLeft(manage).dy,
+        greaterThan(tester.getTopLeft(find.text('Results Entry')).dy),
+      );
+      await _close(tester);
+    },
+  );
 
   testWidgets('Show Sections saves multiple national selections', (
     tester,

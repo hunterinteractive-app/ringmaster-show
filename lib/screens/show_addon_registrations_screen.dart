@@ -79,10 +79,14 @@ class _ShowAddonRegistrationsScreenState
               )
               .toList();
           _currency = '${catalog?['currency'] ?? 'usd'}';
-          _offerings = (catalog?['items'] as List? ?? [])
-              .map((r) => Map<String, dynamic>.from(r))
-              .where((r) => r['kind'] == 'contest')
-              .toList();
+          _offerings =
+              [
+                    ...catalog?['items'] as List? ?? [],
+                    ...catalog?['archived_contests'] as List? ?? [],
+                  ]
+                  .map((r) => Map<String, dynamic>.from(r))
+                  .where((r) => r['kind'] == 'contest')
+                  .toList();
         });
       }
     } catch (e) {
@@ -484,7 +488,9 @@ class _ShowAddonRegistrationsScreenState
                           for (final o in _offerings)
                             DropdownMenuItem(
                               value: '${o['id']}',
-                              child: Text('${o['name']}'),
+                              child: Text(
+                                '${o['name']}${o['deleted_at'] == null ? '' : ' (Deleted)'}',
+                              ),
                             ),
                         ],
                         onChanged: _busy
@@ -608,7 +614,8 @@ class _ShowAddonRegistrationsScreenState
                                     : 'Reopen Results',
                               ),
                             ),
-                          if (_offering?['contest_config']?['allow_walkup'] ==
+                          if (_offering?['deleted_at'] == null &&
+                              _offering?['contest_config']?['allow_walkup'] ==
                                   true &&
                               _tab == 'Registrations')
                             FilledButton.icon(
