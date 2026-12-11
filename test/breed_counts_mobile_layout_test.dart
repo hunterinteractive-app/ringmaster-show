@@ -162,6 +162,43 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(find.text('Entry Totals'), findsOneWidget);
         expect(find.text('96 entries · 3 exhibitors'), findsOneWidget);
+        if (config.$1 >= 600) {
+          tester.view.physicalSize = Size(config.$1, 480);
+          await tester.pumpAndSettle();
+          final scrollbar = tester.widget<RawScrollbar>(
+            find.byType(RawScrollbar),
+          );
+          expect(scrollbar.thumbVisibility, isTrue);
+          expect(scrollbar.interactive, isTrue);
+          final scroll = tester
+              .state<ScrollableState>(find.byType(Scrollable).first)
+              .position;
+          expect(scroll.maxScrollExtent, greaterThan(0));
+          await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+          await tester.pumpAndSettle();
+          final pageOffset = scroll.pixels;
+          expect(pageOffset, greaterThan(0));
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+          await tester.pumpAndSettle();
+          final lineOffset = scroll.pixels;
+          expect(lineOffset, lessThan(pageOffset));
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+          await tester.pumpAndSettle();
+          expect(scroll.pixels, closeTo(pageOffset, 1));
+          await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
+          await tester.pumpAndSettle();
+          expect(scroll.pixels, 0);
+          final viewport = tester.getRect(find.byType(CustomScrollView));
+          await tester.dragFrom(
+            viewport.topRight + const Offset(-4, 20),
+            const Offset(0, 110),
+          );
+          await tester.pumpAndSettle();
+          expect(scroll.pixels, greaterThan(0));
+          scroll.jumpTo(0);
+          tester.view.physicalSize = Size(config.$1, config.$2);
+          await tester.pumpAndSettle();
+        }
         if (config.$1 < 600) {
           final totals = tester.widget<ExpansionTile>(
             find
@@ -214,6 +251,9 @@ void main() {
         await capture('expanded');
         expect(tester.takeException(), isNull);
       },
+      variant: config.$1 >= 600
+          ? TargetPlatformVariant({TargetPlatform.windows})
+          : const DefaultTestVariant(),
     );
   }
 }

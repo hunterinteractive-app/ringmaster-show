@@ -3,6 +3,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:ringmaster_show/theme/app_theme.dart';
 import 'package:ringmaster_show/services/ringmaster_backend.dart';
 import 'package:ringmaster_show/utils/csv_exporter.dart';
@@ -47,6 +48,7 @@ class EntriesByBreedSectionTable extends StatefulWidget {
 
 class _EntriesByBreedSectionTableState
     extends State<EntriesByBreedSectionTable> {
+  final _countsScroll = ScrollController();
   bool _loading = true;
   String? _msg;
 
@@ -66,6 +68,12 @@ class _EntriesByBreedSectionTableState
         oldWidget.includeScratched != widget.includeScratched) {
       _load();
     }
+  }
+
+  @override
+  void dispose() {
+    _countsScroll.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -893,6 +901,52 @@ class _EntriesByBreedSectionTableState
     );
   }
 
+  void _scrollCounts({required bool down, bool byPage = false}) {
+    if (!_countsScroll.hasClients) return;
+    final position = _countsScroll.position;
+    final increment = byPage ? position.viewportDimension * .8 : 50.0;
+    position.moveTo(
+      position.pixels + (down ? increment : -increment),
+      duration: const Duration(milliseconds: 100),
+      curve: Curves.easeInOut,
+    );
+  }
+
+  Widget _buildCountsScrollView(
+    BuildContext context, {
+    required List<Widget> slivers,
+  }) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+          _scrollCounts(down: false),
+      const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+          _scrollCounts(down: true),
+      const SingleActivator(LogicalKeyboardKey.pageUp): () =>
+          _scrollCounts(down: false, byPage: true),
+      const SingleActivator(LogicalKeyboardKey.pageDown): () =>
+          _scrollCounts(down: true, byPage: true),
+    },
+    child: Focus(
+      autofocus: true,
+      skipTraversal: true,
+      child: RawScrollbar(
+        controller: _countsScroll,
+        thumbVisibility: true,
+        interactive: true,
+        thumbColor: AppColors.headerForeground,
+        thickness: 8,
+        radius: const Radius.circular(4),
+        child: CustomScrollView(
+          controller: _countsScroll,
+          scrollBehavior: ScrollConfiguration.of(
+            context,
+          ).copyWith(scrollbars: false),
+          slivers: slivers,
+        ),
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -963,7 +1017,8 @@ class _EntriesByBreedSectionTableState
           ),
           child: AppTheme.gradientTextScope(
             context,
-            child: CustomScrollView(
+            child: _buildCountsScrollView(
+              context,
               slivers: [
                 SliverToBoxAdapter(
                   child: Column(
