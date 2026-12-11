@@ -375,7 +375,10 @@ void main() {
     await openCart(tester, includeExistingEntries: true);
     expect(find.text('Review Possible Duplicates'), findsOneWidget);
     expect(find.text('Add Another Exhibitor'), findsOneWidget);
-    await tester.tap(find.text('These Are Different Animals'));
+    final differentAnimals = find.text('These Are Different Animals');
+    await tester.ensureVisible(differentAnimals);
+    await tester.pumpAndSettle();
+    await tester.tap(differentAnimals.hitTestable());
     await tester.pumpAndSettle();
     final dialog = find.byType(AlertDialog);
     expect(dialog, findsOneWidget);
@@ -393,16 +396,13 @@ void main() {
       find.text(r'Total outstanding with this cart · $78.00'),
       findsOneWidget,
     );
-    await tester.scrollUntilVisible(
-      find.text('Continue to Secure Square Checkout'),
-      250,
-      scrollable: find.byType(Scrollable).first,
-    );
+    final checkout = find.text('Continue to Secure Square Checkout');
+    expect(checkout.hitTestable(), findsOneWidget);
     expect(
       tester
           .widget<FilledButton>(
             find.ancestor(
-              of: find.text('Continue to Secure Square Checkout'),
+              of: checkout,
               matching: find.byWidgetPredicate(
                 (widget) => widget is FilledButton,
               ),

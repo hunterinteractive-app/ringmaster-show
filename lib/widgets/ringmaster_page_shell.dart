@@ -28,6 +28,7 @@ class RingMasterPageShell extends StatelessWidget {
   final Color? headerColor;
   final Widget? floatingActionButton;
   final FloatingActionButtonLocation? floatingActionButtonLocation;
+  final Widget? bottomNavigationBar;
 
   final String? showId;
   final bool showHelpButton;
@@ -50,6 +51,7 @@ class RingMasterPageShell extends StatelessWidget {
     this.headerColor,
     this.floatingActionButton,
     this.floatingActionButtonLocation,
+    this.bottomNavigationBar,
     this.showId,
     this.showHelpButton = true,
   });
@@ -176,6 +178,7 @@ class RingMasterPageShell extends StatelessWidget {
       backgroundColor: topColor,
       floatingActionButton: floatingActionButton,
       floatingActionButtonLocation: floatingActionButtonLocation,
+      bottomNavigationBar: bottomNavigationBar,
       body: SafeArea(
         bottom: false,
         child: Column(

@@ -1935,21 +1935,120 @@ class _ShowListScreenState extends State<ShowListScreen> {
             demoMode: widget.demoMode,
             updated: updated,
           ),
-          bottomNavigationBar: !updated && staffAccessBanner != null
-              ? SafeArea(child: staffAccessBanner)
-              : null,
           body: Container(
             decoration: const BoxDecoration(gradient: AppGradients.page),
             child: Theme(
               data: AppTheme.onGradientTheme(Theme.of(context)),
               child: Builder(
                 builder: (_) {
+                  final impersonatedUser = _impersonatedUser;
+                  final demoResetText = widget.demoMode
+                      ? _formatDemoResetText(bundle?.shows ?? const [])
+                      : null;
+
+                  final demoBanner = widget.demoMode
+                      ? Container(
+                          width: double.infinity,
+                          color: Colors.blue.shade50,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.lg,
+                            vertical: AppSpacing.sm,
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.science_outlined, size: 18),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Demo Mode — this is a shared demo account. No login required. Entries are temporary and reset every 24 hours. Emails and real payments are disabled.${demoResetText == null ? '' : ' Resets in: $demoResetText'}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      : null;
+
+                  final notices = <Widget>[
+                    if (staffAccessBanner != null)
+                      AppTheme.surfaceTextScope(
+                        context,
+                        child: staffAccessBanner,
+                      ),
+                    if (demoBanner != null)
+                      AppTheme.surfaceTextScope(context, child: demoBanner),
+                    if (!widget.demoMode) const ConventionSaleBanner(),
+                    if (impersonatedUser != null)
+                      AppTheme.surfaceTextScope(
+                        context,
+                        child: Container(
+                          width: double.infinity,
+                          color: Colors.amber.shade100,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.lg,
+                            vertical: AppSpacing.sm,
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.support_agent, size: 18),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  'Support Mode — ${impersonatedUser.label} (${impersonatedUser.email})',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              TextButton.icon(
+                                onPressed: _exitSupportMode,
+                                icon: const Icon(Icons.close),
+                                label: const Text('Exit'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        AppSpacing.lg,
+                        AppSpacing.lg,
+                        AppSpacing.lg,
+                        12,
+                      ),
+                      child: RMTimezoneNoticeBanner(),
+                    ),
+                  ];
+
+                  Widget scrollPage(Widget content) => ListView(
+                    children: [
+                      ...notices,
+                      Center(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: updated ? 1050 : double.infinity,
+                          ),
+                          child: SizedBox(
+                            width: double.infinity,
+                            child: content,
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+
                   Widget content;
 
                   if (snap.connectionState != ConnectionState.done) {
-                    content = const Center(child: CircularProgressIndicator());
+                    content = scrollPage(
+                      const Center(child: CircularProgressIndicator()),
+                    );
                   } else if (snap.hasError) {
-                    content = Center(child: Text('Error: ${snap.error}'));
+                    content = scrollPage(
+                      Center(child: Text('Error: ${snap.error}')),
+                    );
                   } else {
                     final bundle = snap.data!;
                     final allShows = bundle.shows;
@@ -1957,12 +2056,14 @@ class _ShowListScreenState extends State<ShowListScreen> {
                     final shows = _applyFiltersAndSort(allShows);
 
                     if (allShows.isEmpty) {
-                      content = _UpcomingShowsEmptyState(
-                        updated: updated,
-                        showAdminButton:
-                            !_loadingAdminAccess &&
-                            (_canAccessAdmin || bundle.canSeeAdminButton),
-                        onAdmin: () => _openAdmin(context, bundle),
+                      content = scrollPage(
+                        _UpcomingShowsEmptyState(
+                          updated: updated,
+                          showAdminButton:
+                              !_loadingAdminAccess &&
+                              (_canAccessAdmin || bundle.canSeeAdminButton),
+                          onAdmin: () => _openAdmin(context, bundle),
+                        ),
                       );
                     } else {
                       content = LayoutBuilder(
@@ -1972,8 +2073,8 @@ class _ShowListScreenState extends State<ShowListScreen> {
                               ? AppSpacing.md
                               : AppSpacing.lg;
 
-                          return SingleChildScrollView(
-                            child: Column(
+                          return scrollPage(
+                            Column(
                               children: [
                                 if (!widget.demoMode)
                                   TextButton.icon(
@@ -2204,6 +2305,7 @@ class _ShowListScreenState extends State<ShowListScreen> {
                                     ),
                                   ),
                                 ListView.builder(
+                                  primary: false,
                                   shrinkWrap: true,
                                   physics: const NeverScrollableScrollPhysics(),
                                   padding: EdgeInsets.fromLTRB(
@@ -2519,103 +2621,13 @@ class _ShowListScreenState extends State<ShowListScreen> {
                     }
                   }
 
-                  final impersonatedUser = _impersonatedUser;
-                  final demoResetText = widget.demoMode
-                      ? _formatDemoResetText(bundle?.shows ?? const [])
-                      : null;
-
-                  final demoBanner = widget.demoMode
-                      ? Container(
-                          width: double.infinity,
-                          color: Colors.blue.shade50,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.lg,
-                            vertical: AppSpacing.sm,
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.science_outlined, size: 18),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  'Demo Mode — this is a shared demo account. No login required. Entries are temporary and reset every 24 hours. Emails and real payments are disabled.${demoResetText == null ? '' : ' Resets in: $demoResetText'}',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        )
-                      : null;
-
                   return Column(
                     children: [
-                      if (updated) ...[
+                      if (updated)
                         const ExhibitorNavigation(
                           current: ExhibitorDestination.shows,
                         ),
-                        if (staffAccessBanner != null)
-                          AppTheme.surfaceTextScope(
-                            context,
-                            child: staffAccessBanner,
-                          ),
-                      ],
-                      if (demoBanner != null) demoBanner,
-                      if (!widget.demoMode) const ConventionSaleBanner(),
-                      if (impersonatedUser != null)
-                        Container(
-                          width: double.infinity,
-                          color: Colors.amber.shade100,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.lg,
-                            vertical: AppSpacing.sm,
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.support_agent, size: 18),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  'Support Mode — ${impersonatedUser.label} (${impersonatedUser.email})',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                              TextButton.icon(
-                                onPressed: _exitSupportMode,
-                                icon: const Icon(Icons.close),
-                                label: const Text('Exit'),
-                              ),
-                            ],
-                          ),
-                        ),
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(
-                          AppSpacing.lg,
-                          AppSpacing.lg,
-                          AppSpacing.lg,
-                          12,
-                        ),
-                        child: RMTimezoneNoticeBanner(),
-                      ),
-                      Expanded(
-                        child: updated
-                            ? Center(
-                                child: ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth: 1050,
-                                  ),
-                                  child: SizedBox(
-                                    width: double.infinity,
-                                    height: double.infinity,
-                                    child: content,
-                                  ),
-                                ),
-                              )
-                            : content,
-                      ),
+                      Expanded(child: content),
                     ],
                   );
                 },

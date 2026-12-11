@@ -318,163 +318,168 @@ class _MyAnimalsScreenState extends State<MyAnimalsScreen> {
           onPressed: () => _openAnimalEditor(),
         ),
       ],
-      body: Column(
-        children: [
-          if (updated) _buildAnimalControls(),
-          AnimalSyncPanel(
-            ownerId: AppSession.householdOwnerUserId,
-            onRefreshed: _reloadAnimals,
-          ),
-          Expanded(
-            child: FutureBuilder<_AnimalList>(
-              future: _animalsFuture,
-              builder: (context, snap) {
-                if (snap.connectionState != ConnectionState.done) {
-                  return const Center(child: CircularProgressIndicator());
-                }
+      body: FutureBuilder<_AnimalList>(
+        future: _animalsFuture,
+        builder: (context, snap) {
+          final data = snap.data;
+          final animals = data == null
+              ? const <(Map<String, dynamic>, String?)>[]
+              : _visibleAnimals(data, updated: updated);
+          final Widget? status;
+          if (snap.connectionState != ConnectionState.done) {
+            status = const Center(child: CircularProgressIndicator());
+          } else if (snap.hasError) {
+            status = Center(child: Text('Error: ${snap.error}'));
+          } else if (data == null || data.animals.isEmpty) {
+            status = const RMEmptyState(
+              title: 'No animals yet',
+              subtitle:
+                  'Add your animals here so they are ready when entering shows.',
+              icon: Icons.pets_outlined,
+            );
+          } else if (animals.isEmpty) {
+            status = const RMEmptyState(
+              title: 'No matching animals',
+              subtitle: 'Try a different name, ear number, or other detail.',
+              icon: Icons.search_off_outlined,
+            );
+          } else {
+            status = null;
+          }
 
-                if (snap.hasError) {
-                  return Center(child: Text('Error: ${snap.error}'));
-                }
-
-                final data = snap.requireData;
-
-                if (data.animals.isEmpty) {
-                  return const RMEmptyState(
-                    title: 'No animals yet',
-                    subtitle:
-                        'Add your animals here so they are ready when entering shows.',
-                    icon: Icons.pets_outlined,
-                  );
-                }
-
-                final animals = _visibleAnimals(data, updated: updated);
-                if (animals.isEmpty) {
-                  return const RMEmptyState(
-                    title: 'No matching animals',
-                    subtitle:
-                        'Try a different name, ear number, or other detail.',
-                    icon: Icons.search_off_outlined,
-                  );
-                }
-
-                return ListView.builder(
+          return CustomScrollView(
+            slivers: [
+              if (updated) SliverToBoxAdapter(child: _buildAnimalControls()),
+              SliverToBoxAdapter(
+                child: AnimalSyncPanel(
+                  ownerId: ownerId,
+                  onRefreshed: _reloadAnimals,
+                ),
+              ),
+              if (status != null)
+                SliverFillRemaining(hasScrollBody: false, child: status)
+              else
+                SliverPadding(
                   padding: const EdgeInsets.all(AppSpacing.lg),
-                  itemCount: animals.length,
-                  itemBuilder: (context, i) {
-                    final (a, ageClass) = animals[i];
-                    final species = (a['species'] ?? '').toString();
-                    final breed = (a['breed'] ?? '').toString();
-                    final variety = (a['variety'] ?? '').toString();
-                    final sex = displaySexForSpecies(
-                      species: a['species'],
-                      sex: a['sex'],
-                    );
-                    final tattoo = (a['tattoo'] ?? '')
-                        .toString()
-                        .trim()
-                        .toUpperCase();
-                    final name = (a['name'] ?? '').toString().trim();
+                  sliver: SliverList.builder(
+                    itemCount: animals.length,
+                    itemBuilder: (context, i) {
+                      final (a, ageClass) = animals[i];
+                      final species = (a['species'] ?? '').toString();
+                      final breed = (a['breed'] ?? '').toString();
+                      final variety = (a['variety'] ?? '').toString();
+                      final sex = displaySexForSpecies(
+                        species: a['species'],
+                        sex: a['sex'],
+                      );
+                      final tattoo = (a['tattoo'] ?? '')
+                          .toString()
+                          .trim()
+                          .toUpperCase();
+                      final name = (a['name'] ?? '').toString().trim();
 
-                    final title = name.isEmpty
-                        ? '$breed${tattoo.isNotEmpty ? ' ($tattoo)' : ''}'
-                        : '$name${tattoo.isNotEmpty ? ' ($tattoo)' : ''}';
+                      final title = name.isEmpty
+                          ? '$breed${tattoo.isNotEmpty ? ' ($tattoo)' : ''}'
+                          : '$name${tattoo.isNotEmpty ? ' ($tattoo)' : ''}';
 
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: AppSpacing.md),
-                      child: RMCard(
-                        onTap: () => _openAnimalEditor(existing: a),
-                        child: AppTheme.surfaceTextScope(
-                          context,
-                          child: Builder(
-                            builder: (context) => Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        title,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleMedium
-                                            ?.copyWith(
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                      ),
-                                    ),
-                                    PopupMenuButton<String>(
-                                      tooltip: AppSession.supportReadOnly
-                                          ? 'Actions while viewing as this user'
-                                          : 'Actions',
-                                      color: AppColors.surface,
-                                      iconColor: AppColors.text,
-                                      onSelected: (value) {
-                                        if (value == 'edit') {
-                                          _openAnimalEditor(existing: a);
-                                        } else if (value == 'delete') {
-                                          _confirmDeleteAnimal(a);
-                                        }
-                                      },
-                                      itemBuilder: (_) => const [
-                                        PopupMenuItem(
-                                          value: 'edit',
-                                          child: Text('Edit'),
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: AppSpacing.md),
+                        child: RMCard(
+                          onTap: () => _openAnimalEditor(existing: a),
+                          child: AppTheme.surfaceTextScope(
+                            context,
+                            child: Builder(
+                              builder: (context) => Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          title,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .titleMedium
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.w700,
+                                              ),
                                         ),
-                                        PopupMenuItem(
-                                          value: 'delete',
-                                          child: Text('Delete'),
+                                      ),
+                                      PopupMenuButton<String>(
+                                        tooltip: AppSession.supportReadOnly
+                                            ? 'Actions while viewing as this user'
+                                            : 'Actions',
+                                        color: AppColors.surface,
+                                        iconColor: AppColors.text,
+                                        onSelected: (value) {
+                                          if (value == 'edit') {
+                                            _openAnimalEditor(existing: a);
+                                          } else if (value == 'delete') {
+                                            _confirmDeleteAnimal(a);
+                                          }
+                                        },
+                                        itemBuilder: (_) => const [
+                                          PopupMenuItem(
+                                            value: 'edit',
+                                            child: Text('Edit'),
+                                          ),
+                                          PopupMenuItem(
+                                            value: 'delete',
+                                            child: Text('Delete'),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: AppSpacing.sm),
+                                  Wrap(
+                                    spacing: AppSpacing.sm,
+                                    runSpacing: AppSpacing.sm,
+                                    children: [
+                                      RMBadge(
+                                        text: _speciesLabel(species),
+                                        icon: Icons.category_outlined,
+                                      ),
+                                      if (sex.isNotEmpty)
+                                        RMBadge(
+                                          text: sex,
+                                          icon: Icons.info_outline,
                                         ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: AppSpacing.sm),
-                                Wrap(
-                                  spacing: AppSpacing.sm,
-                                  runSpacing: AppSpacing.sm,
-                                  children: [
-                                    RMBadge(
-                                      text: _speciesLabel(species),
-                                      icon: Icons.category_outlined,
-                                    ),
-                                    if (sex.isNotEmpty)
+                                      if (updated &&
+                                          (ageClass != null ||
+                                              _sort == _AnimalSort.ageClass))
+                                        RMBadge(
+                                          text: ageClass ?? 'Class unknown',
+                                          icon: Icons.timeline,
+                                        ),
                                       RMBadge(
-                                        text: sex,
-                                        icon: Icons.info_outline,
+                                        text: _dobBadgeText(a),
+                                        icon: Icons.cake_outlined,
                                       ),
-                                    if (updated &&
-                                        (ageClass != null ||
-                                            _sort == _AnimalSort.ageClass))
-                                      RMBadge(
-                                        text: ageClass ?? 'Class unknown',
-                                        icon: Icons.timeline,
-                                      ),
-                                    RMBadge(
-                                      text: _dobBadgeText(a),
-                                      icon: Icons.cake_outlined,
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: AppSpacing.md),
-                                Text(
-                                  '$breed • $variety',
-                                  style: Theme.of(context).textTheme.bodyMedium
-                                      ?.copyWith(color: AppColors.muted),
-                                ),
-                              ],
+                                    ],
+                                  ),
+                                  const SizedBox(height: AppSpacing.md),
+                                  Text(
+                                    '$breed • $variety',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium
+                                        ?.copyWith(color: AppColors.muted),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    );
-                  },
-                );
-              },
-            ),
-          ),
-        ],
+                      );
+                    },
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }

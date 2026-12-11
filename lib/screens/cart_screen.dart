@@ -1945,6 +1945,74 @@ class _CartScreenState extends State<CartScreen> {
                 },
         ),
       ],
+      bottomNavigationBar:
+          !_loading && !_hasActiveSquareCheckout && _hasCheckoutItems
+          ? Material(
+              color: AppColors.surface,
+              child: AppTheme.surfaceTextScope(
+                context,
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: freeAddons || _freeCart
+                          ? FilledButton(
+                              onPressed:
+                                  _confirming ||
+                                      !_pricingReady ||
+                                      _cartReviewBlocksCheckout ||
+                                      AppSession.supportReadOnly
+                                  ? null
+                                  : _confirmDayOf,
+                              child: Text(
+                                _confirming
+                                    ? 'Confirming…'
+                                    : 'Confirm Free Registration',
+                              ),
+                            )
+                          : _selectedPaymentTiming == 'online'
+                          ? FilledButton.icon(
+                              onPressed: _canPayOnline ? _payOnline : null,
+                              icon: const Icon(Icons.credit_card),
+                              label: Text(
+                                _payingOnline
+                                    ? 'Processing…'
+                                    : _quotePreview == null
+                                    ? 'Awaiting online total'
+                                    : _selectedOnlineProvider == 'square'
+                                    ? 'Continue to Secure Square Checkout'
+                                    : 'Pay ${_money(totalDue, currency: currency)} Online',
+                              ),
+                            )
+                          : FilledButton(
+                              onPressed:
+                                  (_confirming ||
+                                      !_pricingReady ||
+                                      _cartReviewBlocksCheckout ||
+                                      AppSession.supportReadOnly ||
+                                      (_items.isNotEmpty &&
+                                          _deadlinePassed()) ||
+                                      !_hasCheckoutItems)
+                                  ? null
+                                  : _confirmDayOf,
+                              child: Text(
+                                _confirming
+                                    ? 'Confirming…'
+                                    : _addons.isNotEmpty
+                                    ? 'Confirm Registration (Pay at Show)'
+                                    : _items.isEmpty
+                                    ? 'Confirm Fee (Pay at Show)'
+                                    : 'Confirm Entries (Pay at Show)',
+                              ),
+                            ),
+                    ),
+                  ),
+                ),
+              ),
+            )
+          : null,
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
@@ -2526,63 +2594,6 @@ class _CartScreenState extends State<CartScreen> {
                         ),
                       ),
                     ),
-                if (!_hasActiveSquareCheckout)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                    child: SizedBox(
-                      width: double.infinity,
-                      child: freeAddons || _freeCart
-                          ? FilledButton(
-                              onPressed:
-                                  _confirming ||
-                                      !_pricingReady ||
-                                      _cartReviewBlocksCheckout ||
-                                      AppSession.supportReadOnly
-                                  ? null
-                                  : _confirmDayOf,
-                              child: Text(
-                                _confirming
-                                    ? 'Confirming…'
-                                    : 'Confirm Free Registration',
-                              ),
-                            )
-                          : _selectedPaymentTiming == 'online'
-                          ? FilledButton.icon(
-                              onPressed: _canPayOnline ? _payOnline : null,
-                              icon: const Icon(Icons.credit_card),
-                              label: Text(
-                                _payingOnline
-                                    ? 'Processing…'
-                                    : _quotePreview == null
-                                    ? 'Awaiting online total'
-                                    : _selectedOnlineProvider == 'square'
-                                    ? 'Continue to Secure Square Checkout'
-                                    : 'Pay ${_money(totalDue, currency: currency)} Online',
-                              ),
-                            )
-                          : FilledButton(
-                              onPressed:
-                                  (_confirming ||
-                                      !_pricingReady ||
-                                      _cartReviewBlocksCheckout ||
-                                      AppSession.supportReadOnly ||
-                                      (_items.isNotEmpty &&
-                                          _deadlinePassed()) ||
-                                      !_hasCheckoutItems)
-                                  ? null
-                                  : _confirmDayOf,
-                              child: Text(
-                                _confirming
-                                    ? 'Confirming…'
-                                    : _addons.isNotEmpty
-                                    ? 'Confirm Registration (Pay at Show)'
-                                    : _items.isEmpty
-                                    ? 'Confirm Fee (Pay at Show)'
-                                    : 'Confirm Entries (Pay at Show)',
-                              ),
-                            ),
-                    ),
-                  ),
               ],
             ),
     );

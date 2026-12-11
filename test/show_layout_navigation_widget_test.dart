@@ -756,6 +756,24 @@ void main() {
         find.ancestor(of: navigation, matching: find.byType(Scrollable)),
         findsNothing,
       );
+      tester.view.physicalSize = const Size(320, 420);
+      await _render(tester);
+      final timezoneNotice = find.text(
+        'All time is adjusted for your current time zone.',
+      );
+      final showListScroll = find.ancestor(
+        of: timezoneNotice,
+        matching: find.byType(Scrollable),
+      );
+      final showListPosition = tester
+          .state<ScrollableState>(showListScroll)
+          .position;
+      await tester.drag(timezoneNotice.hitTestable(), const Offset(0, -180));
+      await _render(tester);
+      expect(showListPosition.pixels, greaterThan(0));
+      showListPosition.jumpTo(0);
+      tester.view.physicalSize = const Size(390, 844);
+      await _render(tester);
       expect(find.widgetWithText(TextField, 'Search shows'), findsOneWidget);
       expect(find.text('Sort by'), findsNothing);
       await tester.tap(find.text('Filters'));
@@ -946,6 +964,25 @@ void main() {
       final juniper = find.text('Juniper (RM2)');
       final pepper = find.text('Pepper (RM10)');
       final clover = find.text('Clover (RM1)');
+      tester.view.physicalSize = const Size(320, 420);
+      await _render(tester);
+      final animalScroll = find
+          .descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        clover.hitTestable(),
+        160,
+        scrollable: animalScroll,
+      );
+      await _render(tester);
+      expect(clover.hitTestable(), findsOneWidget);
+      expect(searchAnimals.hitTestable(), findsNothing);
+      tester.state<ScrollableState>(animalScroll).position.jumpTo(0);
+      tester.view.physicalSize = const Size(390, 1050);
+      await _render(tester);
       await tester.enterText(searchAnimals, 'RABBIT rm10');
       await _render(tester);
       expect(pepper, findsOneWidget);

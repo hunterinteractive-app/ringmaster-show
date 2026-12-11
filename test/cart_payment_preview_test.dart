@@ -84,10 +84,10 @@ void main() {
               ];
             } else if (path.endsWith('/get_show_checkout_options')) {
               data = {
-                'payment_timing_mode': 'online_only',
+                'payment_timing_mode': 'online_or_at_show',
                 'allow_online': true,
-                'allow_at_show': false,
-                'require_online_payment': true,
+                'allow_at_show': true,
+                'require_online_payment': false,
                 'default_online_provider': 'stripe',
                 'providers': [
                   {'provider': 'stripe', 'enabled': true, 'ready': true},
@@ -141,6 +141,16 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      tester.view.physicalSize = const Size(320, 420);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Confirm Entries (Pay at Show)').hitTestable(),
+        findsOneWidget,
+      );
+      tester.view.physicalSize = const Size(1400, 2200);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Pay online'));
+      await tester.pumpAndSettle();
       expect(
         find.text('Unable to calculate the online total. Please retry.'),
         findsOneWidget,
@@ -166,6 +176,19 @@ void main() {
         ),
       );
       expect(ready.onPressed, isNotNull);
+      tester.view.physicalSize = const Size(320, 420);
+      await tester.pumpAndSettle();
+      final payment = find.text(r'Pay $10.84 Online');
+      final cartScroll = find.byType(Scrollable).first;
+      final position = tester.state<ScrollableState>(cartScroll).position;
+      position.jumpTo(position.minScrollExtent);
+      await tester.pumpAndSettle();
+      expect(payment.hitTestable(), findsOneWidget);
+      await tester.drag(cartScroll, const Offset(0, -160));
+      await tester.pumpAndSettle();
+      expect(position.pixels, greaterThan(position.minScrollExtent));
+      expect(payment.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
       // Do not click Pay: this test only verifies the preview and recovery state.
       await tester.pump(const Duration(minutes: 5));
     },
