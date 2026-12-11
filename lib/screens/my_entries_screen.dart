@@ -7,13 +7,11 @@ import '../widgets/entry_section_selection_dialog.dart';
 // ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
 
 import 'package:flutter/material.dart';
-import 'dart:convert';
 import 'dart:html' as html;
 import 'package:ringmaster_show/services/ringmaster_backend.dart';
 import 'package:ringmaster_show/widgets/ringmaster_page_shell.dart';
 
 import 'admin/closeout/data/report_catalog_order.dart';
-import 'admin/closeout/utils/report_entry_order.dart';
 import 'my_animals_screen.dart';
 import 'show_addon_registrations_screen.dart';
 import 'account_settings_screen.dart';
@@ -25,6 +23,7 @@ import '../services/show_addon_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/date_time_utils.dart';
 import '../utils/entry_class_name.dart';
+import '../utils/exhibitor_entries_report.dart';
 import '../widgets/edit_entry_dialog.dart';
 import '../utils/entry_change_deadlines.dart';
 import '../widgets/exhibitor_navigation.dart';
@@ -226,7 +225,8 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
       final selectColumns =
           'id,show_id,exhibitor_id,animal_id,'
           '${updated ? 'animal_name,' : ''}species,tattoo,meat_pen_id,meat_pen_tattoos,breed,variety,sex,'
-          'class_name,status,is_fur,section_id,created_at,exhibitor_user_id';
+          'class_name,status,is_fur,fur_variety,section_id,created_at,exhibitor_user_id,'
+          'animal:animals!entries_animal_id_fkey(sex)';
 
       final rowsById = <String, Map<String, dynamic>>{};
 
@@ -992,247 +992,21 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
       return;
     }
 
-    String esc(dynamic value) => htmlEscape.convert((value ?? '').toString());
-
-    final exhibitorIds = exhibitorBuckets.keys.toList()
-      ..sort(
-        (a, b) => _exhibitorLabelById(
-          a,
-        ).toLowerCase().compareTo(_exhibitorLabelById(b).toLowerCase()),
-      );
-
-    final totalEntries = exhibitorBuckets.values.fold<int>(
-      0,
-      (sum, list) => sum + list.length,
-    );
-
     final generatedAt = formatLocalDateTime(DateTime.now().toIso8601String());
     final closeAt = _parseTs(_showsById[showId]?['entry_close_at']);
     final deadlineText = closeAt == null
         ? 'Entry deadline not set'
         : 'Entry deadline: ${formatLocalDateTime(closeAt.toIso8601String())}';
 
-    final buffer = StringBuffer();
-
-    buffer.writeln('''
-<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <title>${esc(showName)} Entries</title>
-  <style>
-    @page { size: letter; margin: 0.45in; }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: Arial, Helvetica, sans-serif;
-      color: #111827;
-      background: #ffffff;
-      font-size: 12px;
-    }
-    .header {
-      border: 2px solid #0f2d52;
-      border-radius: 12px;
-      padding: 16px 18px;
-      margin-bottom: 16px;
-      background: #f8fafc;
-    }
-    .brand {
-      font-size: 12px;
-      text-transform: uppercase;
-      letter-spacing: 1.5px;
-      color: #0f2d52;
-      font-weight: 700;
-      margin-bottom: 4px;
-    }
-    h1 {
-      margin: 0;
-      font-size: 24px;
-      color: #0f2d52;
-    }
-    .subtitle {
-      margin-top: 6px;
-      color: #374151;
-      font-size: 13px;
-    }
-    .summary {
-      display: flex;
-      gap: 10px;
-      flex-wrap: wrap;
-      margin-top: 12px;
-    }
-    .pill {
-      border: 1px solid #cbd5e1;
-      border-radius: 999px;
-      padding: 6px 10px;
-      background: #ffffff;
-      font-weight: 700;
-      color: #1f2937;
-    }
-    .notice {
-      border-left: 5px solid #f6c834;
-      padding: 10px 12px;
-      margin: 0 0 16px 0;
-      background: #fffbeb;
-      color: #374151;
-      line-height: 1.4;
-    }
-    .exhibitor {
-      break-inside: avoid;
-      page-break-inside: avoid;
-      margin-bottom: 18px;
-      border: 1px solid #d1d5db;
-      border-radius: 12px;
-      overflow: hidden;
-    }
-    .exhibitor-head {
-      background: #0f2d52;
-      color: #ffffff;
-      padding: 10px 12px;
-      display: flex;
-      justify-content: space-between;
-      gap: 12px;
-      align-items: center;
-      font-weight: 700;
-    }
-    .entry-count {
-      font-size: 11px;
-      background: rgba(255,255,255,.16);
-      border-radius: 999px;
-      padding: 4px 8px;
-      white-space: nowrap;
-    }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-    }
-    th {
-      background: #e5e7eb;
-      color: #111827;
-      text-align: left;
-      font-size: 10px;
-      text-transform: uppercase;
-      letter-spacing: .4px;
-      padding: 7px 6px;
-      border-bottom: 1px solid #9ca3af;
-    }
-    td {
-      padding: 7px 6px;
-      border-bottom: 1px solid #e5e7eb;
-      vertical-align: top;
-    }
-    tr:last-child td { border-bottom: none; }
-    tr:nth-child(even) td { background: #f9fafb; }
-    .status-scratched {
-      color: #991b1b;
-      font-weight: 700;
-    }
-    .footer {
-      margin-top: 18px;
-      padding-top: 10px;
-      border-top: 1px solid #d1d5db;
-      color: #6b7280;
-      font-size: 10px;
-      display: flex;
-      justify-content: space-between;
-      gap: 12px;
-    }
-    @media print {
-      .no-print { display: none; }
-      body { font-size: 11px; }
-      .exhibitor { break-inside: avoid; page-break-inside: avoid; }
-    }
-  </style>
-</head>
-<body>
-  <div class="header">
-    <div class="brand">RingMaster Show</div>
-    <h1>${esc(showName)}</h1>
-    <div class="subtitle">Exhibitor Entries Report</div>
-    <div class="summary">
-      <div class="pill">${exhibitorIds.length} exhibitor${exhibitorIds.length == 1 ? '' : 's'}</div>
-      <div class="pill">$totalEntries entr${totalEntries == 1 ? 'y' : 'ies'}</div>
-      <div class="pill">${esc(deadlineText)}</div>
-    </div>
-  </div>
-
-  <div class="notice">
-    Please review all entries carefully. If anything is incorrect, contact the show secretary before judging begins.
-    This report is intended to match the check-in style used by show administration.
-  </div>
-''');
-
-    for (final exhibitorId in exhibitorIds) {
-      final exhibitorName = _exhibitorLabelById(exhibitorId);
-      final entries = List<Map<String, dynamic>>.from(
-        exhibitorBuckets[exhibitorId] ?? const [],
-      )..sort(compareReportEntryRows);
-
-      buffer.writeln('''
-  <section class="exhibitor">
-    <div class="exhibitor-head">
-      <div>${esc(exhibitorName)}</div>
-      <div class="entry-count">${entries.length} entr${entries.length == 1 ? 'y' : 'ies'}</div>
-    </div>
-    <table>
-      <thead>
-        <tr>
-          <th>Section</th>
-          <th>Animal</th>
-          <th>Tattoo / Ear #</th>
-          <th>Breed</th>
-          <th>Variety</th>
-          <th>Class</th>
-          <th>Sex</th>
-          <th>Status</th>
-        </tr>
-      </thead>
-      <tbody>
-''');
-
-      for (final e in entries) {
-        final rawStatus = (e['status'] ?? 'entered').toString().trim();
-        final status = rawStatus.isEmpty ? 'entered' : rawStatus;
-        final statusClass = status.toLowerCase() == 'scratched'
-            ? ' class="status-scratched"'
-            : '';
-
-        buffer.writeln('''
-        <tr>
-          <td>${esc(_sectionLabel(e['section_id']))}</td>
-          <td>${esc(e['animal_name'])}</td>
-          <td>${esc(e['tattoo'])}</td>
-          <td>${esc(e['breed'])}</td>
-          <td>${esc(e['variety'])}</td>
-          <td>${esc(displayClassNameForSpecies(species: e['species'], className: e['class_name']))}</td>
-          <td>${esc(displaySexForSpecies(species: e['species'], sex: e['sex'], className: e['class_name']))}</td>
-          <td$statusClass>${esc(status)}</td>
-        </tr>
-''');
-      }
-
-      buffer.writeln('''
-      </tbody>
-    </table>
-  </section>
-''');
-    }
-
-    buffer.writeln('''
-  <div class="footer">
-    <div>Generated by RingMaster Show</div>
-    <div>$generatedAt</div>
-  </div>
-  <script>
-    window.addEventListener('load', function () {
-      setTimeout(function () { window.print(); }, 350);
-    });
-  </script>
-</body>
-</html>
-''');
-
-    final blob = html.Blob([buffer.toString()], 'text/html;charset=utf-8');
+    final report = buildExhibitorEntriesReport(
+      showName: showName,
+      exhibitorBuckets: exhibitorBuckets,
+      exhibitorLabel: _exhibitorLabelById,
+      sectionLabel: _sectionLabel,
+      deadlineText: deadlineText,
+      generatedAt: generatedAt,
+    );
+    final blob = html.Blob([report], 'text/html;charset=utf-8');
     final url = html.Url.createObjectUrlFromBlob(blob);
     html.window.open(url, '_blank');
 
