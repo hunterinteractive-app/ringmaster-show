@@ -1,4 +1,26 @@
 import { buildPdfBytes } from "./pdf.ts";
+
+async function readPdfText(pdf: Uint8Array): Promise<string | undefined> {
+  const permission = await Deno.permissions.query({
+    name: "run",
+    command: "pdftotext",
+  });
+  if (permission.state !== "granted") return;
+  const child = new Deno.Command("pdftotext", {
+    args: ["-layout", "-", "-"],
+    stdin: "piped",
+    stdout: "piped",
+    stderr: "piped",
+  }).spawn();
+  const input = child.stdin.getWriter();
+  const [output] = await Promise.all([
+    child.output(),
+    input.write(pdf).then(() => input.close()),
+  ]);
+  if (!output.success) throw new Error(new TextDecoder().decode(output.stderr));
+  return new TextDecoder().decode(output.stdout);
+}
+
 Deno.test("scheduled wave sheet renders with all wave information", async () => {
   const pdf = await buildPdfBytes({
     show: {
@@ -18,6 +40,9 @@ Deno.test("scheduled wave sheet renders with all wave information", async () => 
       entry_id: `e${i}`,
       exhibitor_label: "Test Exhibitor",
       exhibitor_number: 1096,
+      section_id: "open-a",
+      section_kind: "open",
+      section_letter: "A",
       breed: i % 2 ? "American" : "Himalayan",
       tattoo: `W${i + 1}`,
       class_name: "Senior",
@@ -30,6 +55,20 @@ Deno.test("scheduled wave sheet renders with all wave information", async () => 
   if (
     pdf.length < 1000 || new TextDecoder().decode(pdf.slice(0, 5)) !== "%PDF-"
   ) throw new Error(`Expected PDF, received ${pdf.length} bytes`);
+  const text = await readPdfText(pdf);
+  if (text) {
+    const pages = text.split("\f").filter((page) => page.trim());
+    if (
+      pages.length < 2 ||
+      pages.some((page) =>
+        !/^\s*Open A\s*$/m.test(page) || !/Ear #\s+Coop #/.test(page)
+      )
+    ) {
+      throw new Error(
+        "Each page must repeat the show heading and table header",
+      );
+    }
+  }
   const output = Deno.env.get("WAVE_EMAIL_PDF_PREVIEW");
   if (output) await Deno.writeFile(output, pdf);
 });
@@ -55,7 +94,7 @@ Deno.test("normal emailed sheet retains its layout with a long name and account 
   if (output) await Deno.writeFile(output, pdf);
 });
 
-Deno.test("normal emailed sheets distinguish Fur/Wool and regular entries by section", async () => {
+Deno.test("emailed sheets sort by show, breed, group, variety, and sex", async () => {
   const entry = {
     exhibitor_label: "Test Exhibitor",
     tattoo: "ANGORA1",
@@ -64,45 +103,88 @@ Deno.test("normal emailed sheets distinguish Fur/Wool and regular entries by sec
     section_kind: "open",
     class_name: "Senior",
     variety: "White",
+    variety_sort_order: 2,
   };
-  const openA = { section_id: "a", section_letter: "A" };
-  const openB = { section_id: "b", section_letter: "B" };
+  const openA = { section_id: "a", section_letter: "A", section_sort_order: 2 };
+  const openB = { section_id: "b", section_letter: "B", section_sort_order: 1 };
   const pdf = await buildPdfBytes({
     show: { name: "Fur/Wool Check-In Preview" },
     sectionLabel: "All Shows",
     entries: [
-      { ...entry, ...openB, is_fur: true, animal_sex: "Doe" },
       { ...entry, ...openA, is_fur: true, fur_variety: "Colored" },
+      { ...entry, ...openB, is_fur: true, animal_sex: "Doe" },
       { ...entry, ...openA, sex: "Buck" },
+      {
+        ...entry,
+        ...openA,
+        animal_id: "french-angora",
+        breed: "French Angora",
+        tattoo: "ANGORA2",
+        sex: "Doe",
+      },
+      {
+        ...entry,
+        ...openA,
+        animal_id: "second-english-angora",
+        tattoo: "ANGORA3",
+        sex: "Doe",
+      },
+      {
+        ...entry,
+        ...openA,
+        animal_id: "colored-doe",
+        tattoo: "ANGORA4",
+        variety: "Colored",
+        variety_sort_order: 1,
+        sex: "Doe",
+      },
+      {
+        ...entry,
+        ...openA,
+        animal_id: "white-buck",
+        tattoo: "ANGORA5",
+        sex: "Buck",
+      },
+      {
+        ...entry,
+        ...openA,
+        animal_id: "group-first",
+        tattoo: "ANGORA6",
+        group_name: "Z Group",
+        group_sort_order: 1,
+        sex: "Doe",
+      },
+      {
+        ...entry,
+        ...openA,
+        animal_id: "group-second",
+        tattoo: "ANGORA7",
+        group_name: "A Group",
+        group_sort_order: 2,
+        sex: "Buck",
+      },
     ],
   });
   if (pdf.length < 1000) throw new Error("Expected a complete check-in sheet");
 
-  const permission = await Deno.permissions.query({
-    name: "run",
-    command: "pdftotext",
-  });
-  if (permission.state !== "granted") return;
-  const child = new Deno.Command("pdftotext", {
-    args: ["-layout", "-", "-"],
-    stdin: "piped",
-    stdout: "piped",
-    stderr: "piped",
-  }).spawn();
-  const input = child.stdin.getWriter();
-  const [output] = await Promise.all([
-    child.output(),
-    input.write(pdf).then(() => input.close()),
-  ]);
-  if (!output.success) throw new Error(new TextDecoder().decode(output.stderr));
-  const text = new TextDecoder().decode(output.stdout);
-  const rows = [...text.matchAll(/^\s*Open [AB]\s+ANGORA1[^\n]*/gm)].map(
-    (row) => row[0].trim().replace(/\s+/g, " "),
-  );
+  const text = await readPdfText(pdf);
+  if (!text) return;
+  if (!/Number Entered\s+9/.test(text)) {
+    throw new Error("The entry count must include the paired Fur/Wool entry");
+  }
+  const rows = text.split("\n").map((line) => line.trim().replace(/\s+/g, " "))
+    .filter((line) => /^(?:Open [AB]$|ANGORA[1-7] )/.test(line));
   const expected = [
-    "Open A ANGORA1 English Angora White Senior Buck",
-    "Open A ANGORA1 English Angora Colored Fur / Wool Buck X",
-    "Open B ANGORA1 English Angora White Fur / Wool Doe X",
+    "Open B",
+    "ANGORA1 English Angora White Fur / Wool Doe X",
+    "Open A",
+    "ANGORA6 English Angora Z Group / White Senior Doe",
+    "ANGORA7 English Angora A Group / White Senior Buck",
+    "ANGORA4 English Angora Colored Senior Doe",
+    "ANGORA1 English Angora White (Fur/Wool: Colored) Senior Buck X",
+    "ANGORA5 English Angora White Senior Buck",
+    "ANGORA3 English Angora White Senior Doe",
+    "ANGORA2 French Angora White Senior Doe",
   ];
   if (rows.join("\n") !== expected.join("\n")) {
     throw new Error(`Unexpected check-in rows:\n${rows.join("\n")}`);
