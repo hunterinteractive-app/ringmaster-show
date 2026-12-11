@@ -17,13 +17,33 @@ export function exhibitorName(entry: Record<string, unknown>): string {
   return safe(entry, "exhibitor_label") || "(Unknown Exhibitor)";
 }
 
-export function groupVarietyLabel(row: Record<string, unknown>): string {
+function isFurEntry(row: Record<string, unknown>): boolean {
+  return safe(row, "is_fur").toLowerCase() === "true" ||
+    /\b(?:fur|wool)\b/i.test(safe(row, "class_name"));
+}
+
+function groupVarietyLabel(row: Record<string, unknown>): string {
+  const furVariety = isFurEntry(row) && safe(row, "fur_variety");
+  if (furVariety) return furVariety;
   const groupName = safe(row, "group_name");
   const variety = safe(row, "variety");
 
   if (groupName && variety) return `${groupName} / ${variety}`;
   if (groupName) return groupName;
   return variety;
+}
+
+function entrySectionLabel(row: Record<string, unknown>): string {
+  const kind = safe(row, "section_kind");
+  return safe(row, "section_display_name") ||
+    [kind.charAt(0).toUpperCase() + kind.slice(1), safe(row, "section_letter")]
+      .filter(Boolean).join(" ");
+}
+
+function animalSectionKey(row: Record<string, unknown>): string {
+  const animalId = safe(row, "animal_id");
+  const sectionId = safe(row, "section_id");
+  return animalId && sectionId ? `${animalId}|${sectionId}` : "";
 }
 
 export function displayAgeClassOnly(raw: string): string {
@@ -66,7 +86,25 @@ export function buildPdfBytes({
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", reject);
 
-    const first = entries[0] ?? {};
+    const sortedEntries = [...entries].sort((a, b) =>
+      safe(a, "section_kind").localeCompare(safe(b, "section_kind")) ||
+      Number(a.section_sort_order ?? 0) - Number(b.section_sort_order ?? 0) ||
+      safe(a, "section_letter").localeCompare(safe(b, "section_letter")) ||
+      safe(a, "tattoo").localeCompare(safe(b, "tattoo")) ||
+      safe(a, "breed").localeCompare(safe(b, "breed")) ||
+      Number(isFurEntry(a)) - Number(isFurEntry(b)) ||
+      groupVarietyLabel(a).localeCompare(groupVarietyLabel(b))
+    );
+    const breedSexByAnimalAndSection = new Map<string, string>();
+    for (const entry of sortedEntries) {
+      const key = animalSectionKey(entry);
+      const sex = safe(entry, "sex");
+      if (key && sex && !isFurEntry(entry)) {
+        breedSexByAnimalAndSection.set(key, sex);
+      }
+    }
+
+    const first = sortedEntries[0] ?? {};
     const name = exhibitorName(first);
     const exhibitorNumber = safe(first, "exhibitor_number");
     const exhibitorLabel = exhibitorNumber
@@ -101,7 +139,7 @@ export function buildPdfBytes({
     // Keep the normal emailed sheet's name/count bar. Allow a long name and
     // exhibitor number to wrap without clipping or overlapping the entry count.
     const exhibitorY = doc.y;
-    const barWidth = wave ? 556 : 540;
+    const barWidth = 556;
     doc.fontSize(11).font("Helvetica-Bold");
     const barHeight = Math.max(
       24,
@@ -175,26 +213,17 @@ export function buildPdfBytes({
 
     const startX = 28;
     let y = doc.y;
-    const cols = wave
-      ? [
-        { label: "Section", width: 65 },
-        { label: "Ear #", width: 50 },
-        { label: "Coop #", width: 45 },
-        { label: "Breed", width: 100 },
-        { label: "Group / Variety", width: 135 },
-        { label: "Class", width: 71 },
-        { label: "Sex", width: 55 },
-        { label: "Fur", width: 35 },
-      ]
-      : [
-        { label: "Ear #", width: 60 },
-        { label: "Coop #", width: 55 },
-        { label: "Breed", width: 110 },
-        { label: "Group / Variety", width: 150 },
-        { label: "Class", width: 70 },
-        { label: "Sex", width: 45 },
-        { label: "Fur", width: 35 },
-      ];
+    const cols = [
+      { label: "Section", width: 65 },
+      { label: "Ear #", width: wave ? 50 : 60 },
+      { label: "Coop #", width: 45 },
+      { label: "Breed", width: 100 },
+      { label: "Group / Variety", width: wave ? 135 : 125 },
+      { label: "Class", width: 71 },
+      { label: "Sex", width: 55 },
+      { label: "Fur", width: 35 },
+    ];
+    const columnLabels = cols.map((c) => c.label);
 
     function row(values: string[], header = false) {
       let x = startX;
@@ -203,7 +232,7 @@ export function buildPdfBytes({
       if (y + rowHeight > 740) {
         doc.addPage();
         y = 28;
-        if (wave && !header) row(cols.map((c) => c.label), true);
+        if (!header) row(columnLabels, true);
       }
 
       for (let i = 0; i < cols.length; i++) {
@@ -224,29 +253,25 @@ export function buildPdfBytes({
       y += rowHeight;
     }
 
-    row(cols.map((c) => c.label), true);
+    row(columnLabels, true);
 
-    for (const e of entries) {
-      const furMark = safe(e, "is_fur").toLowerCase() === "true" ||
-          safe(e, "class_name").toLowerCase().includes("fur")
-        ? "X"
-        : "";
+    for (const e of sortedEntries) {
+      const fur = isFurEntry(e);
+      const sex = safe(e, "sex") ||
+        (fur
+          ? breedSexByAnimalAndSection.get(animalSectionKey(e)) ||
+            safe(e, "animal_sex")
+          : "");
 
       row([
-        ...(wave
-          ? [
-            safe(e, "section_display_name") ||
-            [safe(e, "section_kind"), safe(e, "section_letter")].filter(Boolean)
-              .join(" "),
-          ]
-          : []),
+        entrySectionLabel(e),
         safe(e, "animal_name") || safe(e, "tattoo"),
         safe(e, "coop_number"),
         safe(e, "breed"),
         groupVarietyLabel(e),
-        displayAgeClassOnly(safe(e, "class_name")),
-        safe(e, "sex"),
-        furMark,
+        fur ? "Fur / Wool" : displayAgeClassOnly(safe(e, "class_name")),
+        sex,
+        fur ? "X" : "",
       ]);
     }
 
@@ -263,7 +288,7 @@ export function buildPdfBytes({
       }
     } else {
       doc.moveDown();
-      doc.fontSize(9).text("RingMaster Show", 28, 760);
+      doc.fontSize(9).text("RingMaster Show", 28, 760, { lineBreak: false });
     }
     doc.end();
   });

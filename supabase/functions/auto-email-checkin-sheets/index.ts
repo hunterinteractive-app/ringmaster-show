@@ -9,14 +9,12 @@ import {
 } from "./helpers.ts";
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.110.2";
-import {
-  buildPdfBytes,
-  exhibitorName,
-  groupVarietyLabel,
-  safe,
-} from "./pdf.ts";
+import { buildPdfBytes, exhibitorName, safe } from "./pdf.ts";
 import { Buffer } from "node:buffer";
-import { loadShowCopyAddress, showCopyRecipients } from "../_shared/show_email_copy.ts";
+import {
+  loadShowCopyAddress,
+  showCopyRecipients,
+} from "../_shared/show_email_copy.ts";
 
 let supabase = createClient(
   Deno.env.get("SUPABASE_URL") ?? "",
@@ -85,7 +83,6 @@ function safeFileName(value: string): string {
 
 function groupByExhibitor(
   entries: Record<string, unknown>[],
-  useWaves = false,
 ): Map<string, Record<string, unknown>[]> {
   const map = new Map<string, Record<string, unknown>[]>();
 
@@ -95,27 +92,10 @@ function groupByExhibitor(
     map.get(exId)!.push(e);
   }
 
-  for (const list of map.values()) {
-    list.sort((a, b) => {
-      const sectionCmp =
-        safe(a, "section_kind").localeCompare(safe(b, "section_kind")) ||
-        Number(a.section_sort_order ?? 0) - Number(b.section_sort_order ?? 0) ||
-        safe(a, "section_letter").localeCompare(safe(b, "section_letter"));
-      if (useWaves && sectionCmp !== 0) return sectionCmp;
-      const tattooCmp = safe(a, "tattoo").localeCompare(safe(b, "tattoo"));
-      if (tattooCmp !== 0) return tattooCmp;
-
-      const breedCmp = safe(a, "breed").localeCompare(safe(b, "breed"));
-      if (breedCmp !== 0) return breedCmp;
-
-      return groupVarietyLabel(a).localeCompare(groupVarietyLabel(b));
-    });
-  }
-
   return map;
 }
 
-async function enrichCoopNumbers(
+async function enrichEntriesForPdf(
   showId: string,
   coopNumberingMode: string,
   entries: Record<string, unknown>[],
@@ -130,26 +110,25 @@ async function enrichCoopNumbers(
     ),
   );
 
-  const animalIdByEntryId = new Map<string, string>();
+  const detailsByEntryId = new Map<string, Record<string, unknown>>();
   const pageSize = 100;
 
   for (let i = 0; i < entryIds.length; i += pageSize) {
     const chunk = entryIds.slice(i, i + pageSize);
 
+    // The report RPC supplies neither Fur/Wool flags nor the linked animal.
     const { data, error } = await supabase
       .from("entries")
-      .select("id, animal_id")
+      .select(
+        "id,animal_id,is_fur,fur_variety,animal:animals!entries_animal_id_fkey(sex)",
+      )
+      .eq("show_id", showId)
       .in("id", chunk);
 
     if (error) throw error;
 
     for (const row of data ?? []) {
-      const entryId = String(row.id ?? "").trim();
-      const animalId = String(row.animal_id ?? "").trim();
-
-      if (entryId && animalId) {
-        animalIdByEntryId.set(entryId, animalId);
-      }
+      detailsByEntryId.set(row.id, row);
     }
   }
 
@@ -179,7 +158,12 @@ async function enrichCoopNumbers(
     }
   }
 
-  const animalIds = Array.from(new Set(animalIdByEntryId.values()));
+  const animalIds = [
+    ...new Set(
+      [...detailsByEntryId.values()].map((row) => safe(row, "animal_id"))
+        .filter(Boolean),
+    ),
+  ];
   const coopNumberByAnimalAndScope = new Map<string, string>();
 
   for (let i = 0; i < animalIds.length; i += pageSize) {
@@ -210,7 +194,8 @@ async function enrichCoopNumbers(
 
   for (const entry of entries) {
     const entryId = safe(entry, "entry_id") || safe(entry, "id");
-    const animalId = animalIdByEntryId.get(entryId) ?? "";
+    const detail = detailsByEntryId.get(entryId);
+    const animalId = detail ? safe(detail, "animal_id") : "";
 
     const sectionId = safe(entry, "section_id");
     const sectionKind = safe(entry, "section_kind").toLowerCase() ||
@@ -225,6 +210,14 @@ async function enrichCoopNumbers(
 
     entry["animal_id"] = animalId;
     entry["coop_number"] = coopNumber;
+    if (detail) {
+      entry.is_fur = detail.is_fur;
+      entry.fur_variety = detail.fur_variety;
+      const animal = detail.animal;
+      if (animal && typeof animal === "object" && "sex" in animal) {
+        entry.animal_sex = animal.sex;
+      }
+    }
   }
 }
 
@@ -495,8 +488,8 @@ async function processShow(
       wave = data[0];
     }
     const rows = await loadEntries(showId, waveId);
-    await enrichCoopNumbers(showId, safe(show, "coop_numbering_mode"), rows);
-    const groups = groupByExhibitor(rows, Boolean(waveId));
+    await enrichEntriesForPdf(showId, safe(show, "coop_numbering_mode"), rows);
+    const groups = groupByExhibitor(rows);
     const receipts = await loadAllPages<Record<string, unknown>>(
       async (from, to) => {
         const { data, error } = await supabase.from(
@@ -520,7 +513,11 @@ async function processShow(
       String(r.error)
     );
     const replyTo = await replyToForShow(show);
-    const copyEmail = await loadShowCopyAddress(supabase, showId, "checkin_sheets");
+    const copyEmail = await loadShowCopyAddress(
+      supabase,
+      showId,
+      "checkin_sheets",
+    );
     const checkinUrl = await loadCheckinLink(showId);
     let attempted = 0;
     const started = Date.now();
@@ -701,7 +698,7 @@ serve(async (req) => {
         "id,name,coop_numbering_mode",
       ).eq("id", body.show_id).single();
       if (error) throw error;
-      await enrichCoopNumbers(
+      await enrichEntriesForPdf(
         body.show_id,
         safe(show, "coop_numbering_mode"),
         rows,
