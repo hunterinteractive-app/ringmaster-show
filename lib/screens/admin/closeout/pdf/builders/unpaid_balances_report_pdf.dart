@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:ringmaster_show/reporting_core/assets/report_asset_loader.dart';
@@ -67,6 +68,7 @@ class UnpaidBalancesReportPdfBuilder {
     pdf.addPage(
       pw.MultiPage(
         pageFormat: PdfPageFormat.letter.landscape,
+        maxPages: data.rows.length + 2,
         margin: const pw.EdgeInsets.fromLTRB(24, 24, 24, 34),
         theme: theme,
         header: (_) => _header(data, logoImage),
@@ -297,7 +299,7 @@ class UnpaidBalancesReportPdfBuilder {
           child: _sectionsWidget(row.sections),
         ),
         textCell(
-          row.entryCount.toString(),
+          (row.entryCount + row.furCount).toString(),
           alignment: pw.Alignment.centerRight,
         ),
         textCell(
@@ -336,7 +338,7 @@ class UnpaidBalancesReportPdfBuilder {
               (s) => pw.Padding(
                 padding: const pw.EdgeInsets.only(bottom: 1),
                 child: pw.Text(
-                  '${s.label}: ${s.count}',
+                  '${s.label}: ${s.count + s.furCount}',
                   style: const pw.TextStyle(fontSize: 7),
                 ),
               ),
@@ -360,7 +362,7 @@ class UnpaidBalancesReportPdfBuilder {
               (s) => pw.Padding(
                 padding: const pw.EdgeInsets.only(bottom: 1),
                 child: pw.Text(
-                  '${s.label}: ${s.count}',
+                  '${s.label}: ${s.count + s.furCount}',
                   style: const pw.TextStyle(fontSize: 7),
                 ),
               ),
@@ -392,6 +394,7 @@ class UnpaidBalancesReportPdfBuilder {
   }
 
   pw.Widget _totals(UnpaidBalancesReportData data) {
+    final entryCountFormat = NumberFormat.decimalPattern('en_US');
     final totals = <String, double>{};
     for (final row in data.rows) {
       final currency = row.currency ?? data.currency;
@@ -413,7 +416,19 @@ class UnpaidBalancesReportPdfBuilder {
           crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [
             _totalLine('Total Exhibitors', '${data.totalExhibitors}'),
-            _totalLine('Total Entries', '${data.totalEntries}'),
+            _totalLine(
+              'Total Entries',
+              entryCountFormat.format(data.totalEntries + data.totalFurEntries),
+              bold: true,
+            ),
+            _totalLine(
+              'Regular Entries',
+              entryCountFormat.format(data.totalEntries),
+            ),
+            _totalLine(
+              'Fur/Wool Entries',
+              entryCountFormat.format(data.totalFurEntries),
+            ),
             pw.SizedBox(height: 4),
             pw.Divider(thickness: 0.5),
             for (final total in totals.entries)
