@@ -22,6 +22,7 @@ class ContestField {
     this.onlyCategory = '',
     this.onlyDivision = '',
     this.wsgGarmentOnly = false,
+    this.wsgClassFamilies = const [],
   }) : id = id ?? const Uuid().v4(),
        options = options ?? [];
   final String id;
@@ -32,10 +33,16 @@ class ContestField {
   int maxLength;
   String onlyCategory, onlyDivision;
   final bool wsgGarmentOnly;
+  final List<String> wsgClassFamilies;
   bool visibleFor(String? category, String? division) =>
       (onlyCategory.isEmpty || category == onlyCategory) &&
       (onlyDivision.isEmpty || division == onlyDivision) &&
-      (!wsgGarmentOnly || category?.startsWith('Garment ') == true);
+      (!wsgGarmentOnly ||
+          WsgClassFamily.fromClassName(category) == WsgClassFamily.garment) &&
+      (wsgClassFamilies.isEmpty ||
+          wsgClassFamilies.contains(
+            WsgClassFamily.fromClassName(category)?.name,
+          ));
   factory ContestField.fromJson(Map<String, dynamic> row) => ContestField(
     id: row['id'] as String,
     label: row['label'] as String,
@@ -46,6 +53,7 @@ class ContestField {
     onlyCategory: row['only_category'] as String? ?? '',
     onlyDivision: row['only_division'] as String? ?? '',
     wsgGarmentOnly: row['wsg_garment_only'] == true,
+    wsgClassFamilies: (row['wsg_class_families'] as List? ?? []).cast<String>(),
   );
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -57,6 +65,7 @@ class ContestField {
     'only_category': onlyCategory,
     'only_division': onlyDivision,
     if (wsgGarmentOnly) 'wsg_garment_only': true,
+    if (wsgClassFamilies.isNotEmpty) 'wsg_class_families': wsgClassFamilies,
   };
   String? validate(dynamic value) {
     if (type == 'file') {

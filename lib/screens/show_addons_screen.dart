@@ -590,9 +590,20 @@ class _AddonEntryDialogState extends State<AddonEntryDialog> {
   );
   late final String _id =
       widget.existing?['id']?.toString() ?? const Uuid().v4();
-  late final Map<String, dynamic> _data = Map<String, dynamic>.from(
-    jsonDecode(jsonEncode(widget.existing?['registration_data'] ?? {})),
-  );
+  late final Map<String, dynamic> _data = _initialRegistrationData();
+
+  Map<String, dynamic> _initialRegistrationData() {
+    final data = Map<String, dynamic>.from(
+      jsonDecode(jsonEncode(widget.existing?['registration_data'] ?? {})),
+    );
+    if (widget.item.contest.isWsg &&
+        WsgClassFamily.fromClassName(data['category']?.toString()) ==
+            WsgClassFamily.michiganInBloom) {
+      data['wsg_entry_title'] = data.remove('project_title');
+    }
+    return data;
+  }
+
   Iterable<ContestField> get _visibleFields => widget.item.fields.where(
     (field) => field.visibleFor(_data['category']?.toString(), _division),
   );
@@ -605,7 +616,21 @@ class _AddonEntryDialogState extends State<AddonEntryDialog> {
     };
     final data = Map<String, dynamic>.from(jsonDecode(jsonEncode(_data)));
     if (widget.item.contest.isWsg) {
-      data['wsg_display_allowed'] = data['wsg_display_allowed'] == true;
+      final family = WsgClassFamily.fromClassName(data['category']?.toString());
+      final entryTitle = data.remove('wsg_entry_title')?.toString().trim();
+      if (family == WsgClassFamily.michiganInBloom &&
+          entryTitle != null &&
+          entryTitle.isNotEmpty) {
+        data['project_title'] = entryTitle;
+      } else if (family?.asksEndUse != true ||
+          (data['project_title']?.toString().trim().isEmpty ?? true)) {
+        data.remove('project_title');
+      }
+      if (family?.asksDisplay == true) {
+        data['wsg_display_allowed'] = data['wsg_display_allowed'] == true;
+      } else {
+        data.remove('wsg_display_allowed');
+      }
     }
     if (data['animals'] is List) {
       data['animals'] = (data['animals'] as List)

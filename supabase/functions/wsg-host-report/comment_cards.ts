@@ -34,6 +34,7 @@ interface CommentCard {
   entryNumber: number;
   totalEntries: number;
   className: string;
+  family: "wool" | "skein" | "garment" | "processedFiber" | "michiganInBloom";
   details: Record<string, string>;
 }
 
@@ -46,17 +47,35 @@ const answerFields = [
   ],
   [
     "preparation",
-    "",
+    "wsg_fiber_preparation",
     "How fiber was prepared",
     "Fiber preparation or spinning notes",
   ],
-  ["techniques", "", "Techniques used", "Pattern credit or construction notes"],
+  [
+    "techniques",
+    "wsg_techniques",
+    "Techniques used",
+    "Pattern credit or construction notes",
+  ],
   ["yarnWeight", "wsg_yarn_weight", "Yarn weight"],
   ["wpi", "wsg_approx_wpi", "Approx. WPI", "Approx WPI"],
   ["yards", "wsg_yards", "Yards"],
   ["pattern", "wsg_pattern_name_and_author", "Name of pattern and author"],
   ["construction", "wsg_construction_techniques", "Construction techniques"],
+  ["discipline", "wsg_fiber_discipline", "Fiber Discipline"],
+  ["statement", "wsg_artists_statement", "Artist's Statement (no names)"],
+  ["otherFiber", "wsg_other_fiber", "Other Fiber"],
+  ["alsoEntered", "wsg_also_entered_regular", "Also entered in regular WSG"],
 ] as const;
+
+function classFamily(className: string): CommentCard["family"] {
+  const label = className.trim().toLowerCase();
+  if (label === "michigan in bloom") return "michiganInBloom";
+  if (label.startsWith("wool ")) return "wool";
+  if (label.startsWith("garment ")) return "garment";
+  if (label.startsWith("processed fiber ")) return "processedFiber";
+  return "skein";
+}
 
 function answerText(value: unknown): string {
   return typeof value === "string" || typeof value === "number"
@@ -74,10 +93,6 @@ function registrationDetails(entry: WsgRegistration): Record<string, string> {
     ]),
   );
   for (const [key, id, ...names] of answerFields) {
-    if (
-      (key === "pattern" || key === "construction") &&
-      !data?.category?.startsWith("Garment ")
-    ) continue;
     const ids = [id, ...names.map((name) => labels.get(name.toLowerCase()))];
     for (const answerId of ids) {
       const answer = answerId && answerText(entry.answers?.[answerId]);
@@ -86,7 +101,13 @@ function registrationDetails(entry: WsgRegistration): Record<string, string> {
       break;
     }
   }
-  if (data?.project_title?.trim()) details.endUse = data.project_title.trim();
+  const title = answerText(data?.project_title);
+  if (title) {
+    const key = classFamily(data?.category ?? "") === "michiganInBloom"
+      ? "entryTitle"
+      : "endUse";
+    details[key] = title;
+  }
   if (typeof data?.wsg_display_allowed === "boolean") {
     details.display = data.wsg_display_allowed ? "Yes" : "No";
   }
@@ -122,6 +143,7 @@ export function wsgCommentCards(
       entryNumber: index + 1,
       totalEntries: entries.length,
       className: (entry.registration_data?.category ?? "").replace(" · ", "  "),
+      family: classFamily(entry.registration_data?.category ?? ""),
       details: registrationDetails(entry),
     }))
   );
@@ -179,6 +201,13 @@ const ink = rgb(0, 0, 0);
 const rule = rgb(0.36, 0.36, 0.36);
 const columnWidth = 226.8;
 const cardWidth = 193;
+// Measurements in points from the supplied three-column Michigan in Bloom PDF.
+const michiganColumnWidth = 251.834;
+const michiganFirstColumn = 18;
+const michiganTemplate = new URL(
+  "./assets/michigan-in-bloom.pdf",
+  import.meta.url,
+);
 
 function drawCard(
   page: PDFPage,
@@ -207,7 +236,8 @@ function drawCard(
     const answerY = inline ? y : y - 15;
     const answerWidth = width - labelWidth;
     const answer = printable(value ?? "");
-    const lines = wrapText(answer, bold, 9, answerWidth);
+    const answerSize = 10.5;
+    const lines = wrapText(answer, bold, answerSize, answerWidth);
     page.drawText(label, { x: labelX, y, size: labelSize, font, color: ink });
     if (lines.length > rows) {
       extra.push([label, answer]);
@@ -217,7 +247,10 @@ function drawCard(
       const line = lines[row];
       const baseline = answerY - row * 15;
       if (line) {
-        const size = Math.min(9, answerWidth / bold.widthOfTextAtSize(line, 1));
+        const size = Math.min(
+          answerSize,
+          answerWidth / bold.widthOfTextAtSize(line, 1),
+        );
         page.drawText(line, {
           x: answerX,
           y: baseline,
@@ -236,38 +269,52 @@ function drawCard(
     }
   }
 
-  page.drawText("(Wool: complete class name only)", {
-    x,
-    y: 542,
-    size: 9,
-    font: bold,
-  });
   field("Class name", card.className, 527, { rows: 2 });
   const d = card.details;
+  const { family } = card;
   field("Fiber content (breed/color)", d.fiber, 480, { rows: 3 });
-  field("How fiber was prepared:", d.preparation, 410, { rows: 3 });
-  field("Techniques used:", d.techniques, 340, { rows: 3 });
-  field("Intended end use:", d.endUse, 275, { inline: true, rows: 2 });
-  if (d.yarnWeight) {
-    field("Yarn weight:", d.yarnWeight, 244, { inline: true });
-  } else {
-    page.drawText("Yarn weight: Fine__  Medium__  Novelty__", {
-      x,
-      y: 244,
-      size: 9,
-      font,
+  if (
+    family === "skein" || family === "garment" || family === "processedFiber"
+  ) {
+    field("How fiber was prepared:", d.preparation, 410, { rows: 3 });
+  }
+  if (family === "skein") {
+    field("Techniques used:", d.techniques, 340, { rows: 3 });
+    field("Intended end use:", d.endUse, 275, { inline: true, rows: 2 });
+    field("Approx. WPI:", d.wpi, 230, { width: 94, inline: true });
+  } else if (family === "wool" || family === "processedFiber") {
+    field("Intended end use:", d.endUse, family === "wool" ? 410 : 340, {
+      rows: 3,
     });
   }
-  field("Approx. WPI:", d.wpi, 230, { width: 94, inline: true });
-  field("Yards:", d.yards, 230, { offset: 102, width: 91, inline: true });
-  page.drawText("(Garments, complete below)", {
-    x,
-    y: 204,
-    size: 10,
-    font: bold,
-  });
-  field("Name of pattern and author:", d.pattern, 190, { rows: 2 });
-  field("Construction techniques:", d.construction, 144, { rows: 3 });
+  if (family === "skein" || family === "garment") {
+    const yarnY = family === "skein" ? 244 : 340;
+    if (d.yarnWeight) {
+      field("Yarn weight:", d.yarnWeight, yarnY, { inline: true });
+    } else {
+      page.drawText("Yarn weight: Fine__  Medium__  Novelty__", {
+        x,
+        y: yarnY,
+        size: 9,
+        font,
+      });
+    }
+    field("Yards:", d.yards, family === "skein" ? 230 : 320, {
+      offset: family === "skein" ? 102 : 0,
+      width: 91,
+      inline: true,
+    });
+  }
+  if (family === "garment") {
+    page.drawText("(Garments, complete below)", {
+      x,
+      y: 286,
+      size: 10,
+      font: bold,
+    });
+    field("Name of pattern and author:", d.pattern, 269, { rows: 2 });
+    field("Construction techniques:", d.construction, 219, { rows: 4 });
+  }
   field("Exhibitor #", String(card.exhibitorNumber), 72, {
     width: 88,
     inline: true,
@@ -282,7 +329,91 @@ function drawCard(
     width: 38,
     inline: true,
   });
-  if (d.display) field("Display allowed:", d.display, 52, { inline: true });
+  if (family !== "processedFiber") {
+    field("Display allowed:", d.display, 52, { inline: true });
+  }
+  return extra;
+}
+
+function drawMichiganCard(
+  page: PDFPage,
+  card: CommentCard,
+  column: number,
+  bold: PDFFont,
+  printable: (value: string) => string,
+): [string, string][] {
+  const offset = column * michiganColumnWidth;
+  const extra: [string, string][] = [];
+  const answerSize = 10.5;
+
+  function write(
+    label: string,
+    value: string | undefined,
+    baselines: number[],
+    x = 46,
+    width = 196,
+  ) {
+    const answer = printable(value ?? "");
+    const lines = wrapText(answer, bold, answerSize, width);
+    if (lines.length > baselines.length) {
+      extra.push([label, answer]);
+      lines.splice(
+        baselines.length - 1,
+        lines.length,
+        "See registration notes",
+      );
+    }
+    for (const [index, line] of lines.entries()) {
+      page.drawText(line, {
+        x: x + offset,
+        y: baselines[index],
+        size: answerSize,
+        font: bold,
+        color: ink,
+      });
+    }
+  }
+
+  function mark(
+    value: string | undefined,
+    yesX: number,
+    noX: number,
+    y: number,
+  ) {
+    if (value !== "Yes" && value !== "No") return;
+    const x = (value === "Yes" ? yesX : noX) + offset;
+    page.drawLine({
+      start: { x, y: y + 2 },
+      end: { x: x + 1.7, y },
+      thickness: 1,
+      color: ink,
+    });
+    page.drawLine({
+      start: { x: x + 1.7, y },
+      end: { x: x + 5.5, y: y + 5 },
+      thickness: 1,
+      color: ink,
+    });
+  }
+
+  const d = card.details;
+  write("Exhibitor #", String(card.exhibitorNumber), [519], 96, 49);
+  write("Entry ID", String(card.entryNumber), [519], 193, 49);
+  write("Entry title/Description", d.entryTitle, [490]);
+  write("Fiber discipline / techniques", d.discipline, [458, 440]);
+  write("Angora Percentage Breed and Colors", d.fiber, [408, 394]);
+  write("Other fibers / percentages", d.otherFiber, [358, 340]);
+  write("Artist’s statement (no names)", d.statement, [
+    280,
+    262,
+    244,
+    226,
+    208,
+    190,
+    172,
+  ]);
+  mark(d.alsoEntered, 183.2, 210.7, 153.8);
+  mark(d.display, 158.5, 185.9, 139.8);
   return extra;
 }
 
@@ -315,20 +446,20 @@ function drawRegistrationNotes(
   let { page, y } = startPage();
   for (const [label, value] of extra) {
     if (y < 75) ({ page, y } = startPage());
-    page.drawText(label, { x: 48, y, size: 10, font: bold });
+    page.drawText(label, { x: 48, y, size: 10, font });
     y -= 17;
-    for (const line of wrapText(value, font, 10, 696)) {
+    for (const line of wrapText(value, bold, 10.5, 696)) {
       if (y < 48) {
         ({ page, y } = startPage());
         page.drawText(`${label} (continued)`, {
           x: 48,
           y,
           size: 10,
-          font: bold,
+          font,
         });
         y -= 17;
       }
-      page.drawText(line, { x: 48, y, size: 10, font });
+      page.drawText(line, { x: 48, y, size: 10.5, font: bold });
       y -= 14;
     }
     y -= 14;
@@ -339,9 +470,7 @@ export async function renderWsgCommentCards(
   cards: CommentCard[],
   template?: Uint8Array,
 ): Promise<Uint8Array> {
-  const form = await PDFDocument.load(template ?? await fetchTemplate());
   const pdf = await PDFDocument.create();
-  const [backArt] = await pdf.embedPages([form.getPage(1)]);
   const preferences = pdf.catalog.getOrCreateViewerPreferences();
   preferences.setDuplex(Duplex.DuplexFlipShortEdge);
   preferences.setPrintScaling(PrintScaling.None);
@@ -355,27 +484,58 @@ export async function renderWsgCommentCards(
     ).join("").trim();
   const cardsPerSheet = 3;
   const overflow: { card: CommentCard; extra: [string, string][] }[] = [];
+  const regularCards = cards.filter((card) =>
+    card.family !== "michiganInBloom"
+  );
+  const michiganCards = cards.filter((card) =>
+    card.family === "michiganInBloom"
+  );
 
-  for (let index = 0; index < cards.length; index += cardsPerSheet) {
-    const front = pdf.addPage([backArt.width, backArt.height]);
-    const back = pdf.addPage([backArt.width, backArt.height]);
-    back.drawPage(backArt);
-    const sheet = cards.slice(index, index + cardsPerSheet);
-    for (const [column, card] of sheet.entries()) {
-      const extra = drawCard(front, card, column, font, bold, printable);
-      if (extra.length) overflow.push({ card, extra });
-    }
-    for (let unused = sheet.length; unused < cardsPerSheet; unused++) {
-      // Short-edge duplex mirrors the card columns across the back.
-      back.drawRectangle({
-        x: 55 + (cardsPerSheet - 1 - unused) * columnWidth,
+  async function addSheets(entries: CommentCard[], michigan: boolean) {
+    if (!entries.length) return;
+    const form = await PDFDocument.load(
+      michigan
+        ? await Deno.readFile(michiganTemplate)
+        : template ?? await fetchTemplate(),
+    );
+    const [backArt, frontArt] = await pdf.embedPages(
+      michigan ? [form.getPage(1), form.getPage(0)] : [form.getPage(1)],
+    );
+    const width = michigan ? michiganColumnWidth : columnWidth;
+    const firstColumn = michigan ? michiganFirstColumn : 55;
+
+    function coverColumn(page: PDFPage, column: number) {
+      page.drawRectangle({
+        x: firstColumn + column * width,
         y: 0,
-        width: columnWidth,
-        height: back.getHeight(),
+        width,
+        height: page.getHeight(),
         color: rgb(1, 1, 1),
       });
     }
+
+    for (let index = 0; index < entries.length; index += cardsPerSheet) {
+      const front = pdf.addPage([backArt.width, backArt.height]);
+      const back = pdf.addPage([backArt.width, backArt.height]);
+      if (frontArt) front.drawPage(frontArt);
+      back.drawPage(backArt);
+      const sheet = entries.slice(index, index + cardsPerSheet);
+      for (const [column, card] of sheet.entries()) {
+        const extra = michigan
+          ? drawMichiganCard(front, card, column, bold, printable)
+          : drawCard(front, card, column, font, bold, printable);
+        if (extra.length) overflow.push({ card, extra });
+      }
+      for (let unused = sheet.length; unused < cardsPerSheet; unused++) {
+        if (frontArt) coverColumn(front, unused);
+        // Short-edge duplex mirrors the card columns across the back.
+        coverColumn(back, cardsPerSheet - 1 - unused);
+      }
+    }
   }
+
+  await addSheets(regularCards, false);
+  await addSheets(michiganCards, true);
   for (const { card, extra } of overflow) {
     drawRegistrationNotes(pdf, card, extra, font, bold, printable);
   }

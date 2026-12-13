@@ -438,7 +438,8 @@ void main() {
       expect(saved?['requires_animal_entry'], isFalse);
       expect(saved?['divisions'], isEmpty);
       expect(contest.isProject, isTrue);
-      expect(contest.categories, hasLength(37));
+      expect(contest.categories, hasLength(38));
+      expect(contest.categories, contains('Michigan in Bloom'));
       expect(contest.number('places'), 10);
       expect(contest.awards, hasLength(5));
       expect(tester.takeException(), isNull);

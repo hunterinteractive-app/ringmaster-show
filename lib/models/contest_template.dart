@@ -261,6 +261,7 @@ enum ContestTemplate {
         'Processed Fiber B · Textured batt',
         'Processed Fiber C · Art batt',
         'Processed Fiber D · Color scheme batt with inspiration photo',
+        'Michigan in Bloom',
       ],
       'awards': [
         for (final name in [
@@ -284,11 +285,32 @@ enum ContestTemplate {
         label: 'Yarn weight',
         type: 'select',
         options: ['Fine', 'Medium', 'Novelty'],
+        wsgClassFamilies: ['skein', 'garment'],
       ),
-      ContestField(id: 'wsg_approx_wpi', label: 'Approx. WPI', type: 'number'),
-      ContestField(id: 'wsg_yards', label: 'Yards', type: 'number'),
-      ContestField(label: 'How fiber was prepared', type: 'long_text'),
-      ContestField(label: 'Techniques used', type: 'long_text'),
+      ContestField(
+        id: 'wsg_approx_wpi',
+        label: 'Approx. WPI',
+        type: 'number',
+        wsgClassFamilies: ['skein'],
+      ),
+      ContestField(
+        id: 'wsg_yards',
+        label: 'Yards',
+        type: 'number',
+        wsgClassFamilies: ['skein', 'garment'],
+      ),
+      ContestField(
+        id: 'wsg_fiber_preparation',
+        label: 'How fiber was prepared',
+        type: 'long_text',
+        wsgClassFamilies: ['skein', 'garment', 'processedFiber'],
+      ),
+      ContestField(
+        id: 'wsg_techniques',
+        label: 'Techniques used',
+        type: 'long_text',
+        wsgClassFamilies: ['skein'],
+      ),
       ContestField(
         id: 'wsg_pattern_name_and_author',
         label: 'Name of pattern and author',
@@ -299,6 +321,29 @@ enum ContestTemplate {
         label: 'Construction techniques',
         type: 'long_text',
         wsgGarmentOnly: true,
+      ),
+      ContestField(
+        id: 'wsg_fiber_discipline',
+        label: 'Fiber Discipline',
+        wsgClassFamilies: ['michiganInBloom'],
+      ),
+      ContestField(
+        id: 'wsg_artists_statement',
+        label: "Artist's Statement (no names)",
+        type: 'long_text',
+        wsgClassFamilies: ['michiganInBloom'],
+      ),
+      ContestField(
+        id: 'wsg_other_fiber',
+        label: 'Other Fiber',
+        wsgClassFamilies: ['michiganInBloom'],
+      ),
+      ContestField(
+        id: 'wsg_also_entered_regular',
+        label: 'Also entered in regular WSG',
+        type: 'select',
+        options: ['Yes', 'No'],
+        wsgClassFamilies: ['michiganInBloom'],
       ),
     ],
   );

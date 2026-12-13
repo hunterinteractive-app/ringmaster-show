@@ -74,6 +74,9 @@ class _ContestRegistrationFieldsState extends State<ContestRegistrationFields> {
   );
   @override
   Widget build(BuildContext context) {
+    final wsgFamily = WsgClassFamily.fromClassName(
+      data['category']?.toString(),
+    );
     final team =
         data.putIfAbsent('team', () => <String, dynamic>{})
             as Map<String, dynamic>;
@@ -89,13 +92,23 @@ class _ContestRegistrationFieldsState extends State<ContestRegistrationFields> {
             'category',
             rules.categories,
           ),
-        if (rules.isProject)
+        if (rules.isWsg && wsgFamily?.asksEndUse == true)
           field(
-            rules.isWsg ? 'Intended end use' : 'Project title',
+            'Intended end use (optional)',
             data,
             'project_title',
+            required: false,
           ),
-        if (rules.isWsg)
+        if (rules.isWsg && wsgFamily == WsgClassFamily.michiganInBloom)
+          field(
+            'Entry title/description (optional)',
+            data,
+            'wsg_entry_title',
+            required: false,
+          ),
+        if (rules.isProject && !rules.isWsg)
+          field('Project title', data, 'project_title'),
+        if (rules.isWsg && wsgFamily?.asksDisplay == true)
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Allow this item to be displayed'),

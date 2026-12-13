@@ -61,7 +61,9 @@ Deno.test("numbers accepted WSG entries per exhibitor and class and pairs both p
   ];
   if (
     JSON.stringify(cards) !==
-      JSON.stringify(expectedCards.map((card) => ({ ...card, details: {} })))
+      JSON.stringify(
+        expectedCards.map((card) => ({ ...card, family: "wool", details: {} })),
+      )
   ) {
     throw new Error(
       "The selected contest's accepted entries were not numbered correctly.",
@@ -102,18 +104,18 @@ Deno.test("numbers accepted WSG entries per exhibitor and class and pairs both p
   }
 });
 
-Deno.test("fills all WSG comment card fields and prints overflow after the duplex sheets", async () => {
+Deno.test("prints the selected class questions in bold and includes long answers after the duplex sheets", async () => {
   const notes = `${
     "Handspun yarn with a tight twist. ".repeat(45)
   }END OF NOTES`;
-  const [card] = wsgCommentCards([{
+  const entry = {
     offering_id: "wsg",
     kind: "contest",
-    exhibitor_id: "garment",
+    exhibitor_id: "artist",
     exhibitor_number: 710,
     approval_status: "accepted",
     registration_data: {
-      category: "Garment A1 · Large wearable, 100% Angora",
+      category: "Skein A1 · Fine, 100% Angora",
       project_title: "Winter wear",
       wsg_display_allowed: false,
     },
@@ -134,47 +136,187 @@ Deno.test("fills all WSG comment card fields and prints overflow after the duple
       wsg_yards: 120,
       wsg_pattern_name_and_author: "Winter Hat by Jane Smith",
       wsg_construction_techniques: "Knit in the round",
+      wsg_fiber_discipline: "Needle felting",
+      wsg_artists_statement: "A study of spring colors",
+      wsg_other_fiber: "Silk",
+      wsg_also_entered_regular: "Yes",
       private_note: "DO NOT PRINT",
     },
-  }], "wsg");
-  const pdf = await getDocumentProxy(
-    await renderWsgCommentCards(
-      [card],
-      await testCommentCardTemplate(),
-    ),
-  );
-  const pageText = async (page: number) =>
-    (await (await pdf.getPage(page)).getTextContent()).items.map((item) =>
-      "str" in item ? item.str : ""
-    ).join(" ").replace(/\s+/g, " ");
-  const front = await pageText(1);
-  for (
-    const value of [
-      "Garment A1 Large wearable, 100% Angora",
-      "English Angora, white",
-      "Hand combed and carded",
-      "Winter wear",
-      "Medium",
-      "12.5",
-      "120",
-      "Winter Hat by Jane Smith",
-      "Knit in the round",
-      "Display allowed: No",
-      "See registration notes",
-    ]
-  ) {
-    if (!front.includes(value)) {
-      throw new Error(`Missing card answer: ${value}`);
+  };
+  const cases = [
+    {
+      category: entry.registration_data.category,
+      includes: [
+        "Hand combed and carded",
+        "Winter wear",
+        "Medium",
+        "12.5",
+        "120",
+        "Display allowed: No",
+        "See registration notes",
+      ],
+      excludes: ["Construction techniques", "Fiber Discipline"],
+    },
+    {
+      category: "Wool A1 · English spinner’s sample",
+      includes: ["Winter wear", "Display allowed: No"],
+      excludes: [
+        "How fiber was prepared",
+        "Techniques used",
+        "Yarn weight",
+        "Approx. WPI",
+        "Yards",
+        "Construction techniques",
+      ],
+    },
+    {
+      category: "Garment A1 · Large wearable, 100% Angora",
+      includes: [
+        "Hand combed and carded",
+        "Medium",
+        "120",
+        "Winter Hat by Jane Smith",
+        "Knit in the round",
+        "Display allowed: No",
+      ],
+      excludes: [
+        "Intended end use",
+        "Approx. WPI",
+        "Techniques used",
+        "See registration notes",
+      ],
+    },
+    {
+      category: "Processed Fiber A · Blended batt",
+      includes: ["Winter wear", "Hand combed and carded"],
+      excludes: [
+        "Display allowed",
+        "Yarn weight",
+        "Techniques used",
+        "Approx. WPI",
+        "Yards",
+        "Construction techniques",
+      ],
+    },
+    {
+      category: "Michigan in Bloom",
+      includes: [
+        "Michigan in Bloom",
+        "Winter wear",
+        "Needle felting",
+        "A study of spring colors",
+        "Silk",
+        "Also entered in regular WSG?",
+        "OK TO DISPLAY?",
+      ],
+      excludes: [
+        "Intended end use",
+        "How fiber was prepared",
+        "Techniques used",
+        "Yarn weight",
+        "Approx. WPI",
+        "Yards",
+        "Construction techniques",
+      ],
+    },
+  ];
+  const template = await testCommentCardTemplate();
+  for (const { category, includes, excludes } of cases) {
+    const cards = wsgCommentCards([{
+      ...entry,
+      registration_data: { ...entry.registration_data, category },
+    }], "wsg");
+    const pdf = await getDocumentProxy(
+      await renderWsgCommentCards(
+        cards,
+        template,
+      ),
+    );
+    const pageText = async (page: number) =>
+      (await (await pdf.getPage(page)).getTextContent()).items.map((item) =>
+        "str" in item ? item.str : ""
+      ).join(" ").replace(/\s+/g, " ");
+    const front = await pageText(1);
+    const isMichigan = category === "Michigan in Bloom";
+    for (const value of ["English Angora, white", ...includes]) {
+      if (!front.includes(value)) {
+        throw new Error(`${category} is missing card answer: ${value}`);
+      }
+    }
+    if (
+      ["Class#", "DO NOT PRINT", ...excludes].some((value) =>
+        front.includes(value)
+      ) ||
+      !(await pageText(2)).includes(
+        isMichigan ? "Interpretation of theme" : "Back",
+      ) ||
+      (category === entry.registration_data.category &&
+        (!(await pageText(3)).includes("Exhibitor #710") ||
+          !(await pageText(pdf.numPages)).includes("END OF NOTES")))
+    ) {
+      throw new Error(
+        `Unexpected questions, missing judging side or incomplete notes for ${category}.`,
+      );
+    }
+    const frontPage = await pdf.getPage(1);
+    await frontPage.getOperatorList();
+    const textItems = (await frontPage.getTextContent()).items;
+    const answer = textItems.find((item) =>
+      "str" in item && item.str === "English Angora, white"
+    );
+    const label = textItems.find((item) =>
+      "str" in item &&
+      (isMichigan
+        ? item.str.includes("Angora Percentage Breed")
+        : item.str === "Fiber content (breed/color)")
+    );
+    if (
+      !answer || !("fontName" in answer) || !label || !("fontName" in label) ||
+      !frontPage.commonObjs.get(answer.fontName).name.includes("Bold") ||
+      frontPage.commonObjs.get(label.fontName).name.includes("Bold")
+    ) {
+      throw new Error(
+        "Expected the typed answer to use the bold font and the prompt to use the regular font.",
+      );
     }
   }
+});
+
+Deno.test("keeps Michigan in Bloom on its own duplex sheet with the supplied judging rubric", async () => {
+  const base = {
+    offering_id: "wsg",
+    kind: "contest",
+    exhibitor_id: "first",
+    exhibitor_number: 700,
+    approval_status: "accepted",
+  };
+  const bytes = await renderWsgCommentCards(
+    wsgCommentCards([
+      {
+        ...base,
+        registration_data: {
+          category: "Michigan in Bloom",
+          project_title: "Field of tulips",
+        },
+      },
+      {
+        ...base,
+        registration_data: { category: "Wool A1 · English spinner’s sample" },
+      },
+    ], "wsg"),
+    await testCommentCardTemplate(),
+  );
+  const document = await getDocumentProxy(bytes);
+  const text = async (page: number) =>
+    (await (await document.getPage(page)).getTextContent()).items
+      .map((item) => "str" in item ? item.str : "").join(" ");
   if (
-    front.includes("Class#") || front.includes("DO NOT PRINT") ||
-    !(await pageText(2)).includes("Back") ||
-    !(await pageText(3)).includes("Exhibitor #710") ||
-    !(await pageText(pdf.numPages)).includes("END OF NOTES")
+    document.numPages !== 4 || !(await text(1)).includes("Wool A1") ||
+    !(await text(3)).includes("Field of tulips") ||
+    !(await text(4)).includes("Effective use of Angora fiber")
   ) {
     throw new Error(
-      "Expected a single class field, the judging side, and complete registration notes.",
+      "Expected the standard and Michigan scorecards on separate duplex sheets.",
     );
   }
 });

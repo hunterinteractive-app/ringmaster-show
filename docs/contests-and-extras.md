@@ -41,6 +41,8 @@ per accepted item, in groups of three on Letter sheets. Each card includes the
 full class name, exhibitor and entry numbers, and saved registration answers.
 Long answers continue on registration notes after the card sheets. Print
 two-sided and flip on the short edge.
+Michigan in Bloom entries print on separate sheets using the supplied theme
+challenge form and judging rubric.
 
 Exhibitors can grant display permission for each WSG item during registration.
 Staff can check the recorded answer in Manage Contests. At pickup, choose

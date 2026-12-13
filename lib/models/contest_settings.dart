@@ -1,5 +1,27 @@
 import 'dart:convert';
 
+enum WsgClassFamily {
+  wool,
+  skein,
+  garment,
+  processedFiber,
+  michiganInBloom;
+
+  static WsgClassFamily? fromClassName(String? name) {
+    final label = name?.trim().toLowerCase() ?? '';
+    if (label.isEmpty) return null;
+    if (label == 'michigan in bloom') return michiganInBloom;
+    if (label.startsWith('wool ')) return wool;
+    if (label.startsWith('garment ')) return garment;
+    if (label.startsWith('processed fiber ')) return processedFiber;
+    return skein;
+  }
+
+  bool get asksEndUse =>
+      this == wool || this == skein || this == processedFiber;
+  bool get asksDisplay => this != processedFiber;
+}
+
 /// Optional contest rules. Empty settings preserve existing individual contests.
 class ContestSettings {
   ContestSettings([Map<String, dynamic>? value])
