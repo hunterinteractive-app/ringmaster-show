@@ -67,9 +67,12 @@ with field_definitions as (
   ) as fields
   from show_addons_private.offerings offering
   where offering.kind = 'contest'
+    and offering.deleted_at is null
     and offering.contest_config->>'report_format' = 'narbc_wsg'
 )
 update show_addons_private.offerings offering
 set fields = updated.fields, updated_at = now()
 from updated_offerings updated
-where offering.id = updated.id and offering.fields is distinct from updated.fields;
+where offering.id = updated.id
+  and offering.deleted_at is null
+  and offering.fields is distinct from updated.fields;
