@@ -1,10 +1,6 @@
 [functions.run-closeout]
 verify_jwt = true
 
-[functions.wsg-host-report]
-verify_jwt = true
-static_files = ["./functions/wsg-host-report/assets/michigan-in-bloom.pdf"]
-
 [functions.send-checkin-sheet-email]
 verify_jwt = false
 

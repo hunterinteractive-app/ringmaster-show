@@ -7,6 +7,7 @@ import {
   rgb,
   StandardFonts,
 } from "npm:pdf-lib@1.17.1";
+import { michiganInBloomPdf } from "./assets/michigan-in-bloom.ts";
 
 export const narbcCommentCardUrl =
   "https://nationalangorarabbitbreeders.com/assets/images/comment-card-pdf.pdf";
@@ -204,10 +205,6 @@ const cardWidth = 193;
 // Measurements in points from the supplied three-column Michigan in Bloom PDF.
 const michiganColumnWidth = 251.834;
 const michiganFirstColumn = 18;
-const michiganTemplate = new URL(
-  "./assets/michigan-in-bloom.pdf",
-  import.meta.url,
-);
 
 function drawCard(
   page: PDFPage,
@@ -495,7 +492,10 @@ export async function renderWsgCommentCards(
     if (!entries.length) return;
     const form = await PDFDocument.load(
       michigan
-        ? await Deno.readFile(michiganTemplate)
+        ? Uint8Array.from(
+          atob(michiganInBloomPdf),
+          (byte) => byte.charCodeAt(0),
+        )
         : template ?? await fetchTemplate(),
     );
     const [backArt, frontArt] = await pdf.embedPages(
