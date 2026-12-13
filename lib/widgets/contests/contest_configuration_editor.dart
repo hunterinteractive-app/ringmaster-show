@@ -286,28 +286,34 @@ class _ContestConfigurationEditorState
           'The selected exhibitor coordinates the team. One checkout pays the team fee.',
         ),
       if (cfg.isProject)
-        const Text(
-          'Each project has its own title, registration, and results.',
+        Text(
+          cfg.isWsg
+              ? 'Each item is registered and judged separately.'
+              : 'Each project has its own title, registration, and results.',
         ),
       if (showCategories)
-        section('Categories', [
+        section(cfg.isWsg ? 'Classes' : 'Categories', [
           lines(
             'categories',
-            'Categories (one per line)',
-            help: cfg.isProject
+            cfg.isWsg
+                ? 'Class names (one per line)'
+                : 'Categories (one per line)',
+            help: cfg.isWsg
+                ? null
+                : cfg.isProject
                 ? 'Optional. For example: Poster and Photography. Categories are separate from age divisions.'
                 : 'Optional separate contest tracks, such as Rabbit Judging and Cavy Judging. Use divisions for age groups.',
           ),
           number(
             'category_limit',
-            'Maximum entries per exhibitor in each category',
+            'Maximum entries per exhibitor in each ${cfg.isWsg ? 'class' : 'category'}',
             help: '0 means use only the overall entry limit.',
           ),
           if (cfg.sessions.isNotEmpty ||
               cfg.number('category_session_capacity') > 0)
             number(
               'category_session_capacity',
-              'Maximum entries per category per session',
+              'Maximum entries per ${cfg.isWsg ? 'class' : 'category'} per session',
               help:
                   'Total across all exhibitors and linked shows. Each category has a separate limit in each session. 0 means unlimited. Places are reserved at checkout.',
             ),

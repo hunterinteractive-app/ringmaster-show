@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:ringmaster_show/models/contest_template.dart';
+import 'package:ringmaster_show/models/show_addon.dart';
 import 'package:ringmaster_show/screens/admin/show_closeout_v2_preview.dart';
 import 'package:ringmaster_show/screens/show_addon_registrations_screen.dart';
 import 'package:ringmaster_show/screens/show_addons_screen.dart';
@@ -259,7 +260,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('WSG registration saves the item’s explicit display choice', (
+  testWidgets('WSG entry fields validate and save with display consent', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(390, 980);
@@ -267,7 +268,9 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final item = ContestTemplate.woolSkeinGarment.createDraft();
+    final fiber = item.fields.singleWhere((f) => f.id == 'wsg_fiber_content');
     AddonEntryValues? result;
+    Map<String, dynamic> existingAnswers = {};
 
     await tester.pumpWidget(
       MaterialApp(
@@ -282,9 +285,10 @@ void main() {
                     item: item,
                     currency: 'usd',
                     existing: {
+                      'answers': existingAnswers,
                       'registration_data': {
                         'category': item.contest.categories.first,
-                        'project_title': 'Blue wool',
+                        'project_title': 'Baby blanket',
                       },
                     },
                   ),
@@ -300,9 +304,26 @@ void main() {
       CheckboxListTile,
       'Allow this item to be displayed',
     );
+    final fiberInput = find.widgetWithText(
+      TextFormField,
+      'Fiber content (breed/color) *',
+    );
+    final yarnWeight = find.widgetWithText(
+      DropdownButtonFormField<String>,
+      'Yarn weight (optional)',
+    );
+    final wpi = find.widgetWithText(TextFormField, 'Approx. WPI (optional)');
+    final yards = find.widgetWithText(TextFormField, 'Yards (optional)');
     for (final allow in [false, true]) {
+      result = null;
       await tester.tap(find.text('Register'));
       await tester.pumpAndSettle();
+      expect(find.text('Class name *'), findsOneWidget);
+      expect(find.text('Intended end use *'), findsOneWidget);
+      expect(find.text('Baby blanket'), findsOneWidget);
+      expect(find.text('How fiber was prepared (optional)'), findsOneWidget);
+      expect(find.text('Techniques used (optional)'), findsOneWidget);
+      expect(find.textContaining('Weight (oz)'), findsNothing);
       await tester.ensureVisible(consent);
       expect(tester.widget<CheckboxListTile>(consent).value, isFalse);
       final theme = Theme.of(tester.element(consent));
@@ -310,10 +331,142 @@ void main() {
       if (allow) {
         await tester.tap(consent);
         await tester.pumpAndSettle();
+        expect(find.text('English Angora, white'), findsOneWidget);
+      } else {
+        await tester.tap(find.text('Add to Cart'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(fiberInput);
+        expect(
+          find.text('Fiber content (breed/color) is required.'),
+          findsOneWidget,
+        );
+        expect(result, isNull);
+        await tester.enterText(fiberInput, 'English Angora, white');
       }
+      await tester.ensureVisible(yarnWeight);
+      await tester.tap(yarnWeight);
+      await tester.pumpAndSettle();
+      for (final option in ['Fine', 'Medium', 'Novelty']) {
+        expect(find.text(option), findsOneWidget);
+      }
+      await tester.tap(find.text('Medium'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(wpi);
+      await tester.enterText(wpi, '12.5');
+      await tester.ensureVisible(yards);
+      await tester.enterText(yards, '120');
       await tester.tap(find.text('Add to Cart'));
       await tester.pumpAndSettle();
       expect(result?.registrationData['wsg_display_allowed'], allow);
+      expect(result?.registrationData['project_title'], 'Baby blanket');
+      expect(
+        result?.registrationData['category'],
+        item.contest.categories.first,
+      );
+      expect(result?.answers, {
+        fiber.id: 'English Angora, white',
+        'wsg_yarn_weight': 'Medium',
+        'wsg_approx_wpi': '12.5',
+        'wsg_yards': '120',
+      });
+      existingAnswers = {fiber.id: 'English Angora, white'};
+    }
+  });
+
+  testWidgets('WSG saves garment details only for garment classes', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 980);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final item = ContestTemplate.woolSkeinGarment.createDraft();
+    final wool = item.contest.categories.first;
+    final garment = item.contest.categories.firstWhere(
+      (name) => name.startsWith('Garment '),
+    );
+    item.contest.data['categories'] = [wool, garment];
+    final savedItem = ShowAddon.fromJson(item.toJson());
+    const fiberAnswer = {'wsg_fiber_content': 'English Angora, white'};
+    AddonEntryValues? result;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                result = await showDialog<AddonEntryValues>(
+                  context: context,
+                  builder: (_) => AddonEntryDialog(
+                    item: savedItem,
+                    currency: 'usd',
+                    existing: {
+                      'answers': fiberAnswer,
+                      'registration_data': {
+                        'category': wool,
+                        'project_title': 'Winter wear',
+                      },
+                    },
+                  ),
+                );
+              },
+              child: const Text('Register'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final classField = find.widgetWithText(
+      DropdownButtonFormField<String>,
+      'Class name *',
+    );
+    Future<void> chooseClass(String name) async {
+      await tester.ensureVisible(classField);
+      await tester.tap(classField);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(name).last);
+      await tester.pumpAndSettle();
+    }
+
+    final garmentHeading = find.text('(Garments, complete below)');
+    final pattern = find.widgetWithText(
+      TextFormField,
+      'Name of pattern and author (optional)',
+    );
+    final techniques = find.widgetWithText(
+      TextFormField,
+      'Construction techniques (optional)',
+    );
+    for (final target in [garment, wool]) {
+      await tester.tap(find.text('Register'));
+      await tester.pumpAndSettle();
+      expect(garmentHeading, findsNothing);
+      await chooseClass(garment);
+      expect(garmentHeading, findsOneWidget);
+      await tester.ensureVisible(pattern);
+      await tester.enterText(pattern, 'Winter Hat by Jane Smith');
+      await tester.ensureVisible(techniques);
+      await tester.enterText(techniques, 'Knit in the round');
+
+      if (target == wool) {
+        await chooseClass(wool);
+        expect(garmentHeading, findsNothing);
+        expect(pattern, findsNothing);
+        expect(techniques, findsNothing);
+      }
+      await tester.tap(find.text('Add to Cart'));
+      await tester.pumpAndSettle();
+      expect(result?.registrationData['category'], target);
+      expect(result?.answers, {
+        ...fiberAnswer,
+        if (target == garment) ...{
+          'wsg_pattern_name_and_author': 'Winter Hat by Jane Smith',
+          'wsg_construction_techniques': 'Knit in the round',
+        },
+      });
     }
   });
 

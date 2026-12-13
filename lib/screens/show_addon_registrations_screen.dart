@@ -520,7 +520,7 @@ class _ShowAddonRegistrationsScreenState
                             (v) => setState(() => _division = v),
                           ),
                           _filter(
-                            'Category',
+                            _isWsg ? 'Class name' : 'Category',
                             _category,
                             _rows
                                 .where(

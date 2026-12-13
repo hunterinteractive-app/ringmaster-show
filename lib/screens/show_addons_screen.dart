@@ -593,13 +593,14 @@ class _AddonEntryDialogState extends State<AddonEntryDialog> {
   late final Map<String, dynamic> _data = Map<String, dynamic>.from(
     jsonDecode(jsonEncode(widget.existing?['registration_data'] ?? {})),
   );
+  Iterable<ContestField> get _visibleFields => widget.item.fields.where(
+    (field) => field.visibleFor(_data['category']?.toString(), _division),
+  );
+
   void _finish({bool draft = false}) {
     if (!draft && !_form.currentState!.validate()) return;
     final answers = {
-      for (final f in widget.item.fields.where(
-        (f) =>
-            f.visibleFor(_data['category']?.toString() ?? '', _division ?? ''),
-      ))
+      for (final f in _visibleFields)
         if (_answers.containsKey(f.id)) f.id: _answers[f.id],
     };
     final data = Map<String, dynamic>.from(jsonDecode(jsonEncode(_data)));
@@ -647,6 +648,37 @@ class _AddonEntryDialogState extends State<AddonEntryDialog> {
     _quantity.dispose();
     super.dispose();
   }
+
+  List<Widget> _answerFields() {
+    final fields = _visibleFields.toList();
+    final garmentFields = fields.where((field) => field.wsgGarmentOnly);
+    return [
+      for (final field in fields.where((field) => !field.wsgGarmentOnly))
+        _answerField(field),
+      if (garmentFields.isNotEmpty) ...[
+        const Padding(
+          padding: EdgeInsets.only(top: 20),
+          child: Text(
+            '(Garments, complete below)',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+        ),
+        for (final field in garmentFields) _answerField(field),
+      ],
+    ];
+  }
+
+  Widget _answerField(ContestField field) => Padding(
+    padding: const EdgeInsets.only(top: 18),
+    child: ContestAnswerField(
+      key: ValueKey(field.id),
+      field: field,
+      value: _answers[field.id],
+      onChanged: (v) => _answers[field.id] = v,
+      upload: widget.upload,
+      openFile: widget.openFile,
+    ),
+  );
 
   @override
   Widget build(BuildContext context) => Theme(
@@ -781,23 +813,7 @@ class _AddonEntryDialogState extends State<AddonEntryDialog> {
                     animals: widget.animals,
                     onChanged: () => setState(() {}),
                   ),
-                for (final field in widget.item.fields.where(
-                  (f) => f.visibleFor(
-                    _data['category']?.toString() ?? '',
-                    _division ?? '',
-                  ),
-                ))
-                  Padding(
-                    padding: const EdgeInsets.only(top: 18),
-                    child: ContestAnswerField(
-                      key: ValueKey(field.id),
-                      field: field,
-                      value: _answers[field.id],
-                      onChanged: (v) => _answers[field.id] = v,
-                      upload: widget.upload,
-                      openFile: widget.openFile,
-                    ),
-                  ),
+                ..._answerFields(),
                 if (widget.item.isContest && widget.item.fields.isEmpty)
                   const Padding(
                     padding: EdgeInsets.only(top: 12),

@@ -84,8 +84,17 @@ class _ContestRegistrationFieldsState extends State<ContestRegistrationFields> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (rules.categories.isNotEmpty)
-          choice('Category', 'category', rules.categories),
-        if (rules.isProject) field('Project title', data, 'project_title'),
+          choice(
+            rules.isWsg ? 'Class name' : 'Category',
+            'category',
+            rules.categories,
+          ),
+        if (rules.isProject)
+          field(
+            rules.isWsg ? 'Intended end use' : 'Project title',
+            data,
+            'project_title',
+          ),
         if (rules.isWsg)
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,

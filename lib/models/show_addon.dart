@@ -21,6 +21,7 @@ class ContestField {
     this.maxLength = 2000,
     this.onlyCategory = '',
     this.onlyDivision = '',
+    this.wsgGarmentOnly = false,
   }) : id = id ?? const Uuid().v4(),
        options = options ?? [];
   final String id;
@@ -30,9 +31,11 @@ class ContestField {
   List<String> options;
   int maxLength;
   String onlyCategory, onlyDivision;
+  final bool wsgGarmentOnly;
   bool visibleFor(String? category, String? division) =>
       (onlyCategory.isEmpty || category == onlyCategory) &&
-      (onlyDivision.isEmpty || division == onlyDivision);
+      (onlyDivision.isEmpty || division == onlyDivision) &&
+      (!wsgGarmentOnly || category?.startsWith('Garment ') == true);
   factory ContestField.fromJson(Map<String, dynamic> row) => ContestField(
     id: row['id'] as String,
     label: row['label'] as String,
@@ -42,6 +45,7 @@ class ContestField {
     maxLength: (row['max_length'] as num?)?.toInt() ?? 2000,
     onlyCategory: row['only_category'] as String? ?? '',
     onlyDivision: row['only_division'] as String? ?? '',
+    wsgGarmentOnly: row['wsg_garment_only'] == true,
   );
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -52,6 +56,7 @@ class ContestField {
     'max_length': maxLength,
     'only_category': onlyCategory,
     'only_division': onlyDivision,
+    if (wsgGarmentOnly) 'wsg_garment_only': true,
   };
   String? validate(dynamic value) {
     if (type == 'file') {

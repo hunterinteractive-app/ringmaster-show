@@ -274,15 +274,31 @@ enum ContestTemplate {
       ],
     }),
     fields: [
-      ContestField(label: 'Fiber content and percentages'),
-      ContestField(label: 'Weight (oz)', type: 'number'),
       ContestField(
-        label: 'Fiber preparation or spinning notes',
-        type: 'long_text',
+        id: 'wsg_fiber_content',
+        label: 'Fiber content (breed/color)',
+        required: true,
       ),
       ContestField(
-        label: 'Pattern credit or construction notes',
+        id: 'wsg_yarn_weight',
+        label: 'Yarn weight',
+        type: 'select',
+        options: ['Fine', 'Medium', 'Novelty'],
+      ),
+      ContestField(id: 'wsg_approx_wpi', label: 'Approx. WPI', type: 'number'),
+      ContestField(id: 'wsg_yards', label: 'Yards', type: 'number'),
+      ContestField(label: 'How fiber was prepared', type: 'long_text'),
+      ContestField(label: 'Techniques used', type: 'long_text'),
+      ContestField(
+        id: 'wsg_pattern_name_and_author',
+        label: 'Name of pattern and author',
+        wsgGarmentOnly: true,
+      ),
+      ContestField(
+        id: 'wsg_construction_techniques',
+        label: 'Construction techniques',
         type: 'long_text',
+        wsgGarmentOnly: true,
       ),
     ],
   );
