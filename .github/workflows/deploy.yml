@@ -5,61 +5,89 @@ on:
     branches:
       - main
       - test/ada-accessibility
+  pull_request:
+    branches:
+      - main
+    paths:
+      - .github/workflows/deploy.yml
   workflow_dispatch:
 
 jobs:
-  build-and-deploy:
+  check:
+    name: Analyze and test on Dart VM and Deno
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Flutter
+      - &install-flutter
+        name: Install Flutter
         uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.41.4"
           channel: stable
           cache: true
 
-      - name: Show Flutter version
-        run: flutter --version
-
-      - name: Install dependencies
+      - &install-dependencies
+        name: Install dependencies
         run: flutter pub get
 
       - name: Analyze
-        run: flutter analyze
+        run: flutter analyze --no-pub
 
-      - name: Run accessibility and Chester regression tests
-        run: flutter test test/cart_entry_review_test.dart test/edit_cart_entry_dialog_test.dart test/exhibitor_entry_order_test.dart test/entry_section_selection_dialog_test.dart test/add_fur_wool_dialog_test.dart test/edit_entry_dialog_test.dart test/entry_change_deadline_fields_test.dart test/upcoming_show_visibility_test.dart test/print_reports_service_test.dart test/checkin_release_test.dart test/checkin_before_finalize_test.dart test/accessibility_widget_test.dart test/accessibility_color_contrast_test.dart test/no_email_exhibitor_option_test.dart test/show_assistant_test.dart test/assistant_context_test.dart test/assistant_answer_editor_test.dart test/assistant_conversations_test.dart test/assistant_guide_links_test.dart test/assistant_support_test.dart test/convention_sale_test.dart test/legal_acceptance_service_test.dart test/support_idle_test.dart
-
-      - name: Verify delegated show creation and account isolation
-        run: flutter test --platform chrome test/enter_show_youth_selection_test.dart test/my_entries_section_edits_test.dart test/my_entries_fur_wool_test.dart test/meat_pen_dialog_test.dart test/print_reports_menu_test.dart test/admin_resources_pdf_test.dart test/support_delegation_test.dart test/secretary_dashboard_counts_test.dart test/cart_payment_preview_test.dart test/cart_fee_breakdown_test.dart test/entry_discount_codes_test.dart test/class_payback_test.dart test/custom_payback_widget_test.dart test/payback_report_loader_test.dart test/admin_add_entry_contrast_test.dart test/admin_audit_log_contrast_test.dart test/admin_same_tattoo_entry_test.dart test/manual_report_delivery_widget_test.dart test/manual_exhibitor_information_policy_test.dart test/report_recipient_test.dart test/show_finances_test.dart test/cart_registration_requirements_test.dart test/exhibitor_school_information_test.dart test/show_addons_widget_test.dart
-
-      - name: Verify superintendent Auto Fill
-        run: |
-          flutter test test/lineup_judge_eligibility_test.dart test/lineup_timing_test.dart test/linked_superintendent_test.dart
-          flutter test --platform chrome test/unified_superintendent_widget_test.dart test/linked_superintendent_widget_test.dart
-
-      - name: Verify COD awards and recognition boundaries
-        run: |
-          flutter test test/cod_award_eligibility_test.dart test/recognition_timeline_test.dart test/rabbit_results_rules_test.dart test/cavy_results_rules_test.dart test/report_population_regression_test.dart test/class_population_test.dart test/sweepstakes_cod_population_test.dart
-          flutter test --platform chrome test/qr_results_save_widget_test.dart test/qr_results_species_widget_test.dart test/himalayan_awards_widget_test.dart test/support_user_search_widget_test.dart test/control_sheet_pilot_access_web_test.dart
-          flutter test test/control_sheet_scan_test.dart
-
-      - name: Verify independent operational report PDFs
-        run: flutter test test/control_sheet_page_order_test.dart test/control_sheet_species_pdf_test.dart test/control_sheet_judging_order_test.dart test/closeout_status_error_message_test.dart test/results_readiness_details_test.dart test/final_award_readiness_display_test.dart test/operational_closeout_reports_test.dart test/club_report_grouping_test.dart test/state_club_email_package_test.dart test/report_email_confirmation_test.dart
-
-      - name: Verify exhibitor award counts and mobile breed layouts
-        run: flutter test test/exhibitor_award_populations_test.dart test/exhibitor_report_pdf_layout_test.dart test/breed_counts_mobile_layout_test.dart test/show_registration_notice_test.dart
-
-      - name: Verify staged Show layouts
-        run: |
-          flutter test test/show_layout_rollout_test.dart test/submitted_balance_payment_test.dart
-          flutter test --platform chrome test/show_layout_navigation_widget_test.dart
-
-      - name: Verify Square payment confirmation
-        run: flutter test --platform chrome test/square_payment_return_test.dart
+      - name: Run Flutter VM regression tests
+        run: >-
+          flutter test --no-pub
+          test/cart_entry_review_test.dart
+          test/edit_cart_entry_dialog_test.dart
+          test/exhibitor_entry_order_test.dart
+          test/entry_section_selection_dialog_test.dart
+          test/add_fur_wool_dialog_test.dart
+          test/edit_entry_dialog_test.dart
+          test/entry_change_deadline_fields_test.dart
+          test/upcoming_show_visibility_test.dart
+          test/print_reports_service_test.dart
+          test/checkin_release_test.dart
+          test/checkin_before_finalize_test.dart
+          test/accessibility_widget_test.dart
+          test/accessibility_color_contrast_test.dart
+          test/no_email_exhibitor_option_test.dart
+          test/show_assistant_test.dart
+          test/assistant_context_test.dart
+          test/assistant_answer_editor_test.dart
+          test/assistant_conversations_test.dart
+          test/assistant_guide_links_test.dart
+          test/assistant_support_test.dart
+          test/convention_sale_test.dart
+          test/legal_acceptance_service_test.dart
+          test/support_idle_test.dart
+          test/lineup_judge_eligibility_test.dart
+          test/lineup_timing_test.dart
+          test/linked_superintendent_test.dart
+          test/cod_award_eligibility_test.dart
+          test/recognition_timeline_test.dart
+          test/rabbit_results_rules_test.dart
+          test/cavy_results_rules_test.dart
+          test/report_population_regression_test.dart
+          test/class_population_test.dart
+          test/sweepstakes_cod_population_test.dart
+          test/control_sheet_scan_test.dart
+          test/control_sheet_page_order_test.dart
+          test/control_sheet_species_pdf_test.dart
+          test/control_sheet_judging_order_test.dart
+          test/closeout_status_error_message_test.dart
+          test/results_readiness_details_test.dart
+          test/final_award_readiness_display_test.dart
+          test/operational_closeout_reports_test.dart
+          test/club_report_grouping_test.dart
+          test/state_club_email_package_test.dart
+          test/report_email_confirmation_test.dart
+          test/exhibitor_award_populations_test.dart
+          test/exhibitor_report_pdf_layout_test.dart
+          test/breed_counts_mobile_layout_test.dart
+          test/show_registration_notice_test.dart
+          test/show_layout_rollout_test.dart
+          test/submitted_balance_payment_test.dart
 
       - name: Verify report email duplicate protection
         run: npx --yes deno@2.9.6 test --config supabase/functions/deno.json --allow-env supabase/functions/send-report-email/handler_test.ts supabase/functions/send-club-report-batch/handler_test.ts
@@ -67,15 +95,115 @@ jobs:
       - name: Verify Chester guidance and lookup safeguards
         run: npx --yes deno@2.9.6 test --config supabase/functions/deno.json supabase/functions/show-assistant/core_test.ts
 
+  chrome:
+    name: Chrome regression tests (shard ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: 1
+            test-files: >-
+              test/enter_show_youth_selection_test.dart
+              test/meat_pen_dialog_test.dart
+              test/support_delegation_test.dart
+              test/cart_fee_breakdown_test.dart
+              test/custom_payback_widget_test.dart
+              test/admin_audit_log_contrast_test.dart
+              test/manual_exhibitor_information_policy_test.dart
+              test/cart_registration_requirements_test.dart
+              test/unified_superintendent_widget_test.dart
+              test/qr_results_species_widget_test.dart
+              test/control_sheet_pilot_access_web_test.dart
+          - shard: 2
+            test-files: >-
+              test/my_entries_section_edits_test.dart
+              test/print_reports_menu_test.dart
+              test/secretary_dashboard_counts_test.dart
+              test/entry_discount_codes_test.dart
+              test/payback_report_loader_test.dart
+              test/admin_same_tattoo_entry_test.dart
+              test/report_recipient_test.dart
+              test/exhibitor_school_information_test.dart
+              test/linked_superintendent_widget_test.dart
+              test/himalayan_awards_widget_test.dart
+              test/show_layout_navigation_widget_test.dart
+          - shard: 3
+            test-files: >-
+              test/my_entries_fur_wool_test.dart
+              test/admin_resources_pdf_test.dart
+              test/cart_payment_preview_test.dart
+              test/class_payback_test.dart
+              test/admin_add_entry_contrast_test.dart
+              test/manual_report_delivery_widget_test.dart
+              test/show_finances_test.dart
+              test/show_addons_widget_test.dart
+              test/qr_results_save_widget_test.dart
+              test/support_user_search_widget_test.dart
+              test/square_payment_return_test.dart
+
+    steps:
+      - uses: actions/checkout@v4
+      - *install-flutter
+      - *install-dependencies
+
+      - name: Run Chrome regression tests
+        shell: bash
+        run: |
+          read -r -a test_files <<< "$CHROME_TEST_FILES"
+          flutter test --no-pub --platform chrome "${test_files[@]}"
+        env:
+          CHROME_TEST_FILES: ${{ matrix.test-files }}
+
+  build:
+    name: Build Flutter Web
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - *install-flutter
+      - *install-dependencies
+
       - name: Build Flutter Web
         run: |
           case "$SHOW_LAYOUT_ROLLOUT" in
             classic|super_admin_preview|opt_in|launched) ;;
             *) echo "Unknown SHOW_LAYOUT_ROLLOUT value" >&2; exit 1 ;;
           esac
-          flutter build web --release --pwa-strategy=none --dart-define="SHOW_LAYOUT_ROLLOUT=$SHOW_LAYOUT_ROLLOUT"
+          flutter build web --no-pub --release --pwa-strategy=none --dart-define="SHOW_LAYOUT_ROLLOUT=$SHOW_LAYOUT_ROLLOUT"
         env:
           SHOW_LAYOUT_ROLLOUT: ${{ vars.SHOW_LAYOUT_ROLLOUT || 'super_admin_preview' }}
+
+      - name: Archive the web build
+        run: tar -czf flutter-web.tar.gz -C build/web .
+
+      - name: Upload the web build
+        uses: actions/upload-artifact@v4
+        with:
+          name: flutter-web
+          path: flutter-web.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
+  deploy:
+    name: Deploy to Cloudflare Pages
+    needs: [check, chrome, build]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the web build
+        uses: actions/download-artifact@v4
+        with:
+          name: flutter-web
+
+      - name: Extract the web build
+        run: |
+          mkdir -p build/web
+          tar -xzf flutter-web.tar.gz -C build/web
 
       - name: Deploy to Cloudflare Pages
         run: |
