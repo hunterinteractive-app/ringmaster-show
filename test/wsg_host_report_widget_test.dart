@@ -324,7 +324,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Class name *'), findsOneWidget);
       expect(find.text('Intended end use (optional)'), findsOneWidget);
-      if (endUse != null) expect(find.text(endUse!), findsOneWidget);
+      if (endUse != null) expect(find.text(endUse), findsOneWidget);
       expect(find.text('How fiber was prepared (optional)'), findsOneWidget);
       expect(find.text('Techniques used (optional)'), findsOneWidget);
       expect(find.textContaining('Weight (oz)'), findsNothing);
