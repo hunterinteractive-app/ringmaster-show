@@ -8,6 +8,8 @@ import 'package:ringmaster_show/services/ringmaster_backend.dart';
 import '../utils/file_download.dart';
 import 'app_session.dart';
 
+enum WsgCommentCardOrder { category, exhibitor }
+
 class WsgHostReport {
   const WsgHostReport(this.data);
 
@@ -87,8 +89,17 @@ class WsgHostReportService {
     );
   }
 
-  Future<void> printCommentCards(String offeringId) async {
-    final pdf = await _pdf(offeringId, 'comment_cards');
+  Future<void> printCommentCards(
+    String offeringId, {
+    required WsgCommentCardOrder order,
+    String? category,
+    int? exhibitorNumber,
+  }) async {
+    final pdf = await _pdf(offeringId, 'comment_cards', {
+      'order': order.name,
+      if (category != null) 'category': category,
+      if (exhibitorNumber != null) 'exhibitor_number': exhibitorNumber,
+    });
     await Printing.layoutPdf(
       name: pdf.filename,
       format: PdfPageFormat.letter.landscape,
@@ -127,11 +138,12 @@ class WsgHostReportService {
 
   Future<({String filename, Uint8List bytes})> _pdf(
     String offeringId,
-    String action,
-  ) async {
+    String action, [
+    Map<String, Object> options = const {},
+  ]) async {
     final response = await _client.functions.invoke(
       'wsg-host-report',
-      body: {'action': action, 'offering_id': offeringId},
+      body: {'action': action, 'offering_id': offeringId, ...options},
     );
     final data = Map<String, dynamic>.from(response.data as Map);
     return (

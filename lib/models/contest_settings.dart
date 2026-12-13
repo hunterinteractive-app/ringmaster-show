@@ -17,9 +17,9 @@ enum WsgClassFamily {
     return skein;
   }
 
-  bool get asksEndUse =>
-      this == wool || this == skein || this == processedFiber;
+  bool get asksEndUse => this == skein || this == processedFiber;
   bool get asksDisplay => this != processedFiber;
+  bool get requiresEntryDetails => this == skein || this == michiganInBloom;
 }
 
 /// Optional contest rules. Empty settings preserve existing individual contests.

@@ -159,8 +159,10 @@ Deno.test("prints the selected class questions in bold and includes long answers
     },
     {
       category: "Wool A1 · English spinner’s sample",
-      includes: ["Winter wear", "Display allowed: No"],
+      includes: ["Display allowed: No"],
       excludes: [
+        "Intended end use",
+        "Winter wear",
         "How fiber was prepared",
         "Techniques used",
         "Yarn weight",
@@ -282,41 +284,126 @@ Deno.test("prints the selected class questions in bold and includes long answers
   }
 });
 
-Deno.test("keeps Michigan in Bloom on its own duplex sheet with the supplied judging rubric", async () => {
+Deno.test("sorts and filters comment cards by category or numeric exhibitor number", async () => {
   const base = {
     offering_id: "wsg",
     kind: "contest",
     exhibitor_id: "first",
-    exhibitor_number: 700,
+    exhibitor_number: 20,
     approval_status: "accepted",
   };
+  const bloom = {
+    ...base,
+    registration_data: {
+      category: "Michigan in Bloom",
+      project_title: "Field of tulips",
+    },
+  };
+  const woolClass = "Wool A1 · English spinner’s sample";
+  const wool = { ...base, registration_data: { category: woolClass } };
+  const otherExhibitor = {
+    ...wool,
+    exhibitor_id: "second",
+    exhibitor_number: 100,
+  };
+  const rows = [otherExhibitor, bloom, wool, wool];
+  const byCategory = wsgCommentCards(rows, "wsg", { order: "category" });
+  if (
+    byCategory.map((card) => card.exhibitorNumber).join() !==
+      "20,20,100,20"
+  ) throw new Error("The cards did not sort by class.");
+  const woolCards = wsgCommentCards(rows, "wsg", { category: woolClass });
+  if (
+    woolCards.map((card) => card.entryNumber).join() !== "1,2,1" ||
+    woolCards.map((card) => card.totalEntries).join() !== "2,2,1"
+  ) {
+    throw new Error("A category selection changed entry numbering.");
+  }
+  const exhibitorCards = wsgCommentCards(rows, "wsg", {
+    exhibitorNumber: 100,
+  });
+  if (
+    exhibitorCards.length !== 1 ||
+    exhibitorCards[0].exhibitorNumber !== 100
+  ) {
+    throw new Error("The exhibitor selection returned the wrong cards.");
+  }
+
+  const template = await testCommentCardTemplate();
+  const categoryPdf = await PDFDocument.load(
+    await renderWsgCommentCards(byCategory, template),
+  );
+  if (categoryPdf.getPageCount() !== 4) {
+    throw new Error("A full category batch should fit on two sheets.");
+  }
   const bytes = await renderWsgCommentCards(
-    wsgCommentCards([
-      {
-        ...base,
-        registration_data: {
-          category: "Michigan in Bloom",
-          project_title: "Field of tulips",
-        },
-      },
-      {
-        ...base,
-        registration_data: { category: "Wool A1 · English spinner’s sample" },
-      },
-    ], "wsg"),
-    await testCommentCardTemplate(),
+    wsgCommentCards(rows, "wsg", { order: "exhibitor" }),
+    template,
   );
   const document = await getDocumentProxy(bytes);
   const text = async (page: number) =>
     (await (await document.getPage(page)).getTextContent()).items
       .map((item) => "str" in item ? item.str : "").join(" ");
   if (
-    document.numPages !== 4 || !(await text(1)).includes("Wool A1") ||
+    document.numPages !== 6 || !(await text(1)).includes("Wool A1") ||
     !(await text(3)).includes("Field of tulips") ||
-    !(await text(4)).includes("Effective use of Angora fiber")
+    !(await text(5)).includes("100")
   ) {
     throw new Error(
-      "Expected the standard and Michigan scorecards on separate duplex sheets.",
+      "Expected separate duplex sheets in exhibitor order.",
     );
+  }
+});
+
+Deno.test("prints the Michigan in Bloom scorecard with one heading and the 100-point rubric on every back", async () => {
+  const row = {
+    offering_id: "wsg",
+    kind: "contest",
+    exhibitor_id: "artist",
+    exhibitor_number: 7123,
+    approval_status: "accepted",
+    registration_data: { category: "Michigan in Bloom" },
+  };
+  const pdf = await getDocumentProxy(
+    await renderWsgCommentCards(
+      wsgCommentCards([row, row, row], "wsg"),
+    ),
+  );
+  const text = async (page: number) =>
+    (await (await pdf.getPage(page)).getTextContent()).items
+      .map((item) => "str" in item ? item.str : "").join(" ").replace(
+        /\s+/g,
+        " ",
+      );
+  const back = await text(2);
+  if (
+    [await text(1), back].some((page) => page.includes("2027 NATIONALS WSG"))
+  ) {
+    throw new Error("The old title is still printed.");
+  }
+  for (
+    const label of [
+      "JUDGING & COMMENTS",
+      "Interpretation of theme",
+      "Creativity and originality",
+      "Craftsmanship and execution",
+      "Effective use of Angora fiber",
+      "Overall presentation",
+      "TOTAL SCORE",
+      "Strengths / what worked well:",
+      "Suggestions / additional comments:",
+      "Place:",
+      "/ 30",
+      "/ 15",
+      "/ 5",
+      "/ 100",
+    ]
+  ) {
+    if (back.split(label).length - 1 !== 3) {
+      throw new Error(`Expected one ${label} on each of three judging backs.`);
+    }
+  }
+  if (back.split("/ 25").length - 1 !== 6) {
+    throw new Error("Expected two 25-point fields on each card.");
   }
 });

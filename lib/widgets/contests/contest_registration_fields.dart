@@ -35,6 +35,7 @@ class _ContestRegistrationFieldsState extends State<ContestRegistrationFields> {
     bool required = true,
     bool date = false,
   }) => Padding(
+    key: ValueKey(key),
     padding: const EdgeInsets.only(top: 12),
     child: TextFormField(
       initialValue: target[key]?.toString() ?? '',
@@ -77,6 +78,8 @@ class _ContestRegistrationFieldsState extends State<ContestRegistrationFields> {
     final wsgFamily = WsgClassFamily.fromClassName(
       data['category']?.toString(),
     );
+    final requiresWsgDetails = wsgFamily?.requiresEntryDetails == true;
+    final displayAllowed = data['wsg_display_allowed'];
     final team =
         data.putIfAbsent('team', () => <String, dynamic>{})
             as Map<String, dynamic>;
@@ -94,21 +97,36 @@ class _ContestRegistrationFieldsState extends State<ContestRegistrationFields> {
           ),
         if (rules.isWsg && wsgFamily?.asksEndUse == true)
           field(
-            'Intended end use (optional)',
+            requiresWsgDetails
+                ? 'Intended end use'
+                : 'Intended end use (optional)',
             data,
             'project_title',
-            required: false,
+            required: requiresWsgDetails,
           ),
         if (rules.isWsg && wsgFamily == WsgClassFamily.michiganInBloom)
-          field(
-            'Entry title/description (optional)',
-            data,
-            'wsg_entry_title',
-            required: false,
-          ),
+          field('Entry title/description', data, 'wsg_entry_title'),
         if (rules.isProject && !rules.isWsg)
           field('Project title', data, 'project_title'),
-        if (rules.isWsg && wsgFamily?.asksDisplay == true)
+        if (rules.isWsg && requiresWsgDetails)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: DropdownButtonFormField<bool>(
+              initialValue: displayAllowed is bool ? displayAllowed : null,
+              decoration: const InputDecoration(
+                labelText: 'Allow this item to be displayed *',
+                helperText: 'Visitors may handle or examine items on display.',
+                helperMaxLines: 2,
+              ),
+              items: const [
+                DropdownMenuItem(value: true, child: Text('Yes')),
+                DropdownMenuItem(value: false, child: Text('No')),
+              ],
+              onChanged: (value) => data['wsg_display_allowed'] = value,
+              validator: (value) => value == null ? 'Choose Yes or No.' : null,
+            ),
+          )
+        else if (rules.isWsg && wsgFamily?.asksDisplay == true)
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Allow this item to be displayed'),

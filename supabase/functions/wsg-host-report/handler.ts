@@ -87,6 +87,23 @@ export async function handleWsgHostReport(
         sent_archive_path: string | null;
       };
       if (action === "comment_cards") {
+        const {
+          order = "exhibitor",
+          category,
+          exhibitor_number: exhibitorNumber,
+        } = body;
+        if (
+          !["category", "exhibitor"].includes(order) ||
+          (category !== undefined &&
+            (typeof category !== "string" || !category.trim())) ||
+          (exhibitorNumber !== undefined &&
+            (!Number.isSafeInteger(exhibitorNumber) || exhibitorNumber <= 0))
+        ) {
+          return json(
+            { error: "Choose a valid comment card print option." },
+            400,
+          );
+        }
         const { data: registrations, error } = await caller.rpc(
           "get_show_addon_registrations",
           { p_show_id: report.show_id },
@@ -95,10 +112,15 @@ export async function handleWsgHostReport(
         const cards = wsgCommentCards(
           registrations as WsgRegistration[],
           offeringId,
+          { order, category, exhibitorNumber },
         );
         if (!cards.length) {
           return json(
-            { error: "There are no accepted WSG entries to print." },
+            {
+              error: category || exhibitorNumber
+                ? "There are no accepted WSG entries for that selection."
+                : "There are no accepted WSG entries to print.",
+            },
             404,
           );
         }

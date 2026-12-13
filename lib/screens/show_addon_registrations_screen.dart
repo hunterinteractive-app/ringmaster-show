@@ -385,12 +385,136 @@ class _ShowAddonRegistrationsScreenState
   }
 
   Future<void> _printWsgCommentCards(String offeringId) async {
+    final entries = _rows.where(
+      (row) =>
+          row['offering_id'] == offeringId &&
+          row['approval_status'] == 'accepted' &&
+          !['absent', 'withdrawn'].contains(row['result']?['status']),
+    );
+    final categories =
+        entries
+            .map((row) => row['registration_data']?['category'] as String?)
+            .whereType<String>()
+            .where((category) => category.isNotEmpty)
+            .toSet()
+            .toList()
+          ..sort();
+    final exhibitors =
+        entries
+            .map((row) => int.tryParse('${row['exhibitor_number']}'))
+            .whereType<int>()
+            .toSet()
+            .toList()
+          ..sort();
+    var order = WsgCommentCardOrder.category;
+    String? category;
+    int? exhibitor;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => Theme(
+        data: AppTheme.surfaceDialogTheme(Theme.of(dialogContext)),
+        child: StatefulBuilder(
+          builder: (context, updateDialog) {
+            final byCategory = order == WsgCommentCardOrder.category;
+            return AlertDialog(
+              title: const Text('Print Comment Cards'),
+              scrollable: true,
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Print on both sides (front and back). Choose “Flip on short edge” in your printer settings.',
+                  ),
+                  const SizedBox(height: 16),
+                  DropdownButtonFormField<WsgCommentCardOrder>(
+                    initialValue: order,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Print by'),
+                    items: const [
+                      DropdownMenuItem(
+                        value: WsgCommentCardOrder.category,
+                        child: Text('Category'),
+                      ),
+                      DropdownMenuItem(
+                        value: WsgCommentCardOrder.exhibitor,
+                        child: Text('Exhibitor number'),
+                      ),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) updateDialog(() => order = value);
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  if (byCategory)
+                    DropdownButtonFormField<String>(
+                      initialValue: category ?? '',
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'Class'),
+                      items: [
+                        const DropdownMenuItem(
+                          value: '',
+                          child: Text('All categories'),
+                        ),
+                        for (final value in categories)
+                          DropdownMenuItem(
+                            value: value,
+                            child: Text(value, overflow: TextOverflow.ellipsis),
+                          ),
+                      ],
+                      onChanged: (value) =>
+                          category = value == '' ? null : value,
+                    )
+                  else
+                    DropdownButtonFormField<int>(
+                      initialValue: exhibitor ?? 0,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'Exhibitor'),
+                      items: [
+                        const DropdownMenuItem(
+                          value: 0,
+                          child: Text('All exhibitors'),
+                        ),
+                        for (final value in exhibitors)
+                          DropdownMenuItem(
+                            value: value,
+                            child: Text('#$value'),
+                          ),
+                      ],
+                      onChanged: (value) =>
+                          exhibitor = value == 0 ? null : value,
+                    ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: const Text('Print'),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+    if (!mounted || confirmed != true) return;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await WsgHostReportService().printCommentCards(offeringId);
+      await WsgHostReportService().printCommentCards(
+        offeringId,
+        order: order,
+        category: order == WsgCommentCardOrder.category ? category : null,
+        exhibitorNumber: order == WsgCommentCardOrder.exhibitor
+            ? exhibitor
+            : null,
+      );
     } on FunctionException catch (error) {
       final details = error.details;
       if (mounted) {

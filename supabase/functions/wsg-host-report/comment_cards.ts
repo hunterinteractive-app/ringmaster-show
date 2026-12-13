@@ -1,6 +1,7 @@
 import {
   Duplex,
   PDFDocument,
+  type PDFEmbeddedPage,
   type PDFFont,
   type PDFPage,
   PrintScaling,
@@ -37,6 +38,12 @@ interface CommentCard {
   className: string;
   family: "wool" | "skein" | "garment" | "processedFiber" | "michiganInBloom";
   details: Record<string, string>;
+}
+
+export interface CommentCardOptions {
+  order?: "category" | "exhibitor";
+  category?: string;
+  exhibitorNumber?: number;
 }
 
 const answerFields = [
@@ -76,6 +83,26 @@ function classFamily(className: string): CommentCard["family"] {
   if (label.startsWith("garment ")) return "garment";
   if (label.startsWith("processed fiber ")) return "processedFiber";
   return "skein";
+}
+
+const familyOrder: CommentCard["family"][] = [
+  "wool",
+  "skein",
+  "garment",
+  "processedFiber",
+  "michiganInBloom",
+];
+const classOrder = new Intl.Collator("en", {
+  numeric: true,
+  sensitivity: "base",
+});
+
+function compareClasses(a: WsgRegistration, b: WsgRegistration): number {
+  const left = a.registration_data?.category ?? "";
+  const right = b.registration_data?.category ?? "";
+  return familyOrder.indexOf(classFamily(left)) -
+      familyOrder.indexOf(classFamily(right)) ||
+    classOrder.compare(left, right);
 }
 
 function answerText(value: unknown): string {
@@ -119,13 +146,18 @@ function registrationDetails(entry: WsgRegistration): Record<string, string> {
 export function wsgCommentCards(
   rows: WsgRegistration[],
   offeringId: string,
+  options: CommentCardOptions = {},
 ): CommentCard[] {
   const groups = new Map<string, WsgRegistration[]>();
   for (const row of rows) {
     if (
       row.kind !== "contest" || row.offering_id !== offeringId ||
       row.approval_status !== "accepted" ||
-      ["absent", "withdrawn"].includes(row.result?.status ?? "")
+      ["absent", "withdrawn"].includes(row.result?.status ?? "") ||
+      (options.category !== undefined &&
+        row.registration_data?.category !== options.category) ||
+      (options.exhibitorNumber !== undefined &&
+        Number(row.exhibitor_number) !== options.exhibitorNumber)
     ) continue;
     const groupKey = JSON.stringify([
       row.exhibitor_id,
@@ -136,9 +168,13 @@ export function wsgCommentCards(
     else groups.set(groupKey, [row]);
   }
 
-  return [...groups.values()].sort((a, b) =>
-    a[0].exhibitor_number - b[0].exhibitor_number
-  ).flatMap((entries) =>
+  return [...groups.values()].sort(([a], [b]) => {
+    const exhibitors = a.exhibitor_number - b.exhibitor_number;
+    const classes = compareClasses(a, b);
+    return options.order === "category"
+      ? classes || exhibitors
+      : exhibitors || classes;
+  }).flatMap((entries) =>
     entries.map((entry, index) => ({
       exhibitorNumber: entry.exhibitor_number,
       entryNumber: index + 1,
@@ -279,10 +315,8 @@ function drawCard(
     field("Techniques used:", d.techniques, 340, { rows: 3 });
     field("Intended end use:", d.endUse, 275, { inline: true, rows: 2 });
     field("Approx. WPI:", d.wpi, 230, { width: 94, inline: true });
-  } else if (family === "wool" || family === "processedFiber") {
-    field("Intended end use:", d.endUse, family === "wool" ? 410 : 340, {
-      rows: 3,
-    });
+  } else if (family === "processedFiber") {
+    field("Intended end use:", d.endUse, 340, { rows: 3 });
   }
   if (family === "skein" || family === "garment") {
     const yarnY = family === "skein" ? 244 : 340;
@@ -481,15 +515,11 @@ export async function renderWsgCommentCards(
     ).join("").trim();
   const cardsPerSheet = 3;
   const overflow: { card: CommentCard; extra: [string, string][] }[] = [];
-  const regularCards = cards.filter((card) =>
-    card.family !== "michiganInBloom"
-  );
-  const michiganCards = cards.filter((card) =>
-    card.family === "michiganInBloom"
-  );
+  const artwork = new Map<boolean, PDFEmbeddedPage[]>();
 
-  async function addSheets(entries: CommentCard[], michigan: boolean) {
-    if (!entries.length) return;
+  async function loadArtwork(michigan: boolean) {
+    const existing = artwork.get(michigan);
+    if (existing) return existing;
     const form = await PDFDocument.load(
       michigan
         ? Uint8Array.from(
@@ -498,9 +528,24 @@ export async function renderWsgCommentCards(
         )
         : template ?? await fetchTemplate(),
     );
-    const [backArt, frontArt] = await pdf.embedPages(
+    const pages = await pdf.embedPages(
       michigan ? [form.getPage(1), form.getPage(0)] : [form.getPage(1)],
     );
+    artwork.set(michigan, pages);
+    return pages;
+  }
+
+  for (let index = 0; index < cards.length;) {
+    const michigan = cards[index].family === "michiganInBloom";
+    const sheet: CommentCard[] = [];
+    // The two card designs use different widths and must print on separate sheets.
+    while (
+      sheet.length < cardsPerSheet && index < cards.length &&
+      (cards[index].family === "michiganInBloom") === michigan
+    ) {
+      sheet.push(cards[index++]);
+    }
+    const [backArt, frontArt] = await loadArtwork(michigan);
     const width = michigan ? michiganColumnWidth : columnWidth;
     const firstColumn = michigan ? michiganFirstColumn : 55;
 
@@ -514,28 +559,23 @@ export async function renderWsgCommentCards(
       });
     }
 
-    for (let index = 0; index < entries.length; index += cardsPerSheet) {
-      const front = pdf.addPage([backArt.width, backArt.height]);
-      const back = pdf.addPage([backArt.width, backArt.height]);
-      if (frontArt) front.drawPage(frontArt);
-      back.drawPage(backArt);
-      const sheet = entries.slice(index, index + cardsPerSheet);
-      for (const [column, card] of sheet.entries()) {
-        const extra = michigan
-          ? drawMichiganCard(front, card, column, bold, printable)
-          : drawCard(front, card, column, font, bold, printable);
-        if (extra.length) overflow.push({ card, extra });
-      }
-      for (let unused = sheet.length; unused < cardsPerSheet; unused++) {
-        if (frontArt) coverColumn(front, unused);
-        // Short-edge duplex mirrors the card columns across the back.
-        coverColumn(back, cardsPerSheet - 1 - unused);
-      }
+    const front = pdf.addPage([backArt.width, backArt.height]);
+    const back = pdf.addPage([backArt.width, backArt.height]);
+    if (frontArt) front.drawPage(frontArt);
+    back.drawPage(backArt);
+    for (const [column, card] of sheet.entries()) {
+      const extra = michigan
+        ? drawMichiganCard(front, card, column, bold, printable)
+        : drawCard(front, card, column, font, bold, printable);
+      if (extra.length) overflow.push({ card, extra });
+    }
+    for (let unused = sheet.length; unused < cardsPerSheet; unused++) {
+      if (frontArt) coverColumn(front, unused);
+      // Short-edge duplex mirrors the card columns across the back.
+      coverColumn(back, cardsPerSheet - 1 - unused);
     }
   }
 
-  await addSheets(regularCards, false);
-  await addSheets(michiganCards, true);
   for (const { card, extra } of overflow) {
     drawRegistrationNotes(pdf, card, extra, font, bold, printable);
   }

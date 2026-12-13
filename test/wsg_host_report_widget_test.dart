@@ -12,6 +12,7 @@ import 'package:ringmaster_show/models/show_addon.dart';
 import 'package:ringmaster_show/screens/admin/show_closeout_v2_preview.dart';
 import 'package:ringmaster_show/screens/show_addon_registrations_screen.dart';
 import 'package:ringmaster_show/screens/show_addons_screen.dart';
+import 'package:ringmaster_show/services/wsg_host_report_service.dart';
 import 'package:ringmaster_show/theme/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -30,7 +31,8 @@ void main() {
   Map<String, dynamic>? saved;
   Map<String, dynamic>? sent;
   Map<String, dynamic>? signed;
-  String? printOffering;
+  Map<String, dynamic>? printOptions;
+  const printCategory = 'Wool A1 · English Spinner’s Sample';
 
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
@@ -46,6 +48,22 @@ void main() {
         Object? payload;
         switch (request.url.pathSegments.last) {
           case 'get_show_addon_registrations':
+            payload = [
+              {
+                'id': 'sample-entry',
+                'kind': 'contest',
+                'offering_id': 'wsg',
+                'approval_status': 'accepted',
+                'name': 'Wool, Skein & Garment',
+                'exhibitor_number': 7123,
+                'exhibitor_name': 'Fiber Artist',
+                'show_name': 'Sample show',
+                'quantity': 1,
+                'unit_price_cents': 500,
+                'currency': 'usd',
+                'registration_data': {'category': printCategory},
+              },
+            ];
           case 'show_report_artifacts':
           case 'show_sections':
             payload = [];
@@ -99,7 +117,7 @@ void main() {
           case 'wsg-host-report':
             final body = jsonDecode(request.body) as Map<String, dynamic>;
             if (body['action'] == 'comment_cards') {
-              printOffering = body['offering_id'] as String;
+              printOptions = body;
               return http.Response(
                 jsonEncode({
                   'error': 'There are no accepted WSG entries to print.',
@@ -167,7 +185,59 @@ void main() {
       greaterThanOrEqualTo(4.5),
     );
     await tapVisible(print);
-    expect(printOffering, 'wsg');
+    final printDialog = find.byType(AlertDialog);
+    expect(tester.widget<AlertDialog>(printDialog).scrollable, isTrue);
+    final dialogTitleContext = tester.element(
+      find.text('Print Comment Cards').last,
+    );
+    final printTheme = Theme.of(dialogTitleContext);
+    expect(printTheme.dialogTheme.backgroundColor, AppColors.surface);
+    expect(printTheme.colorScheme.onSurface, AppColors.text);
+    final instructions = find.textContaining('Flip on short edge');
+    expect(instructions, findsOneWidget);
+    expect(printOptions, isNull);
+    final instructionsColor = DefaultTextStyle.of(
+      tester.element(instructions),
+    ).style.color!;
+    expect(
+      (AppColors.surface.computeLuminance() + .05) /
+          (instructionsColor.computeLuminance() + .05),
+      greaterThanOrEqualTo(4.5),
+    );
+    expect(find.text('All categories'), findsOneWidget);
+    await tapVisible(
+      find.widgetWithText(DropdownButtonFormField<String>, 'Class'),
+    );
+    await tapVisible(find.text(printCategory).last);
+    await tapVisible(find.widgetWithText(FilledButton, 'Print'));
+    expect(printOptions, {
+      'action': 'comment_cards',
+      'offering_id': 'wsg',
+      'order': 'category',
+      'category': printCategory,
+    });
+
+    await tapVisible(print);
+    await tapVisible(
+      find.widgetWithText(
+        DropdownButtonFormField<WsgCommentCardOrder>,
+        'Print by',
+      ),
+    );
+    await tapVisible(find.text('Exhibitor number').last);
+    expect(instructions, findsOneWidget);
+    expect(find.text('All exhibitors'), findsOneWidget);
+    await tapVisible(
+      find.widgetWithText(DropdownButtonFormField<int>, 'Exhibitor'),
+    );
+    await tapVisible(find.text('#7123').last);
+    await tapVisible(find.widgetWithText(FilledButton, 'Print'));
+    expect(printOptions, {
+      'action': 'comment_cards',
+      'offering_id': 'wsg',
+      'order': 'exhibitor',
+      'exhibitor_number': 7123,
+    });
     expect(
       find.text('There are no accepted WSG entries to print.'),
       findsOneWidget,
@@ -305,48 +375,65 @@ void main() {
       ),
     );
     final consent = find.widgetWithText(
-      CheckboxListTile,
-      'Allow this item to be displayed',
+      DropdownButtonFormField<bool>,
+      'Allow this item to be displayed *',
     );
+    final endUseInput = find.widgetWithText(
+      TextFormField,
+      'Intended end use *',
+    );
+    final prep = find.widgetWithText(TextFormField, 'How fiber was prepared *');
+    final techniques = find.widgetWithText(TextFormField, 'Techniques used *');
     final fiberInput = find.widgetWithText(
       TextFormField,
       'Fiber content (breed/color) *',
     );
     final yarnWeight = find.widgetWithText(
       DropdownButtonFormField<String>,
-      'Yarn weight (optional)',
+      'Yarn weight *',
     );
-    final wpi = find.widgetWithText(TextFormField, 'Approx. WPI (optional)');
-    final yards = find.widgetWithText(TextFormField, 'Yards (optional)');
+    final wpi = find.widgetWithText(TextFormField, 'Approx. WPI *');
+    final yards = find.widgetWithText(TextFormField, 'Yards *');
     for (final allow in [false, true]) {
       result = null;
       await tester.tap(find.text('Register'));
       await tester.pumpAndSettle();
       expect(find.text('Class name *'), findsOneWidget);
-      expect(find.text('Intended end use (optional)'), findsOneWidget);
+      expect(endUseInput, findsOneWidget);
       if (endUse != null) expect(find.text(endUse), findsOneWidget);
-      expect(find.text('How fiber was prepared (optional)'), findsOneWidget);
-      expect(find.text('Techniques used (optional)'), findsOneWidget);
       expect(find.textContaining('Weight (oz)'), findsNothing);
-      await tester.ensureVisible(consent);
-      expect(tester.widget<CheckboxListTile>(consent).value, isFalse);
       final theme = Theme.of(tester.element(consent));
       expect(theme.dialogTheme.backgroundColor, AppColors.surface);
-      if (allow) {
-        await tester.tap(consent);
-        await tester.pumpAndSettle();
-        expect(find.text('English Angora, white'), findsOneWidget);
-      } else {
+      if (!allow) {
         await tester.tap(find.text('Add to Cart'));
         await tester.pumpAndSettle();
-        await tester.ensureVisible(fiberInput);
-        expect(
-          find.text('Fiber content (breed/color) is required.'),
-          findsOneWidget,
-        );
+        for (final error in [
+          'Enter Intended end use.',
+          'Choose Yes or No.',
+          'Fiber content (breed/color) is required.',
+          'Yarn weight is required.',
+          'Approx. WPI is required.',
+          'Yards is required.',
+          'How fiber was prepared is required.',
+          'Techniques used is required.',
+        ]) {
+          expect(find.text(error), findsOneWidget);
+        }
         expect(result, isNull);
+        await tester.ensureVisible(endUseInput);
+        await tester.enterText(endUseInput, 'Baby blanket');
+        await tester.ensureVisible(fiberInput);
         await tester.enterText(fiberInput, 'English Angora, white');
       }
+      await tester.ensureVisible(consent);
+      await tester.tap(consent);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(allow ? 'Yes' : 'No').last);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(prep);
+      await tester.enterText(prep, 'Hand carded');
+      await tester.ensureVisible(techniques);
+      await tester.enterText(techniques, 'Two-ply');
       await tester.ensureVisible(yarnWeight);
       await tester.tap(yarnWeight);
       await tester.pumpAndSettle();
@@ -362,13 +449,15 @@ void main() {
       await tester.tap(find.text('Add to Cart'));
       await tester.pumpAndSettle();
       expect(result?.registrationData['wsg_display_allowed'], allow);
-      expect(result?.registrationData['project_title'], endUse);
+      expect(result?.registrationData['project_title'], 'Baby blanket');
       expect(result?.registrationData['category'], skein);
       expect(result?.answers, {
         fiber.id: 'English Angora, white',
         'wsg_yarn_weight': 'Medium',
         'wsg_approx_wpi': '12.5',
         'wsg_yards': '120',
+        'wsg_fiber_preparation': 'Hand carded',
+        'wsg_techniques': 'Two-ply',
       });
       existingAnswers = {fiber.id: 'English Angora, white'};
       endUse = 'Baby blanket';
@@ -384,6 +473,9 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final item = ContestTemplate.woolSkeinGarment.createDraft();
     final wool = item.contest.categories.first;
+    final skein = item.contest.categories.firstWhere(
+      (name) => name.startsWith('Skein '),
+    );
     final garment = item.contest.categories.firstWhere(
       (name) => name.startsWith('Garment '),
     );
@@ -392,7 +484,13 @@ void main() {
     );
     const bloom = 'Michigan in Bloom';
     expect(item.contest.categories, contains(bloom));
-    item.contest.data['categories'] = [wool, garment, processedFiber, bloom];
+    item.contest.data['categories'] = [
+      wool,
+      skein,
+      garment,
+      processedFiber,
+      bloom,
+    ];
     final savedItem = ShowAddon.fromJson(item.toJson());
     const fiberAnswer = {'wsg_fiber_content': 'English Angora, white'};
     AddonEntryValues? result;
@@ -448,21 +546,22 @@ void main() {
       'Construction techniques (optional)',
     );
     final endUse = find.text('Intended end use (optional)');
-    final display = find.text('Allow this item to be displayed');
+    final display = find.textContaining('Allow this item to be displayed');
     final prep = find.text('How fiber was prepared (optional)');
     final artist = find.widgetWithText(
       TextFormField,
-      "Artist's Statement (no names) (optional)",
+      "Artist's Statement (no names) *",
     );
     final entryTitle = find.widgetWithText(
       TextFormField,
-      'Entry title/description (optional)',
+      'Entry title/description *',
     );
     for (final target in [garment, wool, processedFiber, bloom]) {
+      result = null;
       await tester.tap(find.text('Register'));
       await tester.pumpAndSettle();
       expect(garmentHeading, findsNothing);
-      expect(endUse, findsOneWidget);
+      expect(endUse, findsNothing);
       expect(display, findsOneWidget);
       expect(prep, findsNothing);
       expect(find.text('Yarn weight (optional)'), findsNothing);
@@ -478,11 +577,23 @@ void main() {
       await tester.enterText(techniques, 'Knit in the round');
 
       if (target != garment) {
+        if (target == bloom) {
+          await chooseClass(skein);
+          final skeinEndUse = find.widgetWithText(
+            TextFormField,
+            'Intended end use *',
+          );
+          await tester.ensureVisible(skeinEndUse);
+          await tester.enterText(skeinEndUse, 'Baby blanket');
+        }
         await chooseClass(target);
         expect(garmentHeading, findsNothing);
         expect(pattern, findsNothing);
         expect(techniques, findsNothing);
-        expect(endUse, target == bloom ? findsNothing : findsOneWidget);
+        expect(
+          endUse,
+          target == processedFiber ? findsOneWidget : findsNothing,
+        );
         expect(
           display,
           target == processedFiber ? findsNothing : findsOneWidget,
@@ -490,17 +601,58 @@ void main() {
         expect(prep, target == processedFiber ? findsOneWidget : findsNothing);
         expect(find.text('Yarn weight (optional)'), findsNothing);
         if (target == bloom) {
-          expect(find.text('Fiber Discipline (optional)'), findsOneWidget);
           expect(find.text('Other Fiber (optional)'), findsOneWidget);
-          expect(
-            find.text('Also entered in regular WSG (optional)'),
-            findsOneWidget,
+          final discipline = find.widgetWithText(
+            TextFormField,
+            'Fiber Discipline *',
           );
+          final alsoEntered = find.widgetWithText(
+            DropdownButtonFormField<String>,
+            'Also entered in regular WSG *',
+          );
+          final consent = find.widgetWithText(
+            DropdownButtonFormField<bool>,
+            'Allow this item to be displayed *',
+          );
+          await tester.tap(find.text('Add to Cart'));
+          await tester.pumpAndSettle();
+          for (final error in [
+            'Enter Entry title/description.',
+            'Choose Yes or No.',
+            'Fiber Discipline is required.',
+            "Artist's Statement (no names) is required.",
+            'Also entered in regular WSG is required.',
+          ]) {
+            expect(find.text(error), findsOneWidget);
+          }
+          expect(result, isNull);
           await tester.ensureVisible(entryTitle);
-          expect(find.text('Winter wear'), findsNothing);
+          expect(find.text('Baby blanket'), findsNothing);
           await tester.enterText(entryTitle, 'Spring garden');
+          await tester.ensureVisible(discipline);
+          await tester.enterText(discipline, 'Needle felting');
           await tester.ensureVisible(artist);
           await tester.enterText(artist, 'A study of spring colors');
+          FocusManager.instance.primaryFocus?.unfocus();
+          await tester.pumpAndSettle();
+          final alsoEnteredButton = find.descendant(
+            of: alsoEntered,
+            matching: find.byType(DropdownButton<String>),
+          );
+          await Scrollable.ensureVisible(
+            tester.element(alsoEnteredButton),
+            alignment: 0.5,
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(alsoEnteredButton);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('No').last);
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(consent);
+          await tester.tap(consent);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Yes').last);
+          await tester.pumpAndSettle();
         } else {
           expect(artist, findsNothing);
           expect(entryTitle, findsNothing);
@@ -509,17 +661,14 @@ void main() {
       await tester.tap(find.text('Add to Cart'));
       await tester.pumpAndSettle();
       expect(result?.registrationData['category'], target);
-      expect(
-        result?.registrationData['project_title'],
-        target == garment
-            ? null
-            : target == bloom
-            ? 'Spring garden'
-            : 'Winter wear',
-      );
+      expect(result?.registrationData['project_title'], switch (target) {
+        bloom => 'Spring garden',
+        _ when target == processedFiber => 'Winter wear',
+        _ => null,
+      });
       expect(
         result?.registrationData['wsg_display_allowed'],
-        target == processedFiber ? null : false,
+        target == processedFiber ? null : target == bloom,
       );
       expect(result?.answers, {
         ...fiberAnswer,
@@ -527,8 +676,11 @@ void main() {
           'wsg_pattern_name_and_author': 'Winter Hat by Jane Smith',
           'wsg_construction_techniques': 'Knit in the round',
         },
-        if (target == bloom)
+        if (target == bloom) ...{
+          'wsg_fiber_discipline': 'Needle felting',
           'wsg_artists_statement': 'A study of spring colors',
+          'wsg_also_entered_regular': 'No',
+        },
       });
     }
   });

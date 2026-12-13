@@ -604,9 +604,15 @@ class _AddonEntryDialogState extends State<AddonEntryDialog> {
     return data;
   }
 
-  Iterable<ContestField> get _visibleFields => widget.item.fields.where(
-    (field) => field.visibleFor(_data['category']?.toString(), _division),
-  );
+  Iterable<ContestField> get _visibleFields {
+    final category = _data['category']?.toString();
+    final family = widget.item.contest.isWsg
+        ? WsgClassFamily.fromClassName(category)
+        : null;
+    return widget.item.fields
+        .where((field) => field.visibleFor(category, _division))
+        .map((field) => field.forWsgClass(family));
+  }
 
   void _finish({bool draft = false}) {
     if (!draft && !_form.currentState!.validate()) return;
@@ -626,10 +632,10 @@ class _AddonEntryDialogState extends State<AddonEntryDialog> {
           (data['project_title']?.toString().trim().isEmpty ?? true)) {
         data.remove('project_title');
       }
-      if (family?.asksDisplay == true) {
-        data['wsg_display_allowed'] = data['wsg_display_allowed'] == true;
-      } else {
+      if (family?.asksDisplay != true) {
         data.remove('wsg_display_allowed');
+      } else if (family?.requiresEntryDetails != true) {
+        data['wsg_display_allowed'] = data['wsg_display_allowed'] == true;
       }
     }
     if (data['animals'] is List) {

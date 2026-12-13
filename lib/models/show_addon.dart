@@ -34,6 +34,15 @@ class ContestField {
   String onlyCategory, onlyDivision;
   final bool wsgGarmentOnly;
   final List<String> wsgClassFamilies;
+  ContestField forWsgClass(WsgClassFamily? family) {
+    if (family?.requiresEntryDetails != true) return this;
+    final isRequired =
+        family != WsgClassFamily.michiganInBloom || id != 'wsg_other_fiber';
+    return isRequired == required
+        ? this
+        : ContestField.fromJson({...toJson(), 'required': isRequired});
+  }
+
   bool visibleFor(String? category, String? division) =>
       (onlyCategory.isEmpty || category == onlyCategory) &&
       (onlyDivision.isEmpty || division == onlyDivision) &&
