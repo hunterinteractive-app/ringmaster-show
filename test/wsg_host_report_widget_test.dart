@@ -345,6 +345,7 @@ void main() {
     AddonEntryValues? result;
     Map<String, dynamic> existingAnswers = {};
     String? endUse;
+    bool? existingConsent;
 
     await tester.pumpWidget(
       MaterialApp(
@@ -363,6 +364,8 @@ void main() {
                       'registration_data': {
                         'category': skein,
                         if (endUse != null) 'project_title': endUse,
+                        if (existingConsent != null)
+                          'wsg_display_allowed': existingConsent,
                       },
                     },
                   ),
@@ -375,8 +378,8 @@ void main() {
       ),
     );
     final consent = find.widgetWithText(
-      DropdownButtonFormField<bool>,
-      'Allow this item to be displayed *',
+      CheckboxListTile,
+      'Allow this item to be displayed',
     );
     final endUseInput = find.widgetWithText(
       TextFormField,
@@ -394,8 +397,13 @@ void main() {
     );
     final wpi = find.widgetWithText(TextFormField, 'Approx. WPI *');
     final yards = find.widgetWithText(TextFormField, 'Yards *');
-    for (final allow in [false, true]) {
+    for (final (initialConsent, allow) in [
+      (null, false),
+      (null, true),
+      (true, false),
+    ]) {
       result = null;
+      existingConsent = initialConsent;
       await tester.tap(find.text('Register'));
       await tester.pumpAndSettle();
       expect(find.text('Class name *'), findsOneWidget);
@@ -404,12 +412,23 @@ void main() {
       expect(find.textContaining('Weight (oz)'), findsNothing);
       final theme = Theme.of(tester.element(consent));
       expect(theme.dialogTheme.backgroundColor, AppColors.surface);
-      if (!allow) {
+      expect(
+        tester.widget<CheckboxListTile>(consent).value,
+        initialConsent == true,
+      );
+      final labelColor = DefaultTextStyle.of(
+        tester.element(find.text('Allow this item to be displayed')),
+      ).style.color!;
+      expect(
+        (AppColors.surface.computeLuminance() + .05) /
+            (labelColor.computeLuminance() + .05),
+        greaterThanOrEqualTo(4.5),
+      );
+      if (endUse == null) {
         await tester.tap(find.text('Add to Cart'));
         await tester.pumpAndSettle();
         for (final error in [
           'Enter Intended end use.',
-          'Choose Yes or No.',
           'Fiber content (breed/color) is required.',
           'Yarn weight is required.',
           'Approx. WPI is required.',
@@ -425,11 +444,12 @@ void main() {
         await tester.ensureVisible(fiberInput);
         await tester.enterText(fiberInput, 'English Angora, white');
       }
-      await tester.ensureVisible(consent);
-      await tester.tap(consent);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(allow ? 'Yes' : 'No').last);
-      await tester.pumpAndSettle();
+      if (allow != (initialConsent == true)) {
+        await tester.ensureVisible(consent);
+        await tester.pumpAndSettle();
+        await tester.tap(consent);
+        await tester.pumpAndSettle();
+      }
       await tester.ensureVisible(prep);
       await tester.enterText(prep, 'Hand carded');
       await tester.ensureVisible(techniques);
@@ -546,7 +566,10 @@ void main() {
       'Construction techniques (optional)',
     );
     final endUse = find.text('Intended end use (optional)');
-    final display = find.textContaining('Allow this item to be displayed');
+    final display = find.widgetWithText(
+      CheckboxListTile,
+      'Allow this item to be displayed',
+    );
     final prep = find.text('How fiber was prepared (optional)');
     final artist = find.widgetWithText(
       TextFormField,
@@ -566,6 +589,7 @@ void main() {
       expect(prep, findsNothing);
       expect(find.text('Yarn weight (optional)'), findsNothing);
       await chooseClass(garment);
+      expect(display, findsOneWidget);
       expect(garmentHeading, findsOneWidget);
       expect(endUse, findsNothing);
       expect(find.text('Approx. WPI (optional)'), findsNothing);
@@ -594,10 +618,7 @@ void main() {
           endUse,
           target == processedFiber ? findsOneWidget : findsNothing,
         );
-        expect(
-          display,
-          target == processedFiber ? findsNothing : findsOneWidget,
-        );
+        expect(display, findsOneWidget);
         expect(prep, target == processedFiber ? findsOneWidget : findsNothing);
         expect(find.text('Yarn weight (optional)'), findsNothing);
         if (target == bloom) {
@@ -610,15 +631,10 @@ void main() {
             DropdownButtonFormField<String>,
             'Also entered in regular WSG *',
           );
-          final consent = find.widgetWithText(
-            DropdownButtonFormField<bool>,
-            'Allow this item to be displayed *',
-          );
           await tester.tap(find.text('Add to Cart'));
           await tester.pumpAndSettle();
           for (final error in [
             'Enter Entry title/description.',
-            'Choose Yes or No.',
             'Fiber Discipline is required.',
             "Artist's Statement (no names) is required.",
             'Also entered in regular WSG is required.',
@@ -648,15 +664,16 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.text('No').last);
           await tester.pumpAndSettle();
-          await tester.ensureVisible(consent);
-          await tester.tap(consent);
-          await tester.pumpAndSettle();
-          await tester.tap(find.text('Yes').last);
-          await tester.pumpAndSettle();
         } else {
           expect(artist, findsNothing);
           expect(entryTitle, findsNothing);
         }
+      }
+      if (target == processedFiber) {
+        await tester.ensureVisible(display);
+        await tester.pumpAndSettle();
+        await tester.tap(display);
+        await tester.pumpAndSettle();
       }
       await tester.tap(find.text('Add to Cart'));
       await tester.pumpAndSettle();
@@ -668,7 +685,7 @@ void main() {
       });
       expect(
         result?.registrationData['wsg_display_allowed'],
-        target == processedFiber ? null : target == bloom,
+        target == processedFiber,
       );
       expect(result?.answers, {
         ...fiberAnswer,

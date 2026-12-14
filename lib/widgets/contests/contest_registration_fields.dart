@@ -79,7 +79,6 @@ class _ContestRegistrationFieldsState extends State<ContestRegistrationFields> {
       data['category']?.toString(),
     );
     final requiresWsgDetails = wsgFamily?.requiresEntryDetails == true;
-    final displayAllowed = data['wsg_display_allowed'];
     final team =
         data.putIfAbsent('team', () => <String, dynamic>{})
             as Map<String, dynamic>;
@@ -108,25 +107,7 @@ class _ContestRegistrationFieldsState extends State<ContestRegistrationFields> {
           field('Entry title/description', data, 'wsg_entry_title'),
         if (rules.isProject && !rules.isWsg)
           field('Project title', data, 'project_title'),
-        if (rules.isWsg && requiresWsgDetails)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: DropdownButtonFormField<bool>(
-              initialValue: displayAllowed is bool ? displayAllowed : null,
-              decoration: const InputDecoration(
-                labelText: 'Allow this item to be displayed *',
-                helperText: 'Visitors may handle or examine items on display.',
-                helperMaxLines: 2,
-              ),
-              items: const [
-                DropdownMenuItem(value: true, child: Text('Yes')),
-                DropdownMenuItem(value: false, child: Text('No')),
-              ],
-              onChanged: (value) => data['wsg_display_allowed'] = value,
-              validator: (value) => value == null ? 'Choose Yes or No.' : null,
-            ),
-          )
-        else if (rules.isWsg && wsgFamily?.asksDisplay == true)
+        if (rules.isWsg && wsgFamily != null)
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Allow this item to be displayed'),

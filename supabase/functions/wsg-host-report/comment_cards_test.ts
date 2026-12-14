@@ -190,9 +190,12 @@ Deno.test("prints the selected class questions in bold and includes long answers
     },
     {
       category: "Processed Fiber A · Blended batt",
-      includes: ["Winter wear", "Hand combed and carded"],
+      includes: [
+        "Winter wear",
+        "Hand combed and carded",
+        "Display allowed: No",
+      ],
       excludes: [
-        "Display allowed",
         "Yarn weight",
         "Techniques used",
         "Approx. WPI",

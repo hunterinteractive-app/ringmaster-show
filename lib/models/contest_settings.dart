@@ -18,7 +18,6 @@ enum WsgClassFamily {
   }
 
   bool get asksEndUse => this == skein || this == processedFiber;
-  bool get asksDisplay => this != processedFiber;
   bool get requiresEntryDetails => this == skein || this == michiganInBloom;
 }
 
@@ -146,6 +145,42 @@ String contestEntryLabel(Map<String, dynamic> row) {
   return project.isEmpty
       ? '${row['exhibitor_name'] ?? ''}'
       : '$project — ${row['exhibitor_name'] ?? ''}';
+}
+
+({String className, String? fiberContent})? wsgEntrySummary(
+  Map<String, dynamic> row, {
+  bool isWsg = false,
+}) {
+  if (!isWsg && row['config_snapshot']?['report_format'] != 'narbc_wsg') {
+    return null;
+  }
+  final category = (row['registration_data']?['category'] as String? ?? '')
+      .trim();
+  if (category.isEmpty) return (className: 'Registration', fiberContent: null);
+  if (WsgClassFamily.fromClassName(category) != WsgClassFamily.skein) {
+    return (className: category, fiberContent: null);
+  }
+
+  final answers = row['answers'] as Map?;
+  String? fiberAnswer(Object? fieldId) {
+    final answer = answers?[fieldId];
+    if (answer is! String && answer is! num) return null;
+    final text = answer.toString().trim();
+    return text.isEmpty ? null : text;
+  }
+
+  var fiberContent = fiberAnswer('wsg_fiber_content');
+  if (fiberContent == null) {
+    for (final field in (row['fields'] as List? ?? []).whereType<Map>()) {
+      final label = field['label']?.toString().trim().toLowerCase();
+      if (label == 'fiber content (breed/color)' ||
+          label == 'fiber content and percentages') {
+        fiberContent = fiberAnswer(field['id']);
+        if (fiberContent != null) break;
+      }
+    }
+  }
+  return (className: category, fiberContent: fiberContent);
 }
 
 String contestResultLabel(Map<String, dynamic>? result) {

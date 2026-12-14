@@ -221,6 +221,40 @@ class _ShowAddonsScreenState extends State<ShowAddonsScreen> {
     }
   }
 
+  Widget _registrationTile(ShowAddon item, Map<String, dynamic> row) {
+    final summary = wsgEntrySummary(row, isWsg: item.contest.isWsg);
+    final entryLabel = summary?.className ?? contestEntryLabel(row);
+    final details = summary == null
+        ? [
+            row['division'],
+            row['registration_data']?['category'],
+          ].where((value) => value != null && value != '').join(' • ')
+        : summary.fiberContent;
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(entryLabel.isEmpty ? 'Registration in cart' : entryLabel),
+      subtitle: details == null ? null : Text(details),
+      trailing: Wrap(
+        children: [
+          TextButton(
+            onPressed:
+                _busy || !item.registrationIsOpen || AppSession.supportReadOnly
+                ? null
+                : () => _choose(item, existing: row),
+            child: const Text('Edit'),
+          ),
+          IconButton(
+            tooltip: 'Remove',
+            onPressed: _busy || AppSession.supportReadOnly
+                ? null
+                : () => _remove(row),
+            icon: const Icon(Icons.delete_outline),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _continue() async {
     if (!widget.openCart) {
       Navigator.pop(context);
@@ -393,52 +427,7 @@ class _ShowAddonsScreenState extends State<ShowAddonsScreen> {
                                           r['offering_id'] == item.id &&
                                           r['exhibitor_id'] == _exhibitorId,
                                     ))
-                                      ListTile(
-                                        contentPadding: EdgeInsets.zero,
-                                        title: Text(
-                                          contestEntryLabel(row).isEmpty
-                                              ? 'Registration in cart'
-                                              : contestEntryLabel(row),
-                                        ),
-                                        subtitle: Text(
-                                          [
-                                                row['division'],
-                                                row['registration_data']?['category'],
-                                              ]
-                                              .where(
-                                                (v) => v != null && v != '',
-                                              )
-                                              .join(' • '),
-                                        ),
-                                        trailing: Wrap(
-                                          children: [
-                                            TextButton(
-                                              onPressed:
-                                                  _busy ||
-                                                      !item
-                                                          .registrationIsOpen ||
-                                                      AppSession.supportReadOnly
-                                                  ? null
-                                                  : () => _choose(
-                                                      item,
-                                                      existing: row,
-                                                    ),
-                                              child: const Text('Edit'),
-                                            ),
-                                            IconButton(
-                                              tooltip: 'Remove',
-                                              onPressed:
-                                                  _busy ||
-                                                      AppSession.supportReadOnly
-                                                  ? null
-                                                  : () => _remove(row),
-                                              icon: const Icon(
-                                                Icons.delete_outline,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
+                                      _registrationTile(item, row),
                                     for (final draft in _drafts.where(
                                       (r) =>
                                           r['offering_id'] == item.id &&
@@ -632,9 +621,9 @@ class _AddonEntryDialogState extends State<AddonEntryDialog> {
           (data['project_title']?.toString().trim().isEmpty ?? true)) {
         data.remove('project_title');
       }
-      if (family?.asksDisplay != true) {
+      if (family == null) {
         data.remove('wsg_display_allowed');
-      } else if (family?.requiresEntryDetails != true) {
+      } else {
         data['wsg_display_allowed'] = data['wsg_display_allowed'] == true;
       }
     }

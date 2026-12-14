@@ -16,6 +16,7 @@ Future<void> initializeFeeCart({
   bool pendingCheckout = false,
   bool cancellationFails = false,
   bool includeExistingEntries = false,
+  bool includeSkeinEntry = false,
   void Function(Map<String, dynamic>)? onCartEdit,
 }) async {
   var checkoutPending = pendingCheckout;
@@ -36,6 +37,20 @@ Future<void> initializeFeeCart({
       'quantity': 1,
       'unit_price_cents': 5000,
     },
+    if (includeSkeinEntry)
+      {
+        'id': 'skein',
+        'exhibitor_id': 'exhibitor0',
+        'name': 'Wool, Skein & Garment',
+        'quantity': 1,
+        'unit_price_cents': 500,
+        'config_snapshot': {'report_format': 'narbc_wsg'},
+        'registration_data': {
+          'category': 'Skein A1 · Fine',
+          'project_title': 'Lace shawl',
+        },
+        'answers': {'wsg_fiber_content': 'English Angora, white'},
+      },
   ];
   int addonsTotal() => addonItems.fold(
     0,
@@ -277,6 +292,7 @@ void main() {
     bool cancellationFails = false,
     bool includeExistingEntries = false,
     bool launchedFromEntry = false,
+    bool includeSkeinEntry = false,
   }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -290,6 +306,7 @@ void main() {
         pendingCheckout: pendingCheckout,
         cancellationFails: cancellationFails,
         includeExistingEntries: includeExistingEntries,
+        includeSkeinEntry: includeSkeinEntry,
       ),
     );
     addTearDown(() => Supabase.instance.dispose());
@@ -324,6 +341,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   }
+
+  testWidgets('the cart identifies a Skein entry by class and fiber', (
+    tester,
+  ) async {
+    await openCart(tester, includeSkeinEntry: true);
+    final skein = find.widgetWithText(ListTile, 'Wool, Skein & Garment × 1');
+    await tester.scrollUntilVisible(
+      skein,
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(
+      find.textContaining('Skein A1 · Fine\nEnglish Angora, white'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Lace shawl'), findsNothing);
+  });
 
   testWidgets(
     'cart edit saves one snapshot and refreshes review without submitting or paying',

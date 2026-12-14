@@ -105,11 +105,25 @@ class _ShowAddonRegistrationsScreenState
                 r['registration_data']?['category'] == _category) &&
             (_session == null ||
                 r['registration_data']?['session_name'] == _session) &&
-            '${r['name']} ${r['exhibitor_name']} ${r['exhibitor_number']} ${contestEntryLabel(r)}'
-                .toLowerCase()
-                .contains(_search),
+            (_search.isEmpty || _matchesSearch(r)),
       )
       .toList();
+
+  bool _matchesSearch(Map<String, dynamic> row) {
+    final summary = _household ? wsgEntrySummary(row) : null;
+    return [
+      row['name'],
+      row['exhibitor_name'],
+      row['exhibitor_number'],
+      if (summary == null)
+        contestEntryLabel(row)
+      else ...[
+        summary.className,
+        summary.fiberContent,
+      ],
+    ].whereType<Object>().join(' ').toLowerCase().contains(_search);
+  }
+
   Map<String, dynamic>? get _offering =>
       _offerings.where((o) => o['id'] == _contest).firstOrNull;
   bool get _isWsg =>
@@ -814,15 +828,38 @@ class _ShowAddonRegistrationsScreenState
     final wsg =
         r['config_snapshot']?['report_format'] == 'narbc_wsg' ||
         (_isWsg && r['offering_id'] == _contest);
+    final summary = _household ? wsgEntrySummary(r) : null;
+    final exhibitorLabel = summary == null
+        ? contestEntryLabel(r)
+        : '${r['exhibitor_name'] ?? ''}';
+    final price = addonMoney(
+      (r['quantity'] as num).toInt() * (r['unit_price_cents'] as num).toInt(),
+      r['currency'].toString(),
+    );
+    final details = [
+      if (summary != null) ...[
+        summary.className,
+        if (summary.fiberContent case final fiber?) fiber,
+      ],
+      '$exhibitorLabel • #${r['exhibitor_number'] ?? '—'}',
+      '${r['show_name']}',
+      '$price • ${r['payment_status']}',
+      if (r['kind'] == 'contest') ...[
+        if (summary == null)
+          '${r['division'] ?? ''}${data['category'] == null ? '' : ' • ${data['category']}'}'
+        else if (r['division'] case final String division
+            when division.isNotEmpty)
+          division,
+        '${contestResultLabel(r['result'] == null ? null : Map<String, dynamic>.from(r['result']))}${_manage && !published ? ' (draft)' : ''}',
+      ],
+    ];
     return Card(
       child: ExpansionTile(
         key: ValueKey('${r['id']}:$_tab'),
         title: Text(
           '${r['name']}${r['kind'] == 'extra' ? ' × ${r['quantity']}' : ''}',
         ),
-        subtitle: Text(
-          '${contestEntryLabel(r)} • #${r['exhibitor_number'] ?? '—'}\n${r['show_name']}\n${addonMoney((r['quantity'] as num).toInt() * (r['unit_price_cents'] as num).toInt(), r['currency'].toString())} • ${r['payment_status']}${r['kind'] == 'contest' ? '\n${r['division'] ?? ''}${data['category'] == null ? '' : ' • ${data['category']}'}\n${contestResultLabel(r['result'] == null ? null : Map<String, dynamic>.from(r['result']))}${_manage && !published ? ' (draft)' : ''}' : ''}',
-        ),
+        subtitle: Text(details.join('\n')),
         initiallyExpanded: _manage && _tab != 'Registrations',
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         expandedCrossAxisAlignment: CrossAxisAlignment.start,

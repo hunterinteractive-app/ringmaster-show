@@ -31,6 +31,7 @@ import '../widgets/rm_widgets.dart';
 import '../widgets/show_layout_scope.dart';
 import '../services/exhibitor_fee_service.dart';
 import '../services/show_addon_service.dart';
+import '../models/contest_settings.dart';
 import '../models/show_addon.dart';
 import 'show_addons_screen.dart';
 
@@ -1857,6 +1858,70 @@ class _CartScreenState extends State<CartScreen> {
     ),
   );
 
+  Widget _addonCartTile(Map<String, dynamic> addon, String currency) {
+    final data = addon['registration_data'] as Map?;
+    final summary = wsgEntrySummary(addon);
+    final price = addonMoney(
+      (addon['quantity'] as num).toInt() *
+          (addon['unit_price_cents'] as num).toInt(),
+      currency,
+    );
+    final details = [
+      if (summary != null) ...[
+        summary.className,
+        if (summary.fiberContent case final fiber?) fiber,
+      ],
+      '${_exhibitorLabelById[addon['exhibitor_id']] ?? 'Exhibitor'} • $price',
+      if (addon['division'] case final division?) 'Division: $division',
+      if (data?['team']?['name'] case final name?) 'Team: $name',
+      if (summary == null) ...[
+        if (data?['project_title'] case final project?) 'Project: $project',
+        if (data?['category'] case final category?) 'Category: $category',
+      ],
+      if (data?['session_name'] case final session?) 'Session: $session',
+      if (addon['animal_snapshot'] case final animal?)
+        'Animal: ${animal['label']}',
+    ];
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: AppTheme.surfaceTextScope(
+        context,
+        child: Card(
+          child: ListTile(
+            title: Text('${addon['name']} × ${addon['quantity']}'),
+            subtitle: Text(details.join('\n')),
+            trailing: IconButton(
+              tooltip: 'Remove ${addon['name']}',
+              icon: const Icon(Icons.delete_outline),
+              onPressed:
+                  (_confirming ||
+                      _payingOnline ||
+                      _cartLocked ||
+                      _cancellingCheckout ||
+                      AppSession.supportReadOnly)
+                  ? null
+                  : () async {
+                      try {
+                        await ShowAddonService().remove(addon['id'].toString());
+                        if (mounted) await _load();
+                      } catch (e) {
+                        if (mounted) {
+                          setState(() => _msg = e.toString());
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Unable to remove item: $e'),
+                            ),
+                          );
+                        }
+                      }
+                    },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final updated = ShowLayoutScope.isUpdated(context);
@@ -2441,61 +2506,7 @@ class _CartScreenState extends State<CartScreen> {
                     ),
                   ),
                 ),
-                for (final addon in _addons)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: AppTheme.surfaceTextScope(
-                      context,
-                      child: Card(
-                        child: ListTile(
-                          title: Text(
-                            '${addon['name']} × ${addon['quantity']}',
-                          ),
-                          subtitle: Text(
-                            '${_exhibitorLabelById[addon['exhibitor_id']] ?? 'Exhibitor'} • ${addonMoney((addon['quantity'] as num).toInt() * (addon['unit_price_cents'] as num).toInt(), currency)}'
-                            '${addon['division'] == null ? '' : '\nDivision: ${addon['division']}'}'
-                            '${addon['registration_data']?['team']?['name'] == null ? '' : '\nTeam: ${addon['registration_data']['team']['name']}'}'
-                            '${addon['registration_data']?['project_title'] == null ? '' : '\nProject: ${addon['registration_data']['project_title']}'}'
-                            '${addon['registration_data']?['category'] == null ? '' : '\nCategory: ${addon['registration_data']['category']}'}'
-                            '${addon['registration_data']?['session_name'] == null ? '' : '\nSession: ${addon['registration_data']['session_name']}'}'
-                            '${addon['animal_snapshot'] == null ? '' : '\nAnimal: ${addon['animal_snapshot']['label']}'}',
-                          ),
-                          trailing: IconButton(
-                            tooltip: 'Remove ${addon['name']}',
-                            icon: const Icon(Icons.delete_outline),
-                            onPressed:
-                                (_confirming ||
-                                    _payingOnline ||
-                                    _cartLocked ||
-                                    _cancellingCheckout ||
-                                    AppSession.supportReadOnly)
-                                ? null
-                                : () async {
-                                    try {
-                                      await ShowAddonService().remove(
-                                        addon['id'].toString(),
-                                      );
-                                      if (mounted) await _load();
-                                    } catch (e) {
-                                      if (mounted) {
-                                        setState(() => _msg = e.toString());
-                                        ScaffoldMessenger.of(
-                                          this.context,
-                                        ).showSnackBar(
-                                          SnackBar(
-                                            content: Text(
-                                              'Unable to remove item: $e',
-                                            ),
-                                          ),
-                                        );
-                                      }
-                                    }
-                                  },
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+                for (final addon in _addons) _addonCartTile(addon, currency),
                 if (!_hasCheckoutItems)
                   const Padding(
                     padding: EdgeInsets.all(32),

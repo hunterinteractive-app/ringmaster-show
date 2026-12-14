@@ -360,9 +360,7 @@ function drawCard(
     width: 38,
     inline: true,
   });
-  if (family !== "processedFiber") {
-    field("Display allowed:", d.display, 52, { inline: true });
-  }
+  field("Display allowed:", d.display, 52, { inline: true });
   return extra;
 }
 

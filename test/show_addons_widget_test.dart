@@ -8,7 +8,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:ringmaster_show/models/show_addon.dart';
 import 'package:ringmaster_show/models/contest_settings.dart';
+import 'package:ringmaster_show/models/contest_template.dart';
 import 'package:ringmaster_show/screens/admin/show_addon_settings_screen.dart';
+import 'package:ringmaster_show/screens/show_addon_registrations_screen.dart';
 import 'package:ringmaster_show/screens/show_addons_screen.dart';
 import 'package:ringmaster_show/services/show_addon_service.dart';
 import 'package:ringmaster_show/theme/app_theme.dart';
@@ -19,6 +21,8 @@ void main() {
   Map<String, dynamic>? registration;
   String? animalExhibitor;
   var pageFixture = false;
+  ShowAddon? wsgOffering;
+  List<Map<String, dynamic>> wsgRegistrations = [];
   var registrationStatus = 'open';
   int? availableStock;
   var addonFixture = false;
@@ -85,7 +89,9 @@ void main() {
             response = {
               'currency': 'usd',
               'items': [
-                if (availableStock == null)
+                if (wsgOffering case final item?)
+                  item.toJson()
+                else if (availableStock == null)
                   ShowAddon(
                       id: 'contest',
                       kind: 'contest',
@@ -105,7 +111,10 @@ void main() {
             };
           }
           if (path.endsWith('/get_cart_addons') ||
-              path.endsWith('/get_contest_drafts')) {
+              path.endsWith('/get_show_addon_registrations')) {
+            response = wsgRegistrations;
+          }
+          if (path.endsWith('/get_contest_drafts')) {
             response = [];
           }
           if (path.endsWith('/exhibitors')) {
@@ -154,6 +163,8 @@ void main() {
     registration = null;
     animalExhibitor = null;
     pageFixture = false;
+    wsgOffering = null;
+    wsgRegistrations = [];
     registrationStatus = 'open';
     availableStock = null;
     addonFixture = false;
@@ -175,6 +186,114 @@ void main() {
     await tester.tap(finder);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('exhibitors review WSG class and Skein fiber on a phone', (
+    tester,
+  ) async {
+    pageFixture = true;
+    HouseholdSession.selection.value = 'owner';
+    final item = ContestTemplate.woolSkeinGarment.createDraft();
+    wsgOffering = item;
+    final skein = item.contest.categories.firstWhere(
+      (category) => category.startsWith('Skein '),
+    );
+    final wool = item.contest.categories.first;
+    wsgRegistrations = [
+      for (final (id, category, endUse, answers) in [
+        ('first', skein, 'Lace shawl', {'wsg_fiber_content': 'White Angora'}),
+        ('second', skein, 'Baby blanket', {'old_fiber': 'Satin Angora'}),
+        ('third', skein, 'Hand warmers', <String, String>{}),
+        ('fourth', wool, 'Scarf', {'wsg_fiber_content': 'Wool sample'}),
+      ])
+        {
+          'id': id,
+          'kind': 'contest',
+          'offering_id': item.id,
+          'name': item.name,
+          'show_id': 'show',
+          'show_name': 'Test Show',
+          'exhibitor_id': 'ex1',
+          'exhibitor_name': 'First Exhibitor',
+          'exhibitor_number': 101,
+          'quantity': 1,
+          'unit_price_cents': 0,
+          'currency': 'usd',
+          'payment_status': 'unpaid',
+          'registration_data': {'category': category, 'project_title': endUse},
+          'answers': answers,
+          if (id == 'second')
+            'fields': [
+              {'id': 'old_fiber', 'label': 'Fiber content and percentages'},
+            ],
+          if (id != 'first') 'config_snapshot': {'report_format': 'narbc_wsg'},
+        },
+    ];
+    await size(tester, 390);
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: const ShowAddonsScreen(
+          showId: 'show',
+          showName: 'Test Show',
+          cartId: 'cart',
+          exhibitorId: 'ex1',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final firstSkein = find.widgetWithText(ListTile, 'White Angora');
+    await tester.ensureVisible(firstSkein);
+    await tester.pumpAndSettle();
+    final tile = tester.widget<ListTile>(firstSkein);
+    expect((tile.title as Text).data, skein);
+    expect(find.text('Satin Angora'), findsOneWidget);
+    expect(find.text(skein), findsNWidgets(3));
+    expect(find.text(wool), findsOneWidget);
+    expect(find.text('Wool sample'), findsNothing);
+    expect(find.textContaining('Lace shawl'), findsNothing);
+    final fiberContext = tester.element(find.text('White Angora'));
+    final color = DefaultTextStyle.of(fiberContext).style.color!;
+    final background = CardTheme.of(fiberContext).color ?? AppColors.surface;
+    expect(
+      (background.computeLuminance() + .05) / (color.computeLuminance() + .05),
+      greaterThanOrEqualTo(4.5),
+    );
+    await tapVisible(
+      tester,
+      find.descendant(
+        of: firstSkein,
+        matching: find.widgetWithText(TextButton, 'Edit'),
+      ),
+    );
+    expect(find.text('Lace shawl'), findsOneWidget);
+    await tapVisible(tester, find.text('Cancel'));
+
+    wsgRegistrations.first['config_snapshot'] = {'report_format': 'narbc_wsg'};
+    await tester.pumpWidget(
+      MaterialApp(
+        key: UniqueKey(),
+        theme: AppTheme.lightTheme,
+        home: const ShowAddonRegistrationsScreen.forExhibitor(
+          showId: 'show',
+          showName: 'Test Show',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('$skein\nWhite Angora'), findsOneWidget);
+    expect(find.textContaining('$skein\nSatin Angora'), findsOneWidget);
+    expect(find.textContaining('Lace shawl'), findsNothing);
+    final search = find.widgetWithText(
+      TextField,
+      'Search name, exhibitor, team, project, or number',
+    );
+    await tester.enterText(search, 'satin angora');
+    await tester.pumpAndSettle();
+    expect(find.text('1 completed registrations / orders'), findsOneWidget);
+    expect(find.textContaining('$skein\nSatin Angora'), findsOneWidget);
+  });
 
   testWidgets('add-on stock limit sits below the per-exhibitor limit', (
     tester,
