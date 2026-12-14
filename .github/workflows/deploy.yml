@@ -14,7 +14,7 @@ on:
 
 jobs:
   check:
-    name: Analyze and test on Dart VM and Deno
+    name: Flutter VM regression tests
     runs-on: ubuntu-latest
 
     steps:
@@ -27,13 +27,11 @@ jobs:
           flutter-version: "3.41.4"
           channel: stable
           cache: true
+          cache-key: "flutter-web-release-v1-:os:-:channel:-:version:-:arch:-:hash:"
 
       - &install-dependencies
         name: Install dependencies
         run: flutter pub get
-
-      - name: Analyze
-        run: flutter analyze --no-pub
 
       - name: Run Flutter VM regression tests
         run: >-
@@ -89,6 +87,18 @@ jobs:
           test/show_layout_rollout_test.dart
           test/submitted_balance_payment_test.dart
 
+  analyze:
+    name: Analyze Flutter and test Deno
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - *install-flutter
+      - *install-dependencies
+
+      - name: Analyze
+        run: flutter analyze --no-pub
+
       - name: Verify report email duplicate protection
         run: npx --yes deno@2.9.6 test --config supabase/functions/deno.json --allow-env supabase/functions/send-report-email/handler_test.ts supabase/functions/send-club-report-batch/handler_test.ts
 
@@ -104,43 +114,45 @@ jobs:
         include:
           - shard: 1
             test-files: >-
-              test/enter_show_youth_selection_test.dart
-              test/meat_pen_dialog_test.dart
               test/support_delegation_test.dart
-              test/cart_fee_breakdown_test.dart
-              test/custom_payback_widget_test.dart
-              test/admin_audit_log_contrast_test.dart
-              test/manual_exhibitor_information_policy_test.dart
-              test/cart_registration_requirements_test.dart
-              test/unified_superintendent_widget_test.dart
-              test/qr_results_species_widget_test.dart
-              test/control_sheet_pilot_access_web_test.dart
-          - shard: 2
-            test-files: >-
-              test/my_entries_section_edits_test.dart
-              test/print_reports_menu_test.dart
-              test/secretary_dashboard_counts_test.dart
               test/entry_discount_codes_test.dart
               test/payback_report_loader_test.dart
-              test/admin_same_tattoo_entry_test.dart
               test/report_recipient_test.dart
-              test/exhibitor_school_information_test.dart
-              test/linked_superintendent_widget_test.dart
-              test/himalayan_awards_widget_test.dart
               test/show_layout_navigation_widget_test.dart
-          - shard: 3
-            test-files: >-
-              test/my_entries_fur_wool_test.dart
-              test/admin_resources_pdf_test.dart
-              test/cart_payment_preview_test.dart
               test/class_payback_test.dart
-              test/admin_add_entry_contrast_test.dart
-              test/manual_report_delivery_widget_test.dart
-              test/show_finances_test.dart
+          - shard: 2
+            test-files: >-
+              test/meat_pen_dialog_test.dart
+              test/print_reports_menu_test.dart
+              test/admin_same_tattoo_entry_test.dart
+              test/exhibitor_school_information_test.dart
+              test/himalayan_awards_widget_test.dart
+              test/my_entries_fur_wool_test.dart
               test/show_addons_widget_test.dart
-              test/qr_results_save_widget_test.dart
               test/support_user_search_widget_test.dart
               test/square_payment_return_test.dart
+          - shard: 3
+            test-files: >-
+              test/custom_payback_widget_test.dart
+              test/cart_registration_requirements_test.dart
+              test/qr_results_species_widget_test.dart
+              test/my_entries_section_edits_test.dart
+              test/secretary_dashboard_counts_test.dart
+              test/admin_resources_pdf_test.dart
+              test/admin_add_entry_contrast_test.dart
+              test/show_finances_test.dart
+              test/qr_results_save_widget_test.dart
+          - shard: 4
+            test-files: >-
+              test/enter_show_youth_selection_test.dart
+              test/cart_fee_breakdown_test.dart
+              test/admin_audit_log_contrast_test.dart
+              test/manual_exhibitor_information_policy_test.dart
+              test/unified_superintendent_widget_test.dart
+              test/control_sheet_pilot_access_web_test.dart
+              test/linked_superintendent_widget_test.dart
+              test/cart_payment_preview_test.dart
+              test/manual_report_delivery_widget_test.dart
 
     steps:
       - uses: actions/checkout@v4
@@ -188,7 +200,7 @@ jobs:
 
   deploy:
     name: Deploy to Cloudflare Pages
-    needs: [check, chrome, build]
+    needs: [check, analyze, chrome, build]
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
 
