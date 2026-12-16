@@ -22,8 +22,12 @@ void main() {
   var youthAvailable = true;
   var groupYouth = false;
   var meatPenOnly = false;
+  var commercialClasses = false;
+  var unknownCommercialDob = false;
   String? secondMeatPenExhibitorType;
   final savedPens = <Map<String, dynamic>>[];
+  final savedAnimalEntries = <Map<String, dynamic>>[];
+  final cartItemDeletes = <Uri>[];
   final writes = <String>[];
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
@@ -65,9 +69,48 @@ void main() {
           savedPens.addAll(rows);
           data = rows;
         }
+        if (commercialClasses && path == 'entry_carts') {
+          data = {'id': 'mixed-cart'};
+        }
+        if (commercialClasses && path == 'entry_cart_items') {
+          if (req.method == 'POST') {
+            final rows = (jsonDecode(req.body) as List)
+                .cast<Map<String, dynamic>>();
+            savedAnimalEntries.addAll(rows);
+            data = rows;
+          } else if (req.method == 'DELETE') {
+            cartItemDeletes.add(req.url);
+          } else {
+            data = savedAnimalEntries;
+          }
+        }
+        if (commercialClasses && path == 'show_commercial_classes') {
+          data = [
+            {
+              'class_code': 'roaster',
+              'display_name': 'Roasters',
+              'is_enabled': true,
+            },
+            {
+              'class_code': 'stewer',
+              'display_name': 'Stewers',
+              'is_enabled': true,
+            },
+            if (unknownCommercialDob)
+              {
+                'class_code': 'single_fryer',
+                'display_name': 'Single Fryers',
+                'is_enabled': true,
+              },
+          ];
+        }
         if (meatPenOnly && path == 'show_commercial_classes') {
           data = [
-            {'class_code': 'meat_pen', 'display_name': 'Meat Pens'},
+            {
+              'class_code': 'meat_pen',
+              'display_name': 'Meat Pens',
+              'is_enabled': true,
+            },
           ];
         }
         if (path == 'meat_pen_registration_enabled') data = meatPenOnly;
@@ -120,7 +163,12 @@ void main() {
                   'kind': kind,
                   'letter': letter,
                   'is_enabled': true,
-                  'breed_scope': meatPenOnly ? 'meat_only' : 'all',
+                  'breed_scope':
+                      meatPenOnly ||
+                          (commercialClasses && kind == 'open' && letter == 'A')
+                      ? 'meat_only'
+                      : 'all',
+                  'allow_meat_classes': commercialClasses,
                   'sort_order': 0,
                 },
           ];
@@ -135,8 +183,12 @@ void main() {
               'breed': 'Rex',
               'variety': 'Black',
               'sex': 'Buck',
-              'birth_date': '2098-01-01',
-              'is_dob_unknown': false,
+              'birth_date': unknownCommercialDob
+                  ? null
+                  : commercialClasses
+                  ? '2099-08-01'
+                  : '2098-01-01',
+              'is_dob_unknown': unknownCommercialDob,
             },
           ];
         }
@@ -240,9 +292,37 @@ void main() {
   );
   Future<void> section(WidgetTester tester, String label) async {
     final chip = find.widgetWithText(FilterChip, label);
+    if (chip.evaluate().isEmpty) {
+      final list = find
+          .descendant(
+            of: find.byType(EnterShowScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(chip, -250, scrollable: list);
+    }
     await tester.ensureVisible(chip);
     await tester.tap(chip);
     await tester.pumpAndSettle();
+  }
+
+  Future<void> tapVisible(WidgetTester tester, Finder target) async {
+    expect(target, findsOneWidget);
+    await Scrollable.ensureVisible(tester.element(target), alignment: .5);
+    await tester.pumpAndSettle();
+    await tester.tap(target);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> chooseCommercialRabbit(WidgetTester tester, String label) async {
+    await tapVisible(tester, find.text('Add $label Using Rabbit'));
+    await tapVisible(
+      tester,
+      find.descendant(
+        of: find.byType(PopupMenuItem<String>),
+        matching: find.text('Sample Rabbit (T1)'),
+      ),
+    );
   }
 
   for (final width in [390.0, 1200.0]) {
@@ -409,6 +489,143 @@ void main() {
       find.text('Youth exhibitor selected. Choose your animals below.'),
       findsOneWidget,
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a Roaster in Open A can enter a breed class in Open B', (
+    tester,
+  ) async {
+    commercialClasses = true;
+    youthAvailable = true;
+    groupYouth = false;
+    addTearDown(() {
+      commercialClasses = false;
+      savedAnimalEntries.clear();
+      cartItemDeletes.clear();
+    });
+    await mount(tester, 390);
+
+    void expectReadable(Finder dialog, Finder text) {
+      final surface = Theme.of(
+        tester.element(dialog),
+      ).dialogTheme.backgroundColor!;
+      final context = tester.element(text);
+      final foreground =
+          tester.widget<Text>(text).style?.color ??
+          DefaultTextStyle.of(context).style.color!;
+      expect(surface, AppColors.surface);
+      expect(
+        (surface.computeLuminance() + .05) /
+            (foreground.computeLuminance() + .05),
+        greaterThanOrEqualTo(4.5),
+      );
+    }
+
+    await section(tester, 'Open A');
+    await tapVisible(tester, exhibitorField());
+    await tapVisible(tester, find.text('Youth One').last);
+    await chooseCommercialRabbit(tester, 'Roasters');
+    final roaster = find.widgetWithText(AlertDialog, 'Add Roasters');
+    final roasterSections = find.text('Sections: Open A');
+    expectReadable(roaster, roasterSections);
+    expectReadable(roaster, find.text('Cancel'));
+    await capture(tester, 'roaster_sections');
+    await tapVisible(tester, find.widgetWithText(FilledButton, 'Add'));
+    expect(savedAnimalEntries.single['section_id'], 'open-A');
+    expect(savedAnimalEntries.single['class_name'], 'Roasters');
+
+    await chooseCommercialRabbit(tester, 'Roasters');
+    expect(roaster, findsNothing);
+    expect(find.text('Already in the cart for Open A.'), findsOneWidget);
+
+    await section(tester, 'Open A');
+    await section(tester, 'Youth A');
+    await chooseCommercialRabbit(tester, 'Roasters');
+    expect(roaster, findsNothing);
+    expect(find.textContaining('Conflicts with Open A.'), findsWidgets);
+
+    await section(tester, 'Youth A');
+    await section(tester, 'Open B');
+    await chooseCommercialRabbit(tester, 'Stewers');
+    final stewer = find.widgetWithText(AlertDialog, 'Add Stewers');
+    expect(find.text('Sections: Open B'), findsOneWidget);
+    await tapVisible(tester, find.widgetWithText(FilledButton, 'Add'));
+    expectReadable(stewer, find.textContaining('Stewer failed age check.'));
+    await capture(tester, 'stewer_validation');
+    await tapVisible(tester, find.widgetWithText(TextButton, 'Cancel'));
+
+    await section(tester, 'Open A');
+    final animal = find.byType(Checkbox).first;
+    expect(tester.widget<Checkbox>(animal).onChanged, isNotNull);
+    await tapVisible(tester, animal);
+    await tapVisible(tester, find.text('Add Selected to Cart'));
+    expect(find.text('Review Entry Summary'), findsOneWidget);
+    expect(find.text('Sections selected: 1'), findsOneWidget);
+    expect(find.text('• Open B'), findsOneWidget);
+    expectReadable(
+      find.widgetWithText(AlertDialog, 'Review Entry Summary'),
+      find.text('• Open B'),
+    );
+    await capture(tester, 'mixed_breed_review');
+    await tapVisible(tester, find.widgetWithText(FilledButton, 'Add to Cart'));
+
+    expect(cartItemDeletes, isEmpty);
+    expect(savedAnimalEntries.map((row) => row['animal_id']), [
+      'rabbit',
+      'rabbit',
+    ]);
+    expect(savedAnimalEntries.map((row) => row['exhibitor_id']), [
+      'youth-1',
+      'youth-1',
+    ]);
+    expect(savedAnimalEntries.map((row) => row['section_id']), [
+      'open-A',
+      'open-B',
+    ]);
+    expect(savedAnimalEntries.map((row) => row['class_name']), [
+      'Roasters',
+      'Junior',
+    ]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('one rabbit can enter three commercial classes in Open B', (
+    tester,
+  ) async {
+    commercialClasses = true;
+    unknownCommercialDob = true;
+    addTearDown(() {
+      commercialClasses = false;
+      unknownCommercialDob = false;
+      savedAnimalEntries.clear();
+      cartItemDeletes.clear();
+    });
+    await mount(tester, 390);
+    await section(tester, 'Open B');
+
+    const labels = ['Roasters', 'Stewers', 'Single Fryers'];
+    for (final label in labels) {
+      await chooseCommercialRabbit(tester, label);
+      expect(find.widgetWithText(AlertDialog, 'Add $label'), findsOneWidget);
+      expect(find.text('Sections: Open B'), findsOneWidget);
+      await tapVisible(tester, find.widgetWithText(FilledButton, 'Add'));
+    }
+
+    await chooseCommercialRabbit(tester, 'Single Fryers');
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('Already in the cart for Open B.'), findsOneWidget);
+    expect(
+      tester.widget<Checkbox>(find.byType(Checkbox).first).onChanged,
+      isNotNull,
+    );
+    expect(savedAnimalEntries.map((row) => row['class_name']), [
+      for (final label in labels) '$label • DOB verify',
+    ]);
+    for (final entry in savedAnimalEntries) {
+      expect(entry['animal_id'], 'rabbit');
+      expect(entry['exhibitor_id'], 'adult');
+      expect(entry['section_id'], 'open-B');
+    }
     expect(tester.takeException(), isNull);
   });
 

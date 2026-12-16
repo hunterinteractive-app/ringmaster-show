@@ -31,6 +31,8 @@ typedef MeatPenExhibitorSelection = ({
   String? selectedId,
 });
 
+typedef _AnimalEntrySection = ({String sectionId, String? competition});
+
 Future<MeatPenInput?> showMeatPenDialog(
   BuildContext context, {
   required String showId,
@@ -102,7 +104,9 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
   }
 
   bool _submitting = false;
-  bool get _hasCommercialClasses => _commercialByCode.isNotEmpty;
+  Iterable<String> get _enabledCommercialClassCodes => _commercialByCode.entries
+      .where((entry) => entry.value['is_enabled'] == true)
+      .map((entry) => entry.key);
 
   DateTime? _showDate;
   String? _showOwnerUserId;
@@ -119,14 +123,8 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
     return _sectionById[id]?['breed_scope'] == 'meat_only';
   }
 
-  bool get _selectedSectionsAllowMeatClasses {
-    if (_selectedSectionIds.isEmpty) return false;
-    return _selectedSectionIds.any((id) {
-      final s = _sectionById[id];
-      if (s == null) return false;
-      return s['breed_scope'] == 'meat_only' || s['allow_meat_classes'] == true;
-    });
-  }
+  Iterable<String> get _selectedBreedSectionIds =>
+      _selectedSectionIds.where((id) => !_sectionIsMeatOnly(id));
 
   List<String> get _selectedMeatAllowedSectionIds {
     return _selectedSectionIds.where((id) {
@@ -156,9 +154,8 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
   String? _selectedExhibitorId;
 
   String? _activeCartId;
-  final Set<String> _animalIdsInCart = {};
-  final Map<String, Set<String>> _enteredAnimalIdsBySection = {};
-  final Map<String, Set<String>> _enteredSectionsByAnimal = {};
+  final Map<String, Set<_AnimalEntrySection>> _cartSectionsByAnimal = {};
+  final Map<String, Set<_AnimalEntrySection>> _enteredSectionsByAnimal = {};
   final Map<String, Map<String, dynamic>> _commercialByCode = {};
 
   final List<Map<String, String>> _commercialDefaults = const [
@@ -167,6 +164,21 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
     {'class_code': 'stewer', 'display_name': 'Stewers'},
     {'class_code': 'meat_pen', 'display_name': 'Meat Pens'},
   ];
+
+  static const String _breedCompetition = 'breed';
+  static const String _animalEntryColumns =
+      'animal_id,section_id,species,breed,variety,class_name,is_fur';
+  static const _commercialClassAliases = {
+    'single_fryer': 'single_fryer',
+    'single fryer': 'single_fryer',
+    'single fryers': 'single_fryer',
+    'fryer': 'single_fryer',
+    'fryers': 'single_fryer',
+    'roaster': 'roaster',
+    'roasters': 'roaster',
+    'stewer': 'stewer',
+    'stewers': 'stewer',
+  };
 
   static const double _singleFryerMinWeight = 3.5;
   static const double _singleFryerMaxWeight = 5.5;
@@ -186,7 +198,6 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
         .from('show_commercial_classes')
         .select('class_code,display_name,is_enabled,sort_order')
         .eq('show_id', widget.showId)
-        .eq('is_enabled', true)
         .order('sort_order');
 
     _commercialByCode.clear();
@@ -244,7 +255,7 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
   }
 
   bool get _hasUnsubmittedCart =>
-      _activeCartId != null && _animalIdsInCart.isNotEmpty;
+      _activeCartId != null && _cartSectionsByAnimal.isNotEmpty;
 
   bool get _selectionIncludesYouth =>
       _selectedSectionIds.any((id) => _sectionKindForId(id) == 'youth');
@@ -322,38 +333,13 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
     }
   }
 
-  bool _hasSectionConflictForAnimal(String animalId) {
-    if (_allowsSameLetterOpenYouthEntries) return false;
+  String? _conflictingSectionLabel(
+    Iterable<String> sectionIds,
+    Iterable<String> existingSectionIds,
+  ) {
+    if (_allowsSameLetterOpenYouthEntries) return null;
 
-    final existingSectionIds = _enteredSectionsByAnimal[animalId];
-    if (existingSectionIds == null || existingSectionIds.isEmpty) return false;
-
-    for (final selectedSectionId in _selectedSectionIds) {
-      final selectedKind = _sectionKindForId(selectedSectionId);
-      final selectedLetter = _sectionLetterForId(selectedSectionId);
-
-      if (selectedKind.isEmpty || selectedLetter.isEmpty) continue;
-
-      for (final existingSectionId in existingSectionIds) {
-        final existingKind = _sectionKindForId(existingSectionId);
-        final existingLetter = _sectionLetterForId(existingSectionId);
-
-        if (existingKind.isEmpty || existingLetter.isEmpty) continue;
-
-        if (selectedLetter == existingLetter && selectedKind != existingKind) {
-          return true;
-        }
-      }
-    }
-
-    return false;
-  }
-
-  String _sectionConflictLabelForAnimal(String animalId) {
-    final existingSectionIds = _enteredSectionsByAnimal[animalId];
-    if (existingSectionIds == null || existingSectionIds.isEmpty) return '';
-
-    for (final selectedSectionId in _selectedSectionIds) {
+    for (final selectedSectionId in sectionIds) {
       final selectedKind = _sectionKindForId(selectedSectionId);
       final selectedLetter = _sectionLetterForId(selectedSectionId);
 
@@ -371,7 +357,36 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
       }
     }
 
-    return '';
+    return null;
+  }
+
+  String? _animalSectionIssue(
+    String animalId,
+    Iterable<String> sectionIds, {
+    String competition = _breedCompetition,
+  }) {
+    final entered = _enteredSectionsByAnimal[animalId] ?? const {};
+    final inCart = _cartSectionsByAnimal[animalId] ?? const {};
+    bool repeatsCompetition(_AnimalEntrySection entry) =>
+        sectionIds.contains(entry.sectionId) &&
+        (entry.competition == null || entry.competition == competition);
+
+    final submittedMatch = entered.where(repeatsCompetition).firstOrNull;
+    final cartMatch = inCart.where(repeatsCompetition).firstOrNull;
+    if (submittedMatch != null) {
+      return 'Already entered in ${_sectionLabelForId(submittedMatch.sectionId)}.';
+    }
+    if (cartMatch != null) {
+      return 'Already in the cart for ${_sectionLabelForId(cartMatch.sectionId)}.';
+    }
+
+    final conflict = _conflictingSectionLabel(sectionIds, {
+      ...entered.map((entry) => entry.sectionId),
+      ...inCart.map((entry) => entry.sectionId),
+    });
+    return conflict == null
+        ? null
+        : 'Conflicts with $conflict. The same letter cannot be entered in both Open and Youth.';
   }
 
   bool _isSixClassBreed(String breedName) {
@@ -653,78 +668,87 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
   }
 
   Future<void> _refreshAnimalsInCart() async {
-    _animalIdsInCart.clear();
-
     final cartId = _activeCartId;
-    if (cartId == null) return;
+    if (cartId == null) {
+      _cartSectionsByAnimal.clear();
+      return;
+    }
 
     final rows = await supabase
         .from('entry_cart_items')
-        .select('animal_id')
+        .select(_animalEntryColumns)
         .eq('cart_id', cartId);
 
-    for (final r in (rows as List).cast<Map<String, dynamic>>()) {
-      final aid = r['animal_id']?.toString();
-      if (aid != null && aid.isNotEmpty) {
-        _animalIdsInCart.add(aid);
-      }
-    }
+    _cartSectionsByAnimal
+      ..clear()
+      ..addAll(_sectionsByAnimal(rows));
   }
 
   Future<void> _refreshAnimalsAlreadyEnteredForShow(
     List<Map<String, dynamic>> animals,
   ) async {
-    _enteredAnimalIdsBySection.clear();
-    _enteredSectionsByAnimal.clear();
-
     final animalIds = animals
         .map((a) => (a['id'] ?? '').toString())
         .where((id) => id.isNotEmpty)
         .toList();
 
-    if (animalIds.isEmpty) return;
+    if (animalIds.isEmpty) {
+      _enteredSectionsByAnimal.clear();
+      return;
+    }
 
     final rows = await supabase
         .from('entries')
-        .select('animal_id,section_id')
+        .select(_animalEntryColumns)
         .eq('show_id', widget.showId)
         .inFilter('animal_id', animalIds);
 
-    for (final r in (rows as List).cast<Map<String, dynamic>>()) {
-      final animalId = r['animal_id']?.toString();
-      final sectionId = r['section_id']?.toString();
-
-      if (animalId == null || animalId.isEmpty) continue;
-      if (sectionId == null || sectionId.isEmpty) continue;
-
-      _enteredAnimalIdsBySection.putIfAbsent(sectionId, () => <String>{});
-      _enteredAnimalIdsBySection[sectionId]!.add(animalId);
-
-      _enteredSectionsByAnimal.putIfAbsent(animalId, () => <String>{});
-      _enteredSectionsByAnimal[animalId]!.add(sectionId);
-    }
+    _enteredSectionsByAnimal
+      ..clear()
+      ..addAll(_sectionsByAnimal(rows));
   }
 
-  bool _isAnimalInCart(String animalId) => _animalIdsInCart.contains(animalId);
-
-  bool _isAnimalAlreadyEnteredInAnySelectedSection(String animalId) {
-    for (final sectionId in _selectedSectionIds) {
-      final enteredIds = _enteredAnimalIdsBySection[sectionId];
-      if (enteredIds != null && enteredIds.contains(animalId)) {
-        return true;
-      }
+  Map<String, Set<_AnimalEntrySection>> _sectionsByAnimal(
+    Iterable<Map<String, dynamic>> rows,
+  ) {
+    final sections = <String, Set<_AnimalEntrySection>>{};
+    for (final row in rows) {
+      final animalId = _safeString(row, 'animal_id');
+      final sectionId = _safeString(row, 'section_id');
+      if (animalId.isEmpty || sectionId.isEmpty) continue;
+      sections.putIfAbsent(animalId, () => {}).add((
+        sectionId: sectionId,
+        competition: _competitionForEntry(row),
+      ));
     }
-    return false;
+    return sections;
   }
 
-  String _alreadyEnteredSectionLabel(String animalId) {
-    for (final sectionId in _selectedSectionIds) {
-      final enteredIds = _enteredAnimalIdsBySection[sectionId];
-      if (enteredIds != null && enteredIds.contains(animalId)) {
-        return _sectionLabelForId(sectionId);
-      }
+  String? _competitionForEntry(Map<String, dynamic> row) {
+    if (row['is_fur'] == true ||
+        normalizeBreedName(row['species']) != 'rabbit' ||
+        normalizeBreedName(row['breed']) != 'commercial') {
+      return _breedCompetition;
     }
-    return '';
+
+    final variety = normalizeBreedName(row['variety']);
+    final className = normalizeBreedName(
+      _safeString(row, 'class_name').split('•').first,
+    );
+    final knownClass =
+        _commercialClassAliases[variety] ?? _commercialClassAliases[className];
+    if (knownClass != null) return knownClass;
+
+    final configured = _commercialByCode.entries
+        .where((entry) {
+          final label = normalizeBreedName(entry.value['display_name']);
+          return _commercialClassAliases[entry.key] == entry.key &&
+              label.isNotEmpty &&
+              (label == variety || label == className);
+        })
+        .map((entry) => entry.key)
+        .toList();
+    return configured.length == 1 ? configured.single : null;
   }
 
   Future<void> _loadPaymentSettings() async {
@@ -1180,9 +1204,7 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
   void _toggleSelected(Map<String, dynamic> animal, bool isSelected) {
     final id = animal['id'] as String;
 
-    if (_isAnimalInCart(id) ||
-        _isAnimalAlreadyEnteredInAnySelectedSection(id) ||
-        _hasSectionConflictForAnimal(id)) {
+    if (_animalSectionIssue(id, _selectedBreedSectionIds) != null) {
       return;
     }
 
@@ -1302,6 +1324,7 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
   List<String> _collectImmediateSelectionErrors({
     required List<Map<String, dynamic>> chosen,
     required Map<String, dynamic> exhibitor,
+    required List<String> sectionIds,
   }) {
     final errors = <String>[];
 
@@ -1313,25 +1336,15 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
 
     if (_selectedSectionIds.isEmpty) {
       errors.add('Select at least one show section.');
+    } else if (sectionIds.isEmpty) {
+      errors.add('Select at least one section that accepts breed entries.');
     }
 
-    if (!_allowsSameLetterOpenYouthEntries) {
-      final selectedKindsByLetter = <String, Set<String>>{};
-      for (final sectionId in _selectedSectionIds) {
-        final letter = _sectionLetterForId(sectionId);
-        final kind = _sectionKindForId(sectionId);
-        if (letter.isEmpty || kind.isEmpty) continue;
-
-        selectedKindsByLetter.putIfAbsent(letter, () => <String>{}).add(kind);
-      }
-
-      for (final entry in selectedKindsByLetter.entries) {
-        if (entry.value.length > 1) {
-          errors.add(
-            'You cannot enter the same rabbit in both Open and Youth. Remove one of the ${entry.key} sections.',
-          );
-        }
-      }
+    final sectionConflict = _conflictingSectionLabel(sectionIds, sectionIds);
+    if (sectionConflict != null) {
+      errors.add(
+        'You cannot enter the same rabbit in both Open and Youth for the same letter. Remove $sectionConflict or its matching section.',
+      );
     }
 
     if (chosen.isEmpty) {
@@ -1359,7 +1372,7 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
         );
       }
 
-      for (final sectionId in _selectedSectionIds) {
+      for (final sectionId in sectionIds) {
         final section = _sectionById[sectionId];
         if (section != null && !sectionAllowsBreed(section, breed)) {
           errors.add(
@@ -1376,7 +1389,7 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
           '$title is not eligible because "$variety" is not an allowed variety for $breed at this show.',
         );
       }
-      for (final sectionId in _selectedSectionIds) {
+      for (final sectionId in sectionIds) {
         if (!_furEntriesEnabled ||
             !_isFurSelectedForAnimalSection(animalId, sectionId)) {
           continue;
@@ -1393,26 +1406,9 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
         }
       }
 
-      if (_isAnimalInCart(animalId)) {
-        errors.add('$title is already in the cart.');
-      }
-
-      if (_isAnimalAlreadyEnteredInAnySelectedSection(animalId)) {
-        final sectionLabel = _alreadyEnteredSectionLabel(animalId);
-        errors.add(
-          sectionLabel.isEmpty
-              ? '$title is already entered in one of the selected sections.'
-              : '$title is already entered in $sectionLabel.',
-        );
-      }
-
-      if (_hasSectionConflictForAnimal(animalId)) {
-        final conflictLabel = _sectionConflictLabelForAnimal(animalId);
-        errors.add(
-          conflictLabel.isEmpty
-              ? '$title cannot be entered in both Open and Youth for the same letter.'
-              : '$title conflicts with existing $conflictLabel. The same letter cannot be entered in both Open and Youth.',
-        );
+      final sectionIssue = _animalSectionIssue(animalId, sectionIds);
+      if (sectionIssue != null) {
+        errors.add('$title — $sectionIssue');
       }
     }
 
@@ -1421,6 +1417,7 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
 
   Future<List<String>> _collectCrossEntryErrors({
     required List<Map<String, dynamic>> chosen,
+    required List<String> sectionIds,
   }) async {
     final errors = <String>[];
     if (_allowsSameLetterOpenYouthEntries) return errors;
@@ -1432,23 +1429,11 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
 
     if (animalIds.isEmpty) return errors;
 
-    final selectedPairs = <String, List<Map<String, String>>>{};
-    for (final a in chosen) {
-      final animalId = (a['id'] ?? '').toString();
-      for (final sectionId in _selectedSectionIds) {
-        selectedPairs.putIfAbsent(animalId, () => []).add({
-          'kind': _sectionKindForId(sectionId),
-          'letter': _sectionLetterForId(sectionId),
-          'label': _sectionLabelForId(sectionId),
-        });
-      }
-    }
-
     List<Map<String, dynamic>> cartRows = [];
     if (_activeCartId != null) {
       final res = await supabase
           .from('entry_cart_items')
-          .select('animal_id,section_id')
+          .select(_animalEntryColumns)
           .eq('cart_id', _activeCartId!)
           .inFilter('animal_id', animalIds);
       cartRows = (res as List).cast<Map<String, dynamic>>();
@@ -1456,48 +1441,23 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
 
     final entryRes = await supabase
         .from('entries')
-        .select('animal_id,section_id')
+        .select(_animalEntryColumns)
         .eq('show_id', widget.showId)
         .inFilter('animal_id', animalIds);
     final entryRows = (entryRes as List).cast<Map<String, dynamic>>();
 
-    final existingByAnimal = <String, List<Map<String, String>>>{};
-
-    for (final row in [...cartRows, ...entryRows]) {
-      final animalId = (row['animal_id'] ?? '').toString();
-      final sectionId = (row['section_id'] ?? '').toString();
-      if (animalId.isEmpty || sectionId.isEmpty) continue;
-
-      existingByAnimal.putIfAbsent(animalId, () => []).add({
-        'kind': _sectionKindForId(sectionId),
-        'letter': _sectionLetterForId(sectionId),
-        'label': _sectionLabelForId(sectionId),
-      });
-    }
+    final existingByAnimal = _sectionsByAnimal([...cartRows, ...entryRows]);
 
     for (final a in chosen) {
       final animalId = (a['id'] ?? '').toString();
-      final title = _displayAnimalTitle(a);
-      final pending = selectedPairs[animalId] ?? const <Map<String, String>>[];
-      final existing =
-          existingByAnimal[animalId] ?? const <Map<String, String>>[];
-
-      for (final p in pending) {
-        final pLetter = (p['letter'] ?? '').trim().toUpperCase();
-        final pKind = (p['kind'] ?? '').trim().toLowerCase();
-        if (pLetter.isEmpty || pKind.isEmpty) continue;
-
-        for (final e in existing) {
-          final eLetter = (e['letter'] ?? '').trim().toUpperCase();
-          final eKind = (e['kind'] ?? '').trim().toLowerCase();
-          final eLabel = (e['label'] ?? '').trim();
-
-          if (eLetter == pLetter && eKind.isNotEmpty && eKind != pKind) {
-            errors.add(
-              '$title conflicts with existing $eLabel. The same letter cannot be entered in both Open and Youth.',
-            );
-          }
-        }
+      final conflict = _conflictingSectionLabel(
+        sectionIds,
+        existingByAnimal[animalId]?.map((entry) => entry.sectionId) ?? const [],
+      );
+      if (conflict != null) {
+        errors.add(
+          '${_displayAnimalTitle(a)} conflicts with $conflict. The same letter cannot be entered in both Open and Youth.',
+        );
       }
     }
 
@@ -1540,91 +1500,95 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
   Future<bool> _confirmEntrySummary({
     required List<Map<String, dynamic>> chosen,
     required Map<String, dynamic> exhibitor,
+    required List<String> sectionIds,
   }) async {
     final animalCount = chosen.length;
-    final sectionCount = _selectedSectionIds.length;
+    final sectionCount = sectionIds.length;
     final lineCount = animalCount * sectionCount;
-    final sectionLabels = _selectedSectionIds.map(_sectionLabelForId).toList()
-      ..sort();
+    final sectionLabels = sectionIds.map(_sectionLabelForId).toList()..sort();
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Review Entry Summary'),
-        content: SizedBox(
-          width: 520,
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Exhibitor: ${_exhibitorLabel(exhibitor)}'),
-                const SizedBox(height: 8),
-                Text('Animals selected: $animalCount'),
-                Text('Sections selected: $sectionCount'),
-                Text('Entry lines to add: $lineCount'),
-                const SizedBox(height: 12),
-                const Text(
-                  'Sections',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 6),
-                ...sectionLabels.map((s) => Text('• $s')),
-                const SizedBox(height: 12),
-                const Text(
-                  'Animals',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 6),
-                ...chosen.map((a) {
-                  final animalId = (a['id'] ?? '').toString();
+      builder: (dialogContext) => Theme(
+        data: AppTheme.surfaceDialogTheme(Theme.of(dialogContext)),
+        child: AlertDialog(
+          title: const Text('Review Entry Summary'),
+          content: SizedBox(
+            width: 520,
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Exhibitor: ${_exhibitorLabel(exhibitor)}'),
+                  const SizedBox(height: 8),
+                  Text('Animals selected: $animalCount'),
+                  Text('Sections selected: $sectionCount'),
+                  Text('Entry lines to add: $lineCount'),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Sections',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  ...sectionLabels.map((s) => Text('• $s')),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Animals',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  ...chosen.map((a) {
+                    final animalId = (a['id'] ?? '').toString();
 
-                  final furDescriptions = _furEntriesEnabled
-                      ? (_selectedSectionIds
-                            .where(
-                              (sectionId) => _isFurSelectedForAnimalSection(
-                                animalId,
-                                sectionId,
-                              ),
-                            )
-                            .map((sectionId) {
-                              final sectionLabel = _sectionLabelForId(
-                                sectionId,
-                              );
-                              final furVariety = _furVarietyForAnimalSection(
-                                animalId,
-                                sectionId,
-                              );
-                              if (furVariety != null && furVariety.isNotEmpty) {
-                                return '$sectionLabel ($furVariety)';
-                              }
-                              return sectionLabel;
-                            })
-                            .toList()
-                          ..sort())
-                      : <String>[];
+                    final furDescriptions = _furEntriesEnabled
+                        ? (sectionIds
+                              .where(
+                                (sectionId) => _isFurSelectedForAnimalSection(
+                                  animalId,
+                                  sectionId,
+                                ),
+                              )
+                              .map((sectionId) {
+                                final sectionLabel = _sectionLabelForId(
+                                  sectionId,
+                                );
+                                final furVariety = _furVarietyForAnimalSection(
+                                  animalId,
+                                  sectionId,
+                                );
+                                if (furVariety != null &&
+                                    furVariety.isNotEmpty) {
+                                  return '$sectionLabel ($furVariety)';
+                                }
+                                return sectionLabel;
+                              })
+                              .toList()
+                            ..sort())
+                        : <String>[];
 
-                  final furText = furDescriptions.isEmpty
-                      ? ''
-                      : ' • Fur/Wool: ${furDescriptions.join(', ')}';
+                    final furText = furDescriptions.isEmpty
+                        ? ''
+                        : ' • Fur/Wool: ${furDescriptions.join(', ')}';
 
-                  return Text(
-                    '• ${_displayAnimalTitle(a)} — ${_classControllerFor(animalId).text.trim()}$furText',
-                  );
-                }),
-              ],
+                    return Text(
+                      '• ${_displayAnimalTitle(a)} — ${_classControllerFor(animalId).text.trim()}$furText',
+                    );
+                  }),
+                ],
+              ),
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Add to Cart'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Add to Cart'),
-          ),
-        ],
       ),
     );
 
@@ -1662,10 +1626,12 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
     final chosen = eligibleAnimals
         .where((a) => _selected[a['id']] == true)
         .toList();
+    final sectionIds = _selectedBreedSectionIds.toList();
 
     final immediateErrors = _collectImmediateSelectionErrors(
       chosen: chosen,
       exhibitor: selectedExhibitor,
+      sectionIds: sectionIds,
     );
 
     if (immediateErrors.isNotEmpty) {
@@ -1676,7 +1642,11 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
       return;
     }
 
-    final crossEntryErrors = await _collectCrossEntryErrors(chosen: chosen);
+    final crossEntryErrors = await _collectCrossEntryErrors(
+      chosen: chosen,
+      sectionIds: sectionIds,
+    );
+    if (!mounted) return;
     if (crossEntryErrors.isNotEmpty) {
       if (mounted) {
         setState(() => _msg = crossEntryErrors.first);
@@ -1688,9 +1658,10 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
     final confirmed = await _confirmEntrySummary(
       chosen: chosen,
       exhibitor: selectedExhibitor,
+      sectionIds: sectionIds,
     );
 
-    if (!confirmed) return;
+    if (!confirmed || !mounted) return;
 
     setState(() {
       _submitting = true;
@@ -1709,15 +1680,13 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
         final String animalId = a['id'] as String;
         final String className = _classControllerFor(animalId).text.trim();
 
-        for (final sectionId in _selectedSectionIds) {
-          if (_sectionIsMeatOnly(sectionId)) continue;
-
+        for (final sectionId in sectionIds) {
           final animalName = (a['name'] ?? '').toString().trim();
           final baseItem = <String, dynamic>{
             'cart_id': cartId,
             'section_id': sectionId,
             'animal_id': animalId,
-            'exhibitor_id': _selectedExhibitorId,
+            'exhibitor_id': selectedExhibitor['id'],
             'species': a['species'],
             'tattoo': a['tattoo'],
             'animal_name': animalName.isEmpty ? null : animalName,
@@ -1742,28 +1711,6 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
           }
         }
       }
-
-      if (itemsToAdd.isEmpty) {
-        if (!mounted) return;
-        setState(() {
-          _msg =
-              'Select at least one non-meat show section before adding animals to the cart.';
-          _submitting = false;
-        });
-        return;
-      }
-
-      final chosenAnimalIds = chosen.map((a) => (a['id'] as String)).toList();
-      final chosenSectionIds = _selectedSectionIds.toList();
-
-      await retryTransient(
-        () => supabase
-            .from('entry_cart_items')
-            .delete()
-            .eq('cart_id', cartId)
-            .inFilter('animal_id', chosenAnimalIds)
-            .inFilter('section_id', chosenSectionIds),
-      );
 
       await _cartItemsWrite.save(supabase, 'entry_cart_items', itemsToAdd);
 
@@ -1898,15 +1845,8 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
   Widget _buildAnimalTile(Map<String, dynamic> a) {
     final id = a['id'] as String;
     final checked = _selected[id] ?? false;
-    final inCart = _isAnimalInCart(id);
-    final alreadyEnteredInSelectedSection =
-        _isAnimalAlreadyEnteredInAnySelectedSection(id);
-    final hasSectionConflict = _hasSectionConflictForAnimal(id);
-    final disabled =
-        inCart || alreadyEnteredInSelectedSection || hasSectionConflict;
-
-    final alreadyEnteredLabel = _alreadyEnteredSectionLabel(id);
-    final conflictLabel = _sectionConflictLabelForAnimal(id);
+    final sectionIssue = _animalSectionIssue(id, _selectedBreedSectionIds);
+    final disabled = sectionIssue != null;
 
     final classOptions = _allowedClassOptionsForAnimal(a);
     final selectedClass = _selectedOrSuggestedClassForAnimal(a);
@@ -2074,20 +2014,10 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
                       .toList(),
             ),
           ],
-          if (alreadyEnteredInSelectedSection ||
-              hasSectionConflict ||
-              inCart) ...[
+          if (sectionIssue != null) ...[
             const SizedBox(height: 8),
             Text(
-              alreadyEnteredInSelectedSection
-                  ? (alreadyEnteredLabel.isEmpty
-                        ? 'Already entered in one of the selected sections'
-                        : 'Already entered in $alreadyEnteredLabel')
-                  : hasSectionConflict
-                  ? (conflictLabel.isEmpty
-                        ? 'Cannot enter the same letter in both Open and Youth'
-                        : 'Conflicts with existing $conflictLabel')
-                  : 'Already in cart',
+              sectionIssue,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: AppColors.danger,
                 fontWeight: FontWeight.w600,
@@ -2099,12 +2029,7 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
       isThreeLine: false,
     );
 
-    return Column(
-      children: [
-        Opacity(opacity: disabled ? 0.45 : 1.0, child: tile),
-        const Divider(height: 1),
-      ],
-    );
+    return Column(children: [tile, const Divider(height: 1)]);
   }
 
   bool _animalHasExactDob(Map<String, dynamic> animal) {
@@ -2201,96 +2126,105 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
   Future<_CommercialSingleEntryInput?> _openCommercialSingleAnimalDialog({
     required Map<String, dynamic> animal,
     required String classCode,
+    required List<String> sectionIds,
   }) async {
     String? localError;
 
     final result = await showDialog<_CommercialSingleEntryInput>(
       context: context,
-      builder: (_) => StatefulBuilder(
-        builder: (context, setLocalState) {
-          final title = _commercialLabel(classCode);
-          final animalTitle = _displayAnimalTitle(animal);
-          final ageDays = _animalAgeDaysOnShowDate(animal);
+      builder: (dialogContext) => Theme(
+        data: AppTheme.surfaceDialogTheme(Theme.of(dialogContext)),
+        child: StatefulBuilder(
+          builder: (context, setLocalState) {
+            final title = _commercialLabel(classCode);
+            final animalTitle = _displayAnimalTitle(animal);
+            final ageDays = _animalAgeDaysOnShowDate(animal);
 
-          return AlertDialog(
-            title: Text('Add $title'),
-            content: SizedBox(
-              width: 460,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Rabbit: $animalTitle'),
-                  const SizedBox(height: 6),
-                  Text(
-                    _commercialRuleText(classCode),
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    ageDays == null
-                        ? 'DOB missing'
-                        : 'Age validated for this class',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: ageDays == null ? Colors.orange : null,
-                      fontWeight: ageDays == null ? FontWeight.w600 : null,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    'Weight will be verified at show.',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  if (localError != null) ...[
-                    const SizedBox(height: 10),
+            return AlertDialog(
+              title: Text('Add $title'),
+              scrollable: true,
+              content: SizedBox(
+                width: 460,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Rabbit: $animalTitle'),
+                    const SizedBox(height: 6),
                     Text(
-                      localError!,
-                      style: const TextStyle(
-                        color: AppColors.danger,
-                        fontWeight: FontWeight.w600,
+                      'Sections: ${sectionIds.map(_sectionLabelForId).join(', ')}',
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _commercialRuleText(classCode),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      ageDays == null
+                          ? 'DOB missing'
+                          : 'Age on show date: $ageDays days',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: ageDays == null ? AppColors.warning : null,
+                        fontWeight: ageDays == null ? FontWeight.w600 : null,
                       ),
                     ),
-                  ],
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: () {
-                  final validation = _validateCommercialAnimal(
-                    animal: animal,
-                    classCode: classCode,
-                  );
-
-                  if (!validation.ok) {
-                    setLocalState(() {
-                      localError = validation.message;
-                    });
-                    return;
-                  }
-
-                  final detailLabel = validation.dobMissing
-                      ? '$title • DOB verify'
-                      : title;
-
-                  Navigator.pop(
-                    context,
-                    _CommercialSingleEntryInput(
-                      ageDays: validation.ageDays,
-                      dobMissing: validation.dobMissing,
-                      detailLabel: detailLabel,
+                    const SizedBox(height: 10),
+                    Text(
+                      'Weight will be verified at show.',
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
-                  );
-                },
-                child: const Text('Add'),
+                    if (localError != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        localError!,
+                        style: const TextStyle(
+                          color: AppColors.danger,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
-            ],
-          );
-        },
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () {
+                    final validation = _validateCommercialAnimal(
+                      animal: animal,
+                      classCode: classCode,
+                    );
+
+                    if (!validation.ok) {
+                      setLocalState(() {
+                        localError = validation.message;
+                      });
+                      return;
+                    }
+
+                    final detailLabel = validation.dobMissing
+                        ? '$title • DOB verify'
+                        : title;
+
+                    Navigator.pop(
+                      context,
+                      _CommercialSingleEntryInput(
+                        ageDays: validation.ageDays,
+                        dobMissing: validation.dobMissing,
+                        detailLabel: detailLabel,
+                      ),
+                    );
+                  },
+                  child: const Text('Add'),
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
 
@@ -2326,7 +2260,8 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
       return;
     }
 
-    if (_selectedExhibitorId == null || _selectedExhibitorId!.isEmpty) {
+    final exhibitorId = _selectedExhibitorId;
+    if (exhibitorId == null || exhibitorId.isEmpty) {
       setState(() => _msg = 'Select an exhibitor first.');
       return;
     }
@@ -2337,22 +2272,32 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
       return;
     }
 
-    if (_isAnimalInCart(animalId)) {
-      setState(() => _msg = 'That animal is already in the cart.');
-      return;
-    }
-
-    if (_isAnimalAlreadyEnteredInAnySelectedSection(animalId)) {
+    final allowedSectionIds = _selectedMeatAllowedSectionIds;
+    if (allowedSectionIds.isEmpty) {
       setState(() {
-        _msg =
-            'That animal is already entered in one of the selected sections.';
+        _msg = 'Select at least one section that allows Meat Classes first.';
       });
       return;
     }
 
-    if (_hasSectionConflictForAnimal(animalId)) {
+    final sectionIssue = _animalSectionIssue(
+      animalId,
+      allowedSectionIds,
+      competition: classCode,
+    );
+    if (sectionIssue != null) {
+      setState(() => _msg = sectionIssue);
+      return;
+    }
+
+    final sectionConflict = _conflictingSectionLabel(
+      allowedSectionIds,
+      allowedSectionIds,
+    );
+    if (sectionConflict != null) {
       setState(() {
-        _msg = 'That animal conflicts with an existing Open/Youth section.';
+        _msg =
+            'You cannot enter the same rabbit in both Open and Youth for the same letter. Remove $sectionConflict or its matching section.';
       });
       return;
     }
@@ -2360,9 +2305,10 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
     final commercialInput = await _openCommercialSingleAnimalDialog(
       animal: animal,
       classCode: classCode,
+      sectionIds: allowedSectionIds,
     );
 
-    if (commercialInput == null) return;
+    if (commercialInput == null || !mounted) return;
 
     setState(() {
       _submitting = true;
@@ -2379,20 +2325,12 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
       final label = _commercialLabel(classCode);
       final detailLabel = commercialInput.detailLabel;
 
-      final allowedSectionIds = _selectedMeatAllowedSectionIds;
-      if (allowedSectionIds.isEmpty) {
-        setState(() {
-          _msg = 'Select at least one section that allows Meat Classes first.';
-        });
-        return;
-      }
-
       final rows = allowedSectionIds.map((sectionId) {
         return {
           'cart_id': cartId,
           'section_id': sectionId,
           'animal_id': animalId,
-          'exhibitor_id': _selectedExhibitorId,
+          'exhibitor_id': exhibitorId,
           'species': animal['species'],
           'tattoo': animal['tattoo'],
           'animal_name': (animal['name'] ?? '').toString().trim().isEmpty
@@ -2522,7 +2460,8 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
         .where((a) => _safeString(a, 'species').toLowerCase() == 'rabbit')
         .toList();
 
-    if (!_hasCommercialClasses || !_selectedSectionsAllowMeatClasses) {
+    final classCodes = _enabledCommercialClassCodes;
+    if (classCodes.isEmpty || _selectedMeatAllowedSectionIds.isEmpty) {
       return const SizedBox.shrink();
     }
 
@@ -2557,7 +2496,7 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 12),
-            ..._commercialByCode.keys.map((classCode) {
+            ...classCodes.map((classCode) {
               final label = _commercialLabel(classCode);
 
               if (classCode == 'meat_pen') {
@@ -2603,7 +2542,7 @@ class _EnterShowScreenState extends State<EnterShowScreen> {
                           Text(
                             ageDays == null
                                 ? 'DOB missing'
-                                : 'Age eligible for this class',
+                                : 'Age on show date: $ageDays days',
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                         ],

@@ -5,7 +5,8 @@ select no_plan();
 create temporary table fixture (key text primary key,id uuid default gen_random_uuid());
 insert into fixture(key) select unnest(array[
   'staff','owner','stranger','show','A','B','person','family','outside',
-  'old_cart','draft','old_animal','new_animal','old_item','old_entry','draft_item','balance'
+  'old_cart','draft','old_animal','new_animal','old_item','old_entry','draft_item','balance',
+  'roaster_item','stewer_item','fryer_repeat'
 ]);
 create function pg_temp.id(text) returns uuid language sql as $$select id from fixture where key=$1$$;
 create function pg_temp.as_user(text) returns text language sql as $$
@@ -62,6 +63,52 @@ values(pg_temp.id('show'),pg_temp.id('A'),pg_temp.id('outside'),pg_temp.id('stra
 
 grant select on fixture to authenticated;
 select pg_temp.as_user('owner');
+
+savepoint commercial_classes;
+update show_sections set allow_meat_classes=true where id=pg_temp.id('A');
+insert into show_commercial_classes(show_id,class_code,display_name,is_enabled)
+values (pg_temp.id('show'),'single_fryer','Single Fryers',true),
+       (pg_temp.id('show'),'roaster','Roasters',true),
+       (pg_temp.id('show'),'stewer','Market Stewers',true);
+update entry_cart_items set animal_id=pg_temp.id('old_animal'),tattoo='TAG1',
+  breed='Commercial',variety='Single Fryers',class_name='Single Fryers • DOB verify'
+where id=pg_temp.id('draft_item');
+insert into entry_cart_items(id,cart_id,section_id,exhibitor_id,animal_id,species,tattoo,breed,variety,sex,class_name,is_fur)
+values
+  (pg_temp.id('roaster_item'),pg_temp.id('draft'),pg_temp.id('A'),pg_temp.id('family'),
+   pg_temp.id('old_animal'),'rabbit','TAG1','Commercial','Roasters','Buck','Roasters',false),
+  (pg_temp.id('stewer_item'),pg_temp.id('draft'),pg_temp.id('A'),pg_temp.id('family'),
+   pg_temp.id('old_animal'),'rabbit','TAG1','Commercial','Market Stewers','Buck','Market Stewers',false);
+select is(jsonb_array_length(pg_temp.review()->'matches'),0,
+  'three commercial classes and a prior breed entry can share an animal and section');
+
+update entries set breed='Commercial',variety='Roaster',class_name='Roaster • DOB verify'
+where id=pg_temp.id('old_entry');
+select is(jsonb_array_length(pg_temp.review()->'matches'),1,
+  'a prior Roaster entry is a duplicate only of the Roaster cart line');
+select is(pg_temp.review()->'matches'->0->>'item_id',pg_temp.id('roaster_item')::text,
+  'singular and plural Roaster labels resolve to the same competition');
+select is(pg_temp.review()->'matches'->0->>'already_same_animal','true',
+  'a duplicate commercial class cannot be confirmed as a distinct rabbit');
+update entries set variety='Stewer',class_name='Stewer' where id=pg_temp.id('old_entry');
+select is(pg_temp.review()->'matches'->0->>'item_id',pg_temp.id('stewer_item')::text,
+  'a configured Stewer label matches the legacy name');
+update entries set breed='Havana',variety='Black',class_name='Senior' where id=pg_temp.id('old_entry');
+
+insert into entry_cart_items(id,cart_id,section_id,exhibitor_id,animal_id,species,tattoo,breed,variety,sex,class_name,is_fur)
+values (pg_temp.id('fryer_repeat'),pg_temp.id('draft'),pg_temp.id('A'),pg_temp.id('person'),
+        pg_temp.id('old_animal'),'rabbit','TAG1','Commercial','Fryer','Buck','Fryer',false);
+select throws_ok(format('select commit_entry_cart_day_of(%L)',pg_temp.id('draft')),'P0001',
+  'The same animal is already entered in this section. Remove the extra line from your cart.',
+  'checkout still blocks a repeated Single Fryer in the same cart');
+delete from entry_cart_items where id=pg_temp.id('fryer_repeat');
+select is(commit_entry_cart_day_of(pg_temp.id('draft')),3,
+  'same-section market classes submit together for one saved rabbit');
+select is((select count(*)::int from entries where source_cart_id=pg_temp.id('draft')
+  and section_id=pg_temp.id('A') and animal_id=pg_temp.id('old_animal')),3,
+  'checkout preserves each of the three separate competition entries');
+rollback to commercial_classes;
+
 set local role authenticated;
 select is(jsonb_array_length(pg_temp.review()->'entries'),1,'review returns the household roster only');
 select is((pg_temp.review()->'balances'->0->>'due_cents')::int,499,'review includes existing unpaid balance');
