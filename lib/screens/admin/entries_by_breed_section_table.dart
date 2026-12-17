@@ -50,9 +50,11 @@ class _EntriesByBreedSectionTableState
     extends State<EntriesByBreedSectionTable> {
   final _countsScroll = ScrollController();
   bool _loading = true;
+  bool _excludeFurWool = false;
   String? _msg;
 
   List<Map<String, dynamic>> _sections = [];
+  List<Map<String, dynamic>> _entryRows = [];
   List<_BreedGroup> _breedGroups = [];
 
   @override
@@ -104,9 +106,7 @@ class _EntriesByBreedSectionTableState
         normalizeSpeciesSexPresentation(row);
       }
 
-      _sections = sectionRows;
-
-      _sections.sort((a, b) {
+      sectionRows.sort((a, b) {
         int kindRank(String k) {
           switch (k) {
             case 'open':
@@ -159,11 +159,11 @@ class _EntriesByBreedSectionTableState
         return cmp('sex');
       });
 
-      final groups = _buildGroups(entryRows);
-
       if (!mounted) return;
       setState(() {
-        _breedGroups = groups;
+        _sections = sectionRows;
+        _entryRows = entryRows;
+        _breedGroups = _buildGroups(entryRows);
         _loading = false;
       });
     } catch (e) {
@@ -270,6 +270,7 @@ class _EntriesByBreedSectionTableState
     final breedBuckets = <String, List<Map<String, dynamic>>>{};
 
     for (final row in rows) {
+      if (_excludeFurWool && row['is_fur'] == true) continue;
       final species = _safe(row, 'species');
       final breed = _safe(row, 'breed').isEmpty
           ? '(Unknown Breed)'
@@ -554,7 +555,9 @@ class _EntriesByBreedSectionTableState
               pw.Text(widget.showName),
               pw.SizedBox(height: 8),
               pw.Text(
-                'Export counts shown as entries currently showing only.',
+                _excludeFurWool
+                    ? 'Fur/Wool entries are excluded from these counts.'
+                    : 'Export counts shown as entries currently showing only.',
                 style: const pw.TextStyle(fontSize: 9),
               ),
             ],
@@ -994,7 +997,7 @@ class _EntriesByBreedSectionTableState
       );
     }
 
-    if (_breedGroups.isEmpty) {
+    if (_entryRows.isEmpty) {
       return Container(
         decoration: const BoxDecoration(gradient: AppGradients.page),
         child: const Center(
@@ -1006,6 +1009,7 @@ class _EntriesByBreedSectionTableState
       );
     }
 
+    final canExport = _breedGroups.isNotEmpty;
     return Container(
       decoration: const BoxDecoration(gradient: AppGradients.page),
       child: SafeArea(
@@ -1041,12 +1045,12 @@ class _EntriesByBreedSectionTableState
                             if (widget.showExportButton &&
                                 MediaQuery.sizeOf(context).width >= 600) ...[
                               TextButton.icon(
-                                onPressed: _exportCsv,
+                                onPressed: canExport ? _exportCsv : null,
                                 icon: const Icon(Icons.download),
                                 label: const Text('CSV'),
                               ),
                               TextButton.icon(
-                                onPressed: _exportPdf,
+                                onPressed: canExport ? _exportPdf : null,
                                 icon: const Icon(Icons.picture_as_pdf),
                                 label: const Text('PDF'),
                               ),
@@ -1067,16 +1071,43 @@ class _EntriesByBreedSectionTableState
                           child: Wrap(
                             children: [
                               TextButton.icon(
-                                onPressed: _exportCsv,
+                                onPressed: canExport ? _exportCsv : null,
                                 icon: const Icon(Icons.download),
                                 label: const Text('CSV'),
                               ),
                               TextButton.icon(
-                                onPressed: _exportPdf,
+                                onPressed: canExport ? _exportPdf : null,
                                 icon: const Icon(Icons.picture_as_pdf),
                                 label: const Text('PDF'),
                               ),
                             ],
+                          ),
+                        ),
+                      if (_entryRows.first.containsKey('is_fur'))
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+                          child: AppTheme.surfaceTextScope(
+                            context,
+                            child: Material(
+                              color: AppColors.surface,
+                              borderRadius: BorderRadius.circular(AppRadius.sm),
+                              clipBehavior: Clip.antiAlias,
+                              child: SwitchListTile(
+                                title: const Text('Exclude Fur/Wool'),
+                                value: _excludeFurWool,
+                                activeThumbColor: AppColors.surface,
+                                activeTrackColor: AppColors.secondaryButton,
+                                inactiveThumbColor: AppColors.muted,
+                                inactiveTrackColor: AppColors.surface,
+                                trackOutlineColor: const WidgetStatePropertyAll(
+                                  AppColors.muted,
+                                ),
+                                onChanged: (value) => setState(() {
+                                  _excludeFurWool = value;
+                                  _breedGroups = _buildGroups(_entryRows);
+                                }),
+                              ),
+                            ),
                           ),
                         ),
                       if (AppSession.supportReadOnly)
@@ -1112,6 +1143,14 @@ class _EntriesByBreedSectionTableState
                         ),
                       _countsLegendBar(),
                       _overallTotalsHeader(),
+                      if (_breedGroups.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.all(16),
+                          child: Text(
+                            'No entries match this filter.',
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
                     ],
                   ),
                 ),

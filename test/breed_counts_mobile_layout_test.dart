@@ -18,6 +18,19 @@ void main() {
       for (final letter in ['A', 'B', 'C', 'D'])
         {'id': '$kind-$letter', 'kind': kind, 'letter': letter},
   ];
+  final furRows = [
+    for (final className in ['Senior', 'Fur / Wool'])
+      {
+        'section_id': 'open-A',
+        'exhibitor_id': 'fur-exhibitor',
+        'species': 'rabbit',
+        'breed': 'American Chinchilla',
+        'variety': 'Black',
+        'class_name': className,
+        'sex': 'Doe',
+        'is_fur': true,
+      },
+  ];
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
     final loader = FontLoader('Roboto')
@@ -50,24 +63,27 @@ void main() {
           jsonEncode({
             'sections': sections,
             'rows': [
-              for (final breed in [
-                'American Chinchilla',
-                'Mini Rex',
-                'Netherland Dwarf',
-                'Rex',
-              ])
-                for (final section in sections)
-                  for (var i = 0; i < 3; i++)
-                    {
-                      'entry_id': '$breed-${section['id']}-$i',
-                      'section_id': section['id'],
-                      'exhibitor_id': 'ex$i',
-                      'species': 'rabbit',
-                      'breed': breed,
-                      'variety': 'Black',
-                      'class_name': 'Senior',
-                      'sex': i == 0 ? 'Doe' : 'Buck',
-                    },
+              if (jsonDecode(request.body)['p_show_id'] != 'fur-only')
+                for (final breed in [
+                  'American Chinchilla',
+                  'Mini Rex',
+                  'Netherland Dwarf',
+                  'Rex',
+                ])
+                  for (final section in sections)
+                    for (var i = 0; i < 3; i++)
+                      {
+                        'entry_id': '$breed-${section['id']}-$i',
+                        'section_id': section['id'],
+                        'exhibitor_id': 'ex$i',
+                        'species': 'rabbit',
+                        'breed': breed,
+                        'variety': 'Black',
+                        'class_name': 'Senior',
+                        'sex': i == 0 ? 'Doe' : 'Buck',
+                        'is_fur': false,
+                      },
+              ...furRows,
             ],
           }),
           200,
@@ -161,7 +177,35 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         expect(find.text('Entry Totals'), findsOneWidget);
+        expect(find.text('98 entries · 4 exhibitors'), findsOneWidget);
+        if (config.$1 == 390) {
+          expect(find.text('Open A: 5/4'), findsOneWidget);
+        }
+        final furFilter = find.widgetWithText(
+          SwitchListTile,
+          'Exclude Fur/Wool',
+        );
+        expect(tester.widget<SwitchListTile>(furFilter).value, isFalse);
+        final labelContext = tester.element(find.text('Exclude Fur/Wool'));
+        expect(DefaultTextStyle.of(labelContext).style.color, AppColors.text);
+        final filterSurface = find
+            .ancestor(of: furFilter, matching: find.byType(Material))
+            .first;
+        expect(tester.widget<Material>(filterSurface).color, AppColors.surface);
+        await tester.tap(furFilter);
+        await tester.pumpAndSettle();
         expect(find.text('96 entries · 3 exhibitors'), findsOneWidget);
+        if (config.$1 == 390) {
+          expect(find.text('Open A: 5/4'), findsNothing);
+          expect(find.text('Open A: 3/3'), findsWidgets);
+        }
+        final activeFilter = tester.widget<SwitchListTile>(furFilter);
+        expect(activeFilter.value, isTrue);
+        expect(activeFilter.activeTrackColor, AppColors.secondaryButton);
+        expect(activeFilter.activeThumbColor, AppColors.surface);
+        await tester.tap(furFilter);
+        await tester.pumpAndSettle();
+        expect(find.text('98 entries · 4 exhibitors'), findsOneWidget);
         if (config.$1 >= 600) {
           tester.view.physicalSize = Size(config.$1, 480);
           await tester.pumpAndSettle();
@@ -218,8 +262,10 @@ void main() {
                         as RenderRepaintBoundary)
                     .toImage(pixelRatio: 2);
             final bytes = await image.toByteData(format: ImageByteFormat.png);
-            final dir = Directory('/tmp/ringmaster-jennifer-review')
-              ..createSync(recursive: true);
+            final dir = Directory(
+              Platform.environment['BREED_COUNTS_SCREENSHOT_DIR'] ??
+                  '/tmp/ringmaster-jennifer-review',
+            )..createSync(recursive: true);
             await File(
               '${dir.path}/phone-${config.$1.toInt()}-${config.$3}-$suffix.png',
             ).writeAsBytes(bytes!.buffer.asUint8List());
@@ -228,7 +274,19 @@ void main() {
         }
 
         await capture('initial');
-        await tester.ensureVisible(find.text('American Chinchilla'));
+        if (const bool.fromEnvironment('BREED_COUNTS_SCREENSHOTS')) {
+          await tester.tap(furFilter);
+          await tester.pumpAndSettle();
+          await capture('fur-excluded');
+          await tester.tap(furFilter);
+          await tester.pumpAndSettle();
+        }
+        await tester.scrollUntilVisible(
+          find.text('American Chinchilla').hitTestable(),
+          100,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.text('American Chinchilla'));
         await tester.pumpAndSettle();
         await tester.scrollUntilVisible(
@@ -256,4 +314,44 @@ void main() {
           : const DefaultTestVariant(),
     );
   }
+
+  testWidgets('export view can restore counts after excluding all Fur/Wool', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: const Scaffold(
+          body: EntriesByBreedSectionTable(
+            showId: 'fur-only',
+            showName: 'Fixture',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final furFilter = find.widgetWithText(SwitchListTile, 'Exclude Fur/Wool');
+    expect(find.text('2 entries · 1 exhibitors'), findsOneWidget);
+    await tester.tap(furFilter);
+    await tester.pumpAndSettle();
+    expect(find.text('0 entries · 0 exhibitors'), findsOneWidget);
+    expect(find.text('No entries match this filter.'), findsOneWidget);
+    for (final label in ['CSV', 'PDF']) {
+      final button = find.ancestor(
+        of: find.text(label),
+        matching: find.bySubtype<TextButton>(),
+      );
+      expect(tester.widget<TextButton>(button).onPressed, isNull);
+    }
+
+    await tester.tap(furFilter);
+    await tester.pumpAndSettle();
+    expect(find.text('2 entries · 1 exhibitors'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }
