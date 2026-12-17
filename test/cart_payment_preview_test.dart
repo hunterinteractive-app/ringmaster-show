@@ -21,7 +21,7 @@ void main() {
         SharedPreferences.setMockInitialValues({});
         await Supabase.initialize(
           url: 'https://cart-fixture.invalid',
-          anonKey: 'test',
+          publishableKey: 'test',
           authOptions: const FlutterAuthClientOptions(
             autoRefreshToken: false,
             detectSessionInUri: false,

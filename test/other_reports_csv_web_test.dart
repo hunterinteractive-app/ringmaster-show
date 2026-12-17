@@ -62,7 +62,7 @@ void main() {
     });
     await Supabase.initialize(
       url: 'http://fixture.invalid',
-      anonKey: 'anon',
+      publishableKey: 'anon',
       authOptions: const FlutterAuthClientOptions(
         autoRefreshToken: false,
         detectSessionInUri: false,

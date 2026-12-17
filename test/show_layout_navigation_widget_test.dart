@@ -163,7 +163,7 @@ void main() {
     secondShow = {...show, 'id': secondShowId, 'name': secondShowName};
     await Supabase.initialize(
       url: 'http://fixture.invalid',
-      anonKey: 'fixture-key',
+      publishableKey: 'fixture-key',
       authOptions: const FlutterAuthClientOptions(
         autoRefreshToken: false,
         detectSessionInUri: false,

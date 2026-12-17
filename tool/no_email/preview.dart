@@ -34,7 +34,7 @@ Future<void> main() async {
   SharedPreferences.setMockInitialValues({});
   await Supabase.initialize(
     url: 'http://fixture.invalid',
-    anonKey: 'test',
+    publishableKey: 'test',
     authOptions: const FlutterAuthClientOptions(
       autoRefreshToken: false,
       detectSessionInUri: false,

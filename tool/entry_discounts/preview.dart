@@ -14,7 +14,7 @@ Future<void> main() async {
   }
   await Supabase.initialize(
     url: url,
-    anonKey: const String.fromEnvironment('SUPABASE_ANON_KEY'),
+    publishableKey: const String.fromEnvironment('SUPABASE_ANON_KEY'),
   );
   await Supabase.instance.client.auth.signInWithPassword(
     email: const String.fromEnvironment('DISCOUNT_PREVIEW_EMAIL'),

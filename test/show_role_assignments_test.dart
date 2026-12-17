@@ -29,7 +29,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     await Supabase.initialize(
       url: 'http://localhost:54321',
-      anonKey: 'test-key',
+      publishableKey: 'test-key',
       authOptions: const FlutterAuthClientOptions(
         autoRefreshToken: false,
         detectSessionInUri: false,

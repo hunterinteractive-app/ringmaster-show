@@ -47,7 +47,7 @@ void main() {
       await tester.runAsync(
         () => Supabase.initialize(
           url: 'https://fixture.invalid',
-          anonKey: 'fixture',
+          publishableKey: 'fixture',
           authOptions: const FlutterAuthClientOptions(
             localStorage: EmptyLocalStorage(),
             detectSessionInUri: false,

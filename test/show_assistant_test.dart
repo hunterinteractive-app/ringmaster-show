@@ -417,7 +417,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     await Supabase.initialize(
       url: 'https://assistant-test.example.invalid',
-      anonKey: 'test-key',
+      publishableKey: 'test-key',
       authOptions: const FlutterAuthClientOptions(
         autoRefreshToken: false,
         detectSessionInUri: false,

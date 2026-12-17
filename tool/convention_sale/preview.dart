@@ -9,7 +9,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Supabase.initialize(
     url: 'http://127.0.0.1:58620',
-    anonKey: 'local-preview-only',
+    publishableKey: 'local-preview-only',
   );
   runApp(
     MaterialApp(

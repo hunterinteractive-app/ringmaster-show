@@ -61,7 +61,7 @@ void main() {
       final sections = await tester.runAsync(() async {
         await Supabase.initialize(
           url: uri.toString(),
-          anonKey: env['EVENT_ANON_KEY']!,
+          publishableKey: env['EVENT_ANON_KEY']!,
           accessToken: () async => env['EVENT_STAFF_ACCESS_TOKEN'],
           authOptions: FlutterAuthClientOptions(
             localStorage: EmptyLocalStorage(),

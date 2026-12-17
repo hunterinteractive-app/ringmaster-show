@@ -13,7 +13,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Supabase.initialize(
     url: 'http://preview.invalid',
-    anonKey: 'preview',
+    publishableKey: 'preview',
     authOptions: const FlutterAuthClientOptions(
       autoRefreshToken: false,
       detectSessionInUri: false,

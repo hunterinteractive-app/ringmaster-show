@@ -30,7 +30,7 @@ Future<void> main() async {
   final specials = <String?, List<dynamic>>{};
   await Supabase.initialize(
     url: 'http://local-preview.invalid',
-    anonKey: 'preview-only',
+    publishableKey: 'preview-only',
     authOptions: const FlutterAuthClientOptions(
       autoRefreshToken: false,
       detectSessionInUri: false,

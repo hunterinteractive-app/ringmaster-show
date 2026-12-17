@@ -1,6 +1,7 @@
 @TestOn('browser')
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,17 +18,39 @@ import 'package:ringmaster_show/screens/show_list_screen.dart';
 import 'package:ringmaster_show/theme/app_theme.dart';
 
 const actor = 'aaaaaaaa-0000-4000-8000-000000000001';
-Map<String, dynamic> session() {
-  final exp = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600;
+const authFixtureUrl = 'http://auth-navigation-fixture.invalid';
+
+class _InMemoryAuthStorage extends GotrueAsyncStorage {
+  final _items = <String, String>{};
+
+  @override
+  Future<String?> getItem({required String key}) async => _items[key];
+
+  @override
+  Future<void> removeItem({required String key}) async {
+    _items.remove(key);
+  }
+
+  @override
+  Future<void> setItem({required String key, required String value}) async {
+    _items[key] = value;
+  }
+}
+
+Map<String, dynamic> session({
+  String refreshToken = 'fixture',
+  int expiresIn = 3600,
+}) {
+  final exp = DateTime.now().millisecondsSinceEpoch ~/ 1000 + expiresIn;
   String segment(Object v) =>
       base64Url.encode(utf8.encode(jsonEncode(v))).replaceAll('=', '');
   return {
     'access_token':
         '${segment({'alg': 'HS256'})}.${segment({'sub': actor, 'exp': exp, 'role': 'authenticated'})}.fixture',
-    'refresh_token': 'fixture',
+    'refresh_token': refreshToken,
     'token_type': 'bearer',
     'expires_at': exp,
-    'expires_in': 3600,
+    'expires_in': expiresIn,
     'user': {
       'id': actor,
       'aud': 'authenticated',
@@ -56,12 +79,13 @@ void main() {
     );
     SharedPreferences.setMockInitialValues({});
     await Supabase.initialize(
-      url: 'http://fixture.invalid',
-      anonKey: 'fixture',
-      authOptions: const FlutterAuthClientOptions(
+      url: authFixtureUrl,
+      publishableKey: 'fixture',
+      authOptions: FlutterAuthClientOptions(
         autoRefreshToken: false,
         detectSessionInUri: false,
-        localStorage: EmptyLocalStorage(),
+        localStorage: const EmptyLocalStorage(),
+        pkceAsyncStorage: _InMemoryAuthStorage(),
       ),
       httpClient: MockClient((request) async {
         http.Response response(Object? body) => http.Response(
@@ -72,6 +96,10 @@ void main() {
         );
         final path = request.url.path;
         if (path == '/auth/v1/token') return response(session());
+        if (path == '/auth/v1/verify') {
+          return response(session(refreshToken: 'new-session'));
+        }
+        if (path == '/auth/v1/logout') return response(null);
         if (path.endsWith('/household_access')) {
           return response({'households': [], 'invitations': []});
         }
@@ -169,4 +197,82 @@ void main() {
       await tester.pump(const Duration(minutes: 5));
     },
   );
+
+  testWidgets('an expired refresh in another tab preserves a fresh sign-in', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final auth = Supabase.instance.client.auth;
+    await auth.signOut(scope: SignOutScope.local);
+    profile['accepted_privacy_version'] = LegalConfig.currentPrivacyVersion;
+    await tester.pumpWidget(
+      MaterialApp(theme: AppTheme.lightTheme, home: const app.Root()),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(LoginScreen), findsOneWidget);
+
+    final staleRequest = Completer<http.Request>();
+    final staleResponse = Completer<http.Response>();
+    final otherTab = SupabaseClient(
+      authFixtureUrl,
+      'fixture',
+      authOptions: const AuthClientOptions(autoRefreshToken: false),
+      httpClient: MockClient((request) {
+        expect(request.url.path, '/auth/v1/token');
+        staleRequest.complete(request);
+        return staleResponse.future;
+      }),
+    );
+    addTearDown(otherTab.dispose);
+    await otherTab.auth.setInitialSession(
+      jsonEncode(session(refreshToken: 'expired-session', expiresIn: -60)),
+    );
+    final previousRefresh = expectLater(
+      otherTab.auth.refreshSession(),
+      throwsA(isA<AuthApiException>()),
+    );
+    final request = await staleRequest.future;
+
+    final codeResult = await auth.verifyOTP(
+      email: 'fixture@example.invalid',
+      token: '654321',
+      type: OtpType.email,
+    );
+    expect(codeResult.session?.refreshToken, 'new-session');
+    await tester.pumpAndSettle();
+    expect(find.byType(ShowListScreen), findsOneWidget);
+    // Allow the browser's cross-tab channel to deliver the new session before
+    // resolving the previous request. Widget fake time cannot deliver it.
+    await tester.runAsync(() async {
+      for (var attempt = 0; attempt < 30; attempt++) {
+        if (otherTab.auth.currentSession?.refreshToken == 'new-session') return;
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+    });
+    expect(otherTab.auth.currentSession?.refreshToken, 'new-session');
+
+    staleResponse.complete(
+      http.Response(
+        jsonEncode({'code': 'session_expired', 'msg': 'Old session expired'}),
+        400,
+        request: request,
+        headers: {
+          'content-type': 'application/json',
+          'x-supabase-api-version': '2024-01-01',
+        },
+      ),
+    );
+    await previousRefresh;
+    expect(otherTab.auth.currentSession?.refreshToken, 'new-session');
+    await tester.pumpAndSettle();
+    expect(auth.currentSession?.refreshToken, 'new-session');
+    expect(find.byType(ShowListScreen), findsOneWidget);
+    expect(find.byType(LoginScreen), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(minutes: 5));
+  });
 }

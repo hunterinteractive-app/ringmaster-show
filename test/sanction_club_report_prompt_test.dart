@@ -31,7 +31,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     await Supabase.initialize(
       url: 'https://sanction-fixture.invalid',
-      anonKey: 'fixture-key',
+      publishableKey: 'fixture-key',
       authOptions: const FlutterAuthClientOptions(
         autoRefreshToken: false,
         detectSessionInUri: false,

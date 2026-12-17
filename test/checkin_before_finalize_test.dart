@@ -18,7 +18,7 @@ void main() {
     });
     await Supabase.initialize(
       url: 'http://localhost:54321',
-      anonKey: 'test-key',
+      publishableKey: 'test-key',
       httpClient: MockClient((request) async {
         final path = request.url.path;
         Object body = [];

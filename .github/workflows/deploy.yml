@@ -115,6 +115,7 @@ jobs:
           - shard: 1
             test-files: >-
               test/support_delegation_test.dart
+              test/legal_auth_navigation_test.dart
               test/entry_discount_codes_test.dart
               test/payback_report_loader_test.dart
               test/report_recipient_test.dart

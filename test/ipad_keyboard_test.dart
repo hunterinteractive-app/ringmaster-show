@@ -58,7 +58,7 @@ Future<void> initializeFixtures() async {
   SharedPreferences.setMockInitialValues({});
   await Supabase.initialize(
     url: 'http://ipad-fixture.invalid',
-    anonKey: 'test',
+    publishableKey: 'test',
     authOptions: const FlutterAuthClientOptions(
       autoRefreshToken: false,
       detectSessionInUri: false,
