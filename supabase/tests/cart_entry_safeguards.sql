@@ -6,7 +6,7 @@ create temporary table fixture (key text primary key,id uuid default gen_random_
 insert into fixture(key) select unnest(array[
   'staff','owner','stranger','show','A','B','person','family','outside',
   'old_cart','draft','old_animal','new_animal','old_item','old_entry','draft_item','balance',
-  'roaster_item','stewer_item','fryer_repeat'
+  'roaster_item','stewer_item','fryer_repeat','breed_b_item','stewer_b_item'
 ]);
 create function pg_temp.id(text) returns uuid language sql as $$select id from fixture where key=$1$$;
 create function pg_temp.as_user(text) returns text language sql as $$
@@ -102,11 +102,32 @@ select throws_ok(format('select commit_entry_cart_day_of(%L)',pg_temp.id('draft'
   'The same animal is already entered in this section. Remove the extra line from your cart.',
   'checkout still blocks a repeated Single Fryer in the same cart');
 delete from entry_cart_items where id=pg_temp.id('fryer_repeat');
-select is(commit_entry_cart_day_of(pg_temp.id('draft')),3,
-  'same-section market classes submit together for one saved rabbit');
+
+update show_sections set allow_meat_classes=true where id=pg_temp.id('B');
+insert into entry_cart_items(id,cart_id,section_id,exhibitor_id,animal_id,species,tattoo,breed,variety,sex,class_name,is_fur)
+values
+  (pg_temp.id('stewer_b_item'),pg_temp.id('draft'),pg_temp.id('B'),pg_temp.id('family'),
+   pg_temp.id('old_animal'),'rabbit','TAG1','Commercial','Stewers','Buck','Stewers',false),
+  (pg_temp.id('breed_b_item'),pg_temp.id('draft'),pg_temp.id('B'),pg_temp.id('family'),
+   pg_temp.id('old_animal'),'rabbit','TAG1','Havana','Black','Buck','Senior',false);
+select throws_ok($sql$
+  insert into entry_cart_items(cart_id,section_id,exhibitor_id,animal_id,species,tattoo,breed,variety,sex,class_name,is_fur)
+  values(pg_temp.id('draft'),pg_temp.id('B'),pg_temp.id('family'),pg_temp.id('old_animal'),
+    'rabbit','TAG1','Commercial','Stewer','Buck','Stewer • DOB verify',false)
+$sql$,'23505',null,'the cart blocks a second Stewer line even under a legacy label');
+select throws_ok($sql$
+  insert into entry_cart_items(cart_id,section_id,exhibitor_id,animal_id,species,tattoo,breed,variety,sex,class_name,is_fur)
+  values(pg_temp.id('draft'),pg_temp.id('B'),pg_temp.id('family'),pg_temp.id('old_animal'),
+    'rabbit','TAG1','Havana','Black','Buck','Junior',false)
+$sql$,'23505',null,'the cart still blocks a second breed line for the same rabbit');
+select is(commit_entry_cart_day_of(pg_temp.id('draft')),5,
+  'the cart submits separate breed and commercial lines for one rabbit');
 select is((select count(*)::int from entries where source_cart_id=pg_temp.id('draft')
   and section_id=pg_temp.id('A') and animal_id=pg_temp.id('old_animal')),3,
   'checkout preserves each of the three separate competition entries');
+select is((select count(*)::int from entries where source_cart_id=pg_temp.id('draft')
+  and section_id=pg_temp.id('B') and animal_id=pg_temp.id('old_animal')),2,
+  'checkout preserves both the breed and Stewer lines in the same section');
 rollback to commercial_classes;
 
 set local role authenticated;
