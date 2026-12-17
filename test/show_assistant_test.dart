@@ -414,15 +414,20 @@ void main() {
   testWidgets('global overlay opens without upfront topic menus', (
     tester,
   ) async {
-    SharedPreferences.setMockInitialValues({});
-    await Supabase.initialize(
-      url: 'https://assistant-test.example.invalid',
-      publishableKey: 'test-key',
-      authOptions: const FlutterAuthClientOptions(
-        autoRefreshToken: false,
-        detectSessionInUri: false,
-      ),
-    );
+    // Let the SDK's storage and client lifecycle finish outside fake time.
+    await tester.runAsync(() async {
+      SharedPreferences.setMockInitialValues({});
+      await Supabase.initialize(
+        url: 'https://assistant-test.example.invalid',
+        publishableKey: 'test-key',
+        authOptions: const FlutterAuthClientOptions(
+          autoRefreshToken: false,
+          detectSessionInUri: false,
+          localStorage: EmptyLocalStorage(),
+        ),
+      );
+    });
+    addTearDown(() async => Supabase.instance.dispose());
     final controller = ShowAssistantController.instance;
     var pageButtonTaps = 0;
     tester.view.physicalSize = const Size(320, 640);
@@ -478,7 +483,6 @@ void main() {
     expect(tester.takeException(), isNull);
     controller.close();
     await tester.pumpWidget(const SizedBox());
-    await Supabase.instance.dispose();
   });
   testWidgets('capture mobile assistant preview', (tester) async {
     tester.view.physicalSize = const Size(390, 760);
