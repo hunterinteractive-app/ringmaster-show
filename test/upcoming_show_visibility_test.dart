@@ -67,6 +67,51 @@ void main() {
     },
   );
 
+  test('a show with no entry deadline drops off after its end date', () {
+    final show = {
+      'id': 'mini-lop-specialty',
+      'is_published': true,
+      'start_date': '2026-11-08',
+      'end_date': '2026-11-08',
+    };
+
+    expect(
+      visibleUpcomingShows([show], now: DateTime(2026, 11, 8, 23, 59, 59)),
+      hasLength(1),
+    );
+    expect(visibleUpcomingShows([show], now: DateTime(2026, 11, 9)), isEmpty);
+  });
+
+  test('a multi-day show stays visible through the last day', () {
+    final show = {
+      'id': 'weekend-show',
+      'is_published': true,
+      'start_date': '2026-11-26',
+      'end_date': '2026-11-28',
+      'entry_close_at': '2026-12-01T00:00:00Z',
+    };
+
+    expect(
+      visibleUpcomingShows([show], now: DateTime(2026, 11, 28, 23, 59, 59)),
+      hasLength(1),
+    );
+    expect(visibleUpcomingShows([show], now: DateTime(2026, 11, 29)), isEmpty);
+  });
+
+  test('a show with no end date uses its start date as the last day', () {
+    final show = {
+      'id': 'one-day-show',
+      'is_published': true,
+      'start_date': '2026-12-14',
+    };
+
+    expect(
+      visibleUpcomingShows([show], now: DateTime(2026, 12, 14, 23, 59, 59)),
+      hasLength(1),
+    );
+    expect(visibleUpcomingShows([show], now: DateTime(2026, 12, 15)), isEmpty);
+  });
+
   test(
     'open contests cannot reintroduce future, closed, or unpublished shows',
     () {

@@ -723,7 +723,7 @@ class _ShowListScreenState extends State<ShowListScreen> {
     final query = supabase
         .from('shows')
         .select(
-          'id,name,start_date,location_name,is_published,entry_open_at,entry_close_at,is_demo,demo_resets_at',
+          'id,name,start_date,end_date,location_name,is_published,entry_open_at,entry_close_at,is_demo,demo_resets_at',
         );
 
     if (widget.demoMode) {
@@ -734,14 +734,17 @@ class _ShowListScreenState extends State<ShowListScreen> {
       return (res as List).cast<Map<String, dynamic>>();
     }
 
-    final now = DateTime.now().toUtc();
-    final timestamp = now.toIso8601String();
+    final now = DateTime.now();
+    final today = now.toIso8601String().substring(0, 10);
+    final timestamp = now.toUtc().toIso8601String();
 
     final res = await query
         .eq('is_published', true)
         .or(
           'and(or(entry_open_at.is.null,entry_open_at.lte.$timestamp),'
-          'or(entry_close_at.is.null,entry_close_at.gte.$timestamp))',
+          'or(entry_close_at.is.null,entry_close_at.gte.$timestamp),'
+          'or(end_date.gte.$today,and(end_date.is.null,'
+          'or(start_date.is.null,start_date.gte.$today))))',
         )
         .order('start_date');
 
