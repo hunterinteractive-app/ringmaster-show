@@ -5765,11 +5765,17 @@ class _LiveReportDownloadsState extends State<_LiveReportDownloads> {
     required bool includeReports,
     required bool includeLegs,
   }) async {
-    if (!allShows) {
+    final combinedExhibitorEmail =
+        exhibitorPackageReportNames.contains(source.reportName) &&
+        includeReports &&
+        includeLegs;
+    if (!allShows && !combinedExhibitorEmail) {
       return [source];
     }
     final recipient = _recipientFor(source);
     if (recipient == null) return const [];
+    final exhibitorId = _metadataString(source, 'exhibitor_id');
+    if (combinedExhibitorEmail && exhibitorId.isEmpty) return const [];
     final reportNames = emailReportNamesFor(
       sourceReportName: source.reportName,
       sourceMetadata: source.metadata,
@@ -5778,10 +5784,8 @@ class _LiveReportDownloadsState extends State<_LiveReportDownloads> {
     );
 
     // A regeneration supersedes the previous artifacts asynchronously. Fetch
-    // the current rows again here instead of relying on the list that was
-    // loaded when this panel opened, which can still contain those superseded
-    // rows when the user presses Email All Shows.
-    final rows = await _supabase
+    // the current rows again before building a multi-file email.
+    final query = _supabase
         .from('show_report_artifacts')
         .select(
           'id, show_id, finalize_run_id, report_name, artifact_status, '
@@ -5789,27 +5793,32 @@ class _LiveReportDownloadsState extends State<_LiveReportDownloads> {
           'scope_key, section_ids, generation, created_at, error_count, metadata',
         )
         .eq('show_id', widget.showId)
-        .eq('is_current', true)
-        .order('generated_at', ascending: false);
-    final currentArtifacts = (rows as List)
-        .map(
-          (row) => ReportArtifactSummary.fromJson(
-            Map<String, dynamic>.from(row as Map),
-          ),
-        )
-        .toList();
+        .eq('is_current', true);
+    final rows =
+        await (combinedExhibitorEmail
+                ? query
+                      .eq('metadata->>exhibitor_id', exhibitorId)
+                      .inFilter('report_name', reportNames.toList())
+                : query)
+            .order('generated_at', ascending: false);
+    final currentArtifacts = rows.map(ReportArtifactSummary.fromJson);
 
-    return currentArtifacts.where((artifact) {
-      if (!_isGenerated(artifact) ||
+    final sourceScope = combinedExhibitorEmail
+        ? _exhibitorEmailArtifactScope(source)
+        : null;
+    final matches = currentArtifacts.where((artifact) {
+      if (!artifact.isCurrent ||
+          !_isGenerated(artifact) ||
           !reportNames.contains(artifact.reportName)) {
         return false;
       }
       if (_recipientFor(artifact)?.toLowerCase() != recipient.toLowerCase()) {
         return false;
       }
-      if (_needsExhibitor) {
-        return _metadataString(artifact, 'exhibitor_id') ==
-            _metadataString(source, 'exhibitor_id');
+      if (exhibitorPackageReportNames.contains(source.reportName)) {
+        return _metadataString(artifact, 'exhibitor_id') == exhibitorId &&
+            (sourceScope == null ||
+                _exhibitorEmailArtifactScope(artifact) == sourceScope);
       }
       if (_needsBreed) {
         // "Email All Shows" deliberately spans every show letter and scope
@@ -5831,6 +5840,53 @@ class _LiveReportDownloadsState extends State<_LiveReportDownloads> {
       }
       return artifact.reportName == source.reportName;
     }).toList();
+
+    if (!combinedExhibitorEmail) return matches;
+
+    matches.sort(compareCloseoutReportArtifacts);
+    final currentByType = <String, ReportArtifactSummary>{};
+    for (final artifact in matches) {
+      currentByType.putIfAbsent(artifact.reportName, () => artifact);
+    }
+    return [
+      for (final name in reportNames)
+        if (currentByType[name] case final artifact?) artifact,
+    ];
+  }
+
+  ({String sections, String species}) _exhibitorEmailArtifactScope(
+    ReportArtifactSummary artifact,
+  ) {
+    String normalizedValues(Object? raw) {
+      final values = raw is List ? raw : [raw];
+      final sorted =
+          values
+              .map((value) => (value ?? '').toString().trim().toLowerCase())
+              .where((value) => value.isNotEmpty)
+              .toSet()
+              .toList()
+            ..sort();
+      return sorted.join(',');
+    }
+
+    final metadata = artifact.metadata;
+    var sectionIds = normalizedValues(
+      artifact.sectionIds.isNotEmpty
+          ? artifact.sectionIds
+          : metadata['section_ids'],
+    );
+    if (sectionIds.isEmpty) {
+      sectionIds = _metadataString(artifact, 'section_id').toLowerCase();
+    }
+    final runScope = _metadataString(artifact, 'run_scope_key');
+    // Scope keys on individual artifacts include a report-specific suffix.
+    final sections = sectionIds.isNotEmpty
+        ? 'sections:$sectionIds'
+        : runScope.isNotEmpty
+        ? 'run:$runScope'
+        : 'legacy:${_metadataString(artifact, 'scope').toLowerCase()}'
+              '|${_metadataString(artifact, 'show_letter').toLowerCase()}';
+    return (sections: sections, species: normalizedValues(metadata['species']));
   }
 
   String _emailSubject(
@@ -5895,12 +5951,21 @@ class _LiveReportDownloadsState extends State<_LiveReportDownloads> {
       );
       return;
     }
-    final artifacts = await _emailArtifactsFor(
-      source,
-      allShows: allShows,
-      includeReports: includeReports,
-      includeLegs: includeLegs,
-    );
+    final List<ReportArtifactSummary> artifacts;
+    try {
+      artifacts = await _emailArtifactsFor(
+        source,
+        allShows: allShows,
+        includeReports: includeReports,
+        includeLegs: includeLegs,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Unable to load email attachments: $error')),
+      );
+      return;
+    }
     if (!mounted) return;
     if (artifacts.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -5912,6 +5977,10 @@ class _LiveReportDownloadsState extends State<_LiveReportDownloads> {
     }
     final fullStatePackage =
         allShows && isStateClubPackage(source.reportName, source.metadata);
+    final combinedExhibitorEmail =
+        exhibitorPackageReportNames.contains(source.reportName) &&
+        includeReports &&
+        includeLegs;
     final packageDetails = fullStatePackage
         ? (artifacts
               .map(
@@ -5922,13 +5991,16 @@ class _LiveReportDownloadsState extends State<_LiveReportDownloads> {
               )
               .toList()
             ..sort())
+        : combinedExhibitorEmail
+        ? artifacts.map((a) => _friendlyReportName(a.reportName)).toList()
         : const <String>[];
     final confirmation = await showReportEmailConfirmation(
       context,
       title: allShows ? 'Email All Shows?' : 'Email This Show?',
       description:
           'This will send ${artifacts.length} generated report file${artifacts.length == 1 ? '' : 's'} to $recipient.'
-          '${fullStatePackage ? '\n\nState club package across Open and Youth shows:\n${packageDetails.join('\n')}' : ''}',
+          '${fullStatePackage ? '\n\nState club package across Open and Youth shows:\n${packageDetails.join('\n')}' : ''}'
+          '${combinedExhibitorEmail ? '\n\nAttachments\n${packageDetails.join('\n')}' : ''}',
       initialMessage: _additionalMessageController.text.trim(),
     );
     if (confirmation == null || !mounted) return;
@@ -6119,6 +6191,7 @@ class _LiveReportDownloadsState extends State<_LiveReportDownloads> {
     return DropdownButtonFormField<String>(
       key: ValueKey('closeout-v2-$label-$_selectedReportName'),
       initialValue: selectedValue,
+      isExpanded: true,
       decoration: InputDecoration(
         labelText: label,
         border: const OutlineInputBorder(),
@@ -6127,7 +6200,11 @@ class _LiveReportDownloadsState extends State<_LiveReportDownloads> {
           .map(
             (item) => DropdownMenuItem(
               value: item,
-              child: Text(display?.call(item) ?? item),
+              child: Text(
+                display?.call(item) ?? item,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
           )
           .toList(),

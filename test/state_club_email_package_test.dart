@@ -8,8 +8,43 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:ringmaster_show/screens/admin/show_closeout_v2_preview.dart';
 import 'package:ringmaster_show/theme/app_theme.dart';
 
+Map<String, dynamic> exhibitorArtifact(
+  String id,
+  String reportName, {
+  String exhibitor = 'morris',
+  String species = 'cavy',
+  List<String> sections = const ['section-a', 'section-b'],
+  bool current = true,
+  String status = 'generated',
+  int generation = 1,
+}) => {
+  'id': id,
+  'show_id': 'exhibitor-show',
+  'report_name': reportName,
+  'artifact_status': status,
+  'is_current': current,
+  'storage_bucket': 'reports',
+  'storage_path': '$id.pdf',
+  'generated_at': '2026-11-17T20:00:00Z',
+  'generation': generation,
+  'scope_key': 'exhibitor-show:${sections.join(',')}:$id',
+  'section_ids': sections,
+  'metadata': {
+    'exhibitor_id': exhibitor,
+    'exhibitor_name': exhibitor == 'morris'
+        ? 'Kitsie and Brett Morris'
+        : 'Other exhibitor',
+    'species': species == 'cavy' ? ['cavy'] : species,
+  },
+};
+
 void main() {
   final writes = <Map<String, dynamic>>[];
+  var includeMatchingLegs = true;
+  setUp(() {
+    writes.clear();
+    includeMatchingLegs = true;
+  });
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
     await Supabase.initialize(
@@ -18,12 +53,64 @@ void main() {
       authOptions: const FlutterAuthClientOptions(detectSessionInUri: false),
       httpClient: MockClient((request) async {
         final path = request.url.path;
+        final exhibitorShow = request.url.queryParameters.values.contains(
+          'eq.exhibitor-show',
+        );
         Object? body = [];
         if (path.endsWith('/functions/v1/send-report-email')) {
           writes.add(
             Map<String, dynamic>.from(jsonDecode(request.body) as Map),
           );
           body = {'ok': true, 'provider_message_id': 'mock-only'};
+        } else if (path.endsWith('/show_report_artifacts') && exhibitorShow) {
+          body = [
+            exhibitorArtifact('morris-report', 'exhibitor_report'),
+            if (includeMatchingLegs)
+              exhibitorArtifact(
+                'morris-legs',
+                'legs',
+                sections: ['section-b', 'section-a'],
+                generation: 2,
+              ),
+            if (includeMatchingLegs) exhibitorArtifact('older-legs', 'legs'),
+            exhibitorArtifact(
+              'other-exhibitor-legs',
+              'legs',
+              exhibitor: 'other',
+            ),
+            exhibitorArtifact(
+              'different-sections',
+              'legs',
+              sections: ['section-a'],
+            ),
+            exhibitorArtifact('different-species', 'legs', species: 'rabbit'),
+            exhibitorArtifact(
+              'superseded-legs',
+              'legs',
+              current: false,
+              generation: 3,
+            ),
+            exhibitorArtifact(
+              'failed-legs',
+              'legs',
+              status: 'failed',
+              generation: 3,
+            ),
+          ];
+        } else if (path.endsWith('/entries') &&
+            exhibitorShow &&
+            request.url.queryParameters['offset'] == '0') {
+          body = [
+            for (final id in ['morris', 'other'])
+              {
+                'exhibitor_id': id,
+                'exhibitors': {
+                  'id': id,
+                  'display_name': id,
+                  'email': 'household@example.test',
+                },
+              },
+          ];
         } else if (path.endsWith('/show_report_artifacts') &&
             request.method == 'GET') {
           Map<String, dynamic> artifact(
@@ -65,7 +152,7 @@ void main() {
           ];
         } else if (path.endsWith('/shows')) {
           body = {
-            'id': 'show-1',
+            'id': exhibitorShow ? 'exhibitor-show' : 'show-1',
             'name': 'Synthetic Show',
             'created_by': 'owner',
             'is_locked': false,
@@ -209,4 +296,99 @@ void main() {
     expect(find.text('Reports sent to state@example.test.'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  for (final (selectedReport, hasLegs) in [
+    ('exhibitor_report', true),
+    ('legs', true),
+    ('exhibitor_report', false),
+  ]) {
+    testWidgets(
+      'combined exhibitor email from $selectedReport with matching legs $hasLegs',
+      (tester) async {
+        includeMatchingLegs = hasLegs;
+        SharedPreferences.setMockInitialValues({
+          'closeout_v2_report_selection_exhibitor-show': jsonEncode({
+            'group': 'exhibitor',
+            'report_name': selectedReport,
+            'exhibitor_id': 'morris',
+          }),
+        });
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.onGradientTheme(AppTheme.lightTheme),
+            home: const ShowCloseoutV2PreviewPage(
+              showId: 'exhibitor-show',
+              showName: 'Synthetic Show',
+              canFinalizeShow: true,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final button = find.text('Email Exhibitor Reports & Legs');
+        await tester.scrollUntilVisible(
+          button,
+          420,
+          maxScrolls: 30,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(button);
+        await tester.pumpAndSettle();
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+
+        final dialog = find.byType(AlertDialog);
+        final theme = Theme.of(tester.element(dialog));
+        final foreground = theme.dialogTheme.contentTextStyle!.color!;
+        final background = theme.dialogTheme.backgroundColor!;
+        expect(
+          (background.computeLuminance() + .05) /
+              (foreground.computeLuminance() + .05),
+          greaterThanOrEqualTo(4.5),
+        );
+        expect(
+          find.textContaining(
+            'This will send ${hasLegs ? 2 : 1} generated report file',
+          ),
+          findsOneWidget,
+        );
+        expect(writes, isEmpty);
+        final resending = selectedReport == 'legs';
+        if (resending) {
+          await tester.tap(find.text('Resend reports already sent'));
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(
+          find.text(resending ? 'Resend Reports' : 'Send Email'),
+        );
+        for (var i = 0; i < 20; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await tester.pump(const Duration(milliseconds: 100));
+          if (find
+              .text('Reports sent to household@example.test.')
+              .evaluate()
+              .isNotEmpty) {
+            break;
+          }
+        }
+
+        expect(writes.single['artifact_ids'], [
+          'morris-report',
+          if (hasLegs) 'morris-legs',
+        ]);
+        expect(writes.single['to'], 'household@example.test');
+        expect(writes.single['allow_legs'], isTrue);
+        expect(writes.single['force_resend'], resending);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 }
