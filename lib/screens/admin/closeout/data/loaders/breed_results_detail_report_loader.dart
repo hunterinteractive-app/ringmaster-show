@@ -6,6 +6,7 @@ import 'package:ringmaster_show/utils/cavy/cavy_awards.dart';
 import 'package:ringmaster_show/utils/species_sex.dart';
 
 import '../report_data_reader.dart';
+import '../../../../../services/results/class_population.dart';
 import '../../../../../services/results/cod_eligibility.dart';
 import '../../../../../services/results/results_rules.dart';
 import '../../models/base/report_request.dart';
@@ -386,7 +387,8 @@ class BreedResultsDetailReportLoader {
     final counts = _buildAwardCounts(reportRows, overallRows: overallRows);
     final totalAnimalsShown = reportRows
         .where((row) => !_isFurOrWoolRow(row))
-        .where(breedResultsDetailIsSweepstakesCountable)
+        .where((row) => !isRecognitionRestricted(row))
+        .where(_countsTowardReportedClass)
         .length;
     final resultRowsForAwardLookup = _mergeResultRows(reportRows, overallRows);
     final sweepstakesPoints = await _loadSweepstakesPointsLookup(
@@ -399,7 +401,6 @@ class BreedResultsDetailReportLoader {
     );
     final shownRows = reportRows.where(_hasRecordedAttendance).toList();
     final recognizedAgeEntries = <String, Set<String>>{};
-    final disqualifications = <BreedDisqualification>[];
     final exhibitorsWhoShowed = <String, String>{};
     final exhibitorsWithPoints = <String>{};
     final entriesWithPoints = sweepstakesPoints.entriesWithPoints;
@@ -409,8 +410,6 @@ class BreedResultsDetailReportLoader {
         entriesWithPoints.add(entryId);
       }
     }
-    // Keep attendance separate from placements and the existing class counts.
-    final listedDqs = <String>{};
     for (final row in shownRows) {
       final isDisqualified = _isAttendanceDisqualification(row);
       final isFurOrWool = _isFurOrWoolRow(row);
@@ -428,25 +427,6 @@ class BreedResultsDetailReportLoader {
       if (_inlinePoints(row) != 0 || entriesWithPoints.contains(entryId)) {
         exhibitorsWithPoints.add(exhibitorKey);
       }
-      if (!isDisqualified || !listedDqs.add(_resultRowKey(row))) {
-        continue;
-      }
-      disqualifications.add(
-        BreedDisqualification(
-          animal: _animalLabel(row),
-          exhibitorName: name,
-          breedName: _safe(row['breed_name']),
-          variety: _displayVarietyName(row),
-          className: _safe(row['class_name']),
-          sex: _safe(row['sex']),
-          reason: isFurOrWool
-              ? _safe(row['fur_disqualified_reason'])
-              : _firstNonEmpty([
-                  _safe(row['entry_disqualified_reason']),
-                  _safe(row['disqualified_reason']),
-                ]),
-        ),
-      );
     }
     final zeroPointExhibitors =
         exhibitorsWhoShowed.entries
@@ -495,7 +475,6 @@ class BreedResultsDetailReportLoader {
               seniors: recognizedAgeEntries['senior']?.length ?? 0,
             )
           : null,
-      disqualifications: disqualifications,
       zeroPointExhibitors: zeroPointExhibitors,
       varieties: _buildVarieties(
         rows: reportRows,
@@ -529,19 +508,86 @@ class BreedResultsDetailReportLoader {
         status == 'shown';
   }
 
+  bool _usesSeparateFurOutcome(Map<String, dynamic> row) =>
+      _isFurOrWoolRow(row) &&
+      (_safe(row['fur_result_status']).isNotEmpty ||
+          _safe(row['fur_disqualified_reason']).isNotEmpty ||
+          !(_bool(row['is_fur']) || _bool(row['entry_is_fur'])));
+
+  List<Object?> _disqualificationStatuses(Map<String, dynamic> row) =>
+      _usesSeparateFurOutcome(row)
+      ? [row['fur_result_status']]
+      : [
+          row['entry_result_status'],
+          row['result_status'],
+          row['entry_status'],
+          row['status'],
+        ];
+
   bool _isAttendanceDisqualification(Map<String, dynamic> row) {
-    final statuses = _isFurOrWoolRow(row)
-        ? [row['fur_result_status']]
-        : [row['entry_result_status'], row['result_status']];
-    return (!_isFurOrWoolRow(row) &&
-            (_bool(row['entry_is_disqualified']) ||
-                _bool(row['is_disqualified']))) ||
-        statuses
+    final hasDisqualificationFlag = _usesSeparateFurOutcome(row)
+        ? _safe(row['fur_disqualified_reason']).isNotEmpty
+        : _bool(row['entry_is_disqualified']) || _bool(row['is_disqualified']);
+    return hasDisqualificationFlag ||
+        _disqualificationStatuses(row)
             .map(_detailNormalizedStatus)
             .any(
               (status) =>
                   status.startsWith('disqual') || status.startsWith('dq'),
             );
+  }
+
+  String _disqualificationReason(Map<String, dynamic> row) {
+    final reason = _usesSeparateFurOutcome(row)
+        ? _safe(row['fur_disqualified_reason'])
+        : _firstNonEmpty([
+            _safe(row['entry_disqualified_reason']),
+            _safe(row['disqualified_reason']),
+          ]);
+    if (reason.isNotEmpty) return reason;
+
+    final reasonPattern = RegExp(
+      r'^(?:Disqualified|DQ)\s*[-:]\s*(.+)$',
+      caseSensitive: false,
+    );
+    for (final status in _disqualificationStatuses(row)) {
+      final match = reasonPattern.firstMatch(_safe(status));
+      if (match != null) return match[1]!.trim();
+    }
+    return 'Reason not recorded';
+  }
+
+  bool _countsTowardReportedClass(Map<String, dynamic> row) {
+    if (!_isAttendanceDisqualification(row)) {
+      return breedResultsDetailIsCountableJudgedEntry(row);
+    }
+    return _hasRecordedAttendance(row) &&
+        countsTowardClassPopulation({
+          'result_status': _disqualificationStatuses(row).join(' '),
+          'disqualified_reason': _disqualificationReason(row),
+        });
+  }
+
+  List<ClassDisqualification> _classDisqualifications(
+    List<Map<String, dynamic>> rows,
+  ) {
+    final seen = <String>{};
+    return [
+      for (final row in rows)
+        if (_isAttendanceDisqualification(row) &&
+            _hasRecordedAttendance(row) &&
+            seen.add(_resultRowKey(row)))
+          ClassDisqualification(
+            animal: _animalLabel(row),
+            exhibitorName: _safe(row['exhibitor_label']),
+            breedName: _firstNonEmpty([
+              _safe(row['breed_name']),
+              _safe(row['breed']),
+            ]),
+            reason: _disqualificationReason(row),
+            isFurOrWool: _isFurOrWoolRow(row),
+          ),
+    ];
   }
 
   Future<List<Map<String, dynamic>>> _loadMissingBreedAgeAwards({
@@ -894,7 +940,9 @@ class BreedResultsDetailReportLoader {
     final rowsOut = sortedRows
         .where((row) {
           final placeNum = _furPlacementNumber(row);
-          return placeNum >= 1 && placeNum <= 5;
+          return placeNum >= 1 &&
+              placeNum <= 5 &&
+              !_isAttendanceDisqualification(row);
         })
         .map((row) {
           final placeNum = _furPlacementNumber(row);
@@ -917,9 +965,7 @@ class BreedResultsDetailReportLoader {
         })
         .toList();
 
-    final judgedRows = rows
-        .where(breedResultsDetailIsCountableJudgedEntry)
-        .toList();
+    final judgedRows = rows.where(_countsTowardReportedClass).toList();
 
     return ClassSection(
       className: '',
@@ -932,6 +978,7 @@ class BreedResultsDetailReportLoader {
           .toSet()
           .length,
       rows: rowsOut,
+      disqualifications: _classDisqualifications(sortedRows),
     );
   }
 
@@ -974,7 +1021,9 @@ class BreedResultsDetailReportLoader {
       final rowsOut = sortedRows
           .where((r) {
             final placeNum = _placementNumber(r['placement']);
-            return placeNum >= 1 && placeNum <= 5;
+            return placeNum >= 1 &&
+                placeNum <= 5 &&
+                !_isAttendanceDisqualification(r);
           })
           .map((r) {
             final placeNum = _placementNumber(r['placement']);
@@ -1000,9 +1049,7 @@ class BreedResultsDetailReportLoader {
           })
           .toList();
 
-      final judgedRows = classRows
-          .where(breedResultsDetailIsCountableJudgedEntry)
-          .toList();
+      final judgedRows = classRows.where(_countsTowardReportedClass).toList();
       final animalsJudged = judgedRows.length;
       final exhibitorsJudged = judgedRows
           .map((r) => _safe(r['exhibitor_id']))
@@ -1017,6 +1064,7 @@ class BreedResultsDetailReportLoader {
         animalsJudged: animalsJudged,
         exhibitorsJudged: exhibitorsJudged,
         rows: rowsOut,
+        disqualifications: _classDisqualifications(sortedRows),
       );
     }).toList();
   }

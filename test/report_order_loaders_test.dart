@@ -243,6 +243,32 @@ List<Map<String, dynamic>> _himalayanReportRows() => [
       'Disqualified - Overweight',
       'Overweight',
     ),
+    ('DQ3', 'Tattoo Exhibitor', 'Junior', 2, 'DQ - Wrong Tattoo', null),
+    ('DQ4', 'Sex DQ Exhibitor', 'Junior', null, 'Shown', 'Wrong Sex'),
+    (
+      'DQ5',
+      'Variety DQ Exhibitor',
+      'Senior',
+      null,
+      'Disqualified - Wrong Variety',
+      null,
+    ),
+    (
+      'DQ6',
+      'Scratched Exhibitor',
+      'Junior',
+      null,
+      'Disqualified - Overweight',
+      'Overweight',
+    ),
+    (
+      'FUR1',
+      'Fur DQ Exhibitor',
+      'Senior',
+      null,
+      'Disqualified - Other',
+      'Coat stain',
+    ),
     ('NS1', 'No Show Exhibitor', 'Junior', null, 'No Show', null),
     ('U1', 'Unjudged Exhibitor', 'Senior', null, null, null),
   ])
@@ -256,7 +282,7 @@ List<Map<String, dynamic>> _himalayanReportRows() => [
       'variety': 'Black',
       'variety_name': 'Black',
       'class_name': age,
-      'sex': 'Buck',
+      'sex': const {'DQ4', 'DQ5'}.contains(id) ? 'Doe' : 'Buck',
       'exhibitor_id': name,
       'exhibitor_label': name,
       'placement': placement,
@@ -264,6 +290,8 @@ List<Map<String, dynamic>> _himalayanReportRows() => [
       'result_status': status,
       'is_disqualified': dqReason != null,
       'disqualified_reason': dqReason,
+      if (id == 'DQ6') 'scratched_at': '2026-10-24T12:00:00Z',
+      if (id == 'FUR1') ...{'is_fur': true, 'fur_variety': 'White'},
     },
 ];
 
@@ -282,59 +310,127 @@ ReportRequest request(String name) => ReportRequest(
 );
 
 void main() {
-  test(
-    'Himalayan detail includes breed age awards and zero-point attendance',
-    () async {
-      final client = fixture(breed: 'Himalayan');
-      addTearDown(client.dispose);
-      final req = ReportRequest(
-        showId: 'show',
-        reportName: 'breed_results_detail_report',
-        finalizeRunId: 'run',
-        scope: 'OPEN',
-        showLetter: 'A',
-        species: 'rabbit',
-        breedName: 'Himalayan',
-        sectionIds: ['section'],
-        showName: 'Himalayan report review',
-        showDate: 'October 24, 2026',
-      );
-      final data = await BreedResultsDetailReportLoader(
-        CloseoutRepository(client),
-      ).load(req);
-      final reportSection = data.sections.single;
-      expect(reportSection.breedAgeHeadcounts, (juniors: 2, seniors: 1));
-      expect(data.breedAwards.map((award) => (award.award, award.animal)), [
-        ('Best of Breed', 'JR1'),
-        ('Best Junior of Breed', 'JR1'),
-        ('Best Senior of Breed', 'SR1'),
+  test('Himalayan detail prints DQs in their classes with eligible counts', () async {
+    final client = fixture(breed: 'Himalayan');
+    addTearDown(client.dispose);
+    final req = ReportRequest(
+      showId: 'show',
+      reportName: 'breed_results_detail_report',
+      finalizeRunId: 'run',
+      scope: 'OPEN',
+      showLetter: 'A',
+      species: 'rabbit',
+      breedName: 'Himalayan',
+      sectionIds: ['section'],
+      showName: 'Himalayan report review',
+      showDate: 'October 24, 2026',
+    );
+    final data = await BreedResultsDetailReportLoader(
+      CloseoutRepository(client),
+    ).load(req);
+    final reportSection = data.sections.single;
+    expect(reportSection.breedAgeHeadcounts, (juniors: 2, seniors: 1));
+    expect(data.breedAwards.map((award) => (award.award, award.animal)), [
+      ('Best of Breed', 'JR1'),
+      ('Best Junior of Breed', 'JR1'),
+      ('Best Senior of Breed', 'SR1'),
+    ]);
+    expect(data.breedAwards.last.pointsEarned, 0);
+    expect(reportSection.zeroPointExhibitors, [
+      'DQ Only Exhibitor',
+      'Fur DQ Exhibitor',
+      'Senior Exhibitor',
+      'Sex DQ Exhibitor',
+      'Sixth Place Exhibitor',
+      'Tattoo Exhibitor',
+      'Variety DQ Exhibitor',
+    ]);
+    final classes = {
+      for (final variety in data.varieties)
+        for (final block in rabbitBreedResultsClassBlocks(variety))
+          block.heading: block.classSection,
+    };
+    expect(reportSection.totalAnimalsShown, 6);
+    expect(
+      classes.map(
+        (heading, c) => MapEntry(heading, [
+          c.animalsJudged,
+          c.exhibitorsJudged,
+          c.placedCount,
+          ...c.disqualifications.map((dq) => (dq.animal, dq.reason)),
+        ]),
+      ),
+      {
+        'Senior Buck': [3, 3, 1, ('DQ2', 'Overweight')],
+        'Senior Doe': [0, 0, 0, ('DQ5', 'Wrong Variety')],
+        'Junior Buck': [
+          3,
+          3,
+          1,
+          ('DQ3', 'Wrong Tattoo'),
+          ('DQ1', 'Wrong Class'),
+        ],
+        'Junior Doe': [0, 0, 0, ('DQ4', 'Wrong Sex')],
+        '': [1, 1, 0, ('FUR1', 'Coat stain')],
+      },
+    );
+    expect(classes['Junior Buck']!.rows.single.animal, 'JR1');
+    final pdf = await BreedResultsDetailReportPdf(
+      assets: FileSystemReportAssetLoader(Directory('assets')),
+    ).buildFile(data, req);
+    expect(pdf.bytes, isNotEmpty);
+    if (Platform.environment['REPORT_ORDER_OUTPUT'] case final String path) {
+      File('$path/himalayan-club.pdf').writeAsBytesSync(pdf.bytes);
+    }
+    if (Process.runSync('which', ['pdftotext']).exitCode == 0) {
+      final folder = await Directory.systemTemp.createTemp('club-report-dqs-');
+      addTearDown(() => folder.delete(recursive: true));
+      final file = await File(
+        '${folder.path}/report.pdf',
+      ).writeAsBytes(pdf.bytes);
+      final extracted = await Process.run('pdftotext', [
+        '-layout',
+        file.path,
+        '-',
       ]);
-      expect(data.breedAwards.last.pointsEarned, 0);
+      expect(extracted.exitCode, 0, reason: extracted.stderr.toString());
+      final text = extracted.stdout.toString();
       expect(
-        reportSection.disqualifications.map((dq) => (dq.animal, dq.reason)),
-        unorderedEquals([('DQ1', 'Wrong Class'), ('DQ2', 'Overweight')]),
+        text,
+        matches(
+          RegExp(
+            r'Senior Buck.*3 animals / 3 exhibitors judged[\s\S]*?DQ2\s+Top Exhibitor\s+Overweight[\s\S]*?Senior Doe',
+          ),
+        ),
       );
-      expect(reportSection.zeroPointExhibitors, [
-        'DQ Only Exhibitor',
-        'Senior Exhibitor',
-        'Sixth Place Exhibitor',
-      ]);
-      final classes = data.varieties
-          .expand(rabbitBreedResultsClassBlocks)
-          .map((block) => block.classSection);
       expect(
-        classes.map((c) => (c.className, c.animalsJudged, c.placedCount)),
-        unorderedEquals([('Senior', 2, 1), ('Junior', 2, 1)]),
+        text,
+        matches(
+          RegExp(
+            r'Junior Buck.*3 animals / 3 exhibitors judged[\s\S]*?DQ1\s+DQ Only Exhibitor\s+Wrong Class[\s\S]*?Junior Doe',
+          ),
+        ),
       );
-      final pdf = await BreedResultsDetailReportPdf(
-        assets: FileSystemReportAssetLoader(Directory('assets')),
-      ).buildFile(data, req);
-      expect(pdf.bytes, isNotEmpty);
-      if (Platform.environment['REPORT_ORDER_OUTPUT'] case final String path) {
-        File('$path/himalayan-club.pdf').writeAsBytesSync(pdf.bytes);
-      }
-    },
-  );
+      expect(
+        text,
+        matches(
+          RegExp(
+            r'Junior Doe.*0 animals / 0 exhibitors judged[\s\S]*?DQ4\s+Sex DQ Exhibitor\s+Wrong Sex',
+          ),
+        ),
+      );
+      expect(
+        text,
+        matches(
+          RegExp(
+            r'White Fur Placements[\s\S]*?FUR1\s+Fur DQ Exhibitor\s+Coat stain',
+          ),
+        ),
+      );
+      expect(text, isNot(contains('Disqualifications (DQ)')));
+      expect(text, isNot(contains('DQ6')));
+    }
+  });
 
   test(
     'cavy detail keeps each variety separate and prints Junior through Senior',

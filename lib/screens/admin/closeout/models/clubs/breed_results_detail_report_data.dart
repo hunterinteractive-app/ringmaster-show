@@ -53,7 +53,6 @@ class BreedResultsDetailSection {
   final List<BreedAward> breedAwards;
   final List<VarietySection> varieties;
   final ({int juniors, int seniors})? breedAgeHeadcounts;
-  final List<BreedDisqualification> disqualifications;
   final List<String> zeroPointExhibitors;
   final bool noResultsFound;
 
@@ -64,29 +63,24 @@ class BreedResultsDetailSection {
     required this.breedAwards,
     required this.varieties,
     this.breedAgeHeadcounts,
-    this.disqualifications = const [],
     this.zeroPointExhibitors = const [],
     this.noResultsFound = false,
   });
 }
 
-class BreedDisqualification {
+class ClassDisqualification {
   final String animal;
   final String exhibitorName;
   final String breedName;
-  final String variety;
-  final String className;
-  final String sex;
   final String reason;
+  final bool isFurOrWool;
 
-  const BreedDisqualification({
+  const ClassDisqualification({
     required this.animal,
     required this.exhibitorName,
     required this.breedName,
-    required this.variety,
-    required this.className,
-    required this.sex,
     required this.reason,
+    this.isFurOrWool = false,
   });
 }
 
@@ -157,6 +151,9 @@ class ClassSection {
   final int animalsJudged;
   final int exhibitorsJudged;
   final List<ClassEntry> rows;
+  final List<ClassDisqualification> disqualifications;
+
+  bool get hasResults => rows.isNotEmpty || disqualifications.isNotEmpty;
 
   const ClassSection({
     required this.className,
@@ -165,6 +162,7 @@ class ClassSection {
     required this.animalsJudged,
     required this.exhibitorsJudged,
     required this.rows,
+    this.disqualifications = const [],
   });
 }
 

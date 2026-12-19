@@ -13,7 +13,7 @@ import '../../models/clubs/breed_results_detail_report_data.dart';
 import '../../utils/breed_results_detail_order.dart';
 
 /// Bump when the Breed Results Detail PDF template changes.
-const String breedResultsDetailReportVersion = '0.6.7';
+const String breedResultsDetailReportVersion = '0.6.8';
 
 class BreedResultsDetailReportPdf {
   final Uint8List? logoBytes;
@@ -86,7 +86,6 @@ class BreedResultsDetailReportPdf {
           section.noResultsFound ||
           (section.breedAwards.isEmpty &&
               section.varieties.isEmpty &&
-              section.disqualifications.isEmpty &&
               section.zeroPointExhibitors.isEmpty);
 
       pdf.addPage(
@@ -101,10 +100,7 @@ class BreedResultsDetailReportPdf {
               scope: data.scope,
               showLetter: section.showLetter,
               judgeName: section.judgeName,
-              totalAnimalsShown:
-                  data.showLetter == 'ALL' || section.noResultsFound
-                  ? section.totalAnimalsShown
-                  : _totalAnimalsShown(section.varieties, data.breedName),
+              totalAnimalsShown: section.totalAnimalsShown,
               showName: showName,
               showDate: showDate,
               arbaSanctionNumber: data.arbaSanction,
@@ -330,7 +326,8 @@ class BreedResultsDetailReportPdf {
         .expand((sexSection) => sexSection.classes)
         .where(
           (classSection) =>
-              !classSection.rows.any((entry) => entry.isFurOrWool),
+              !classSection.rows.any((entry) => entry.isFurOrWool) &&
+              !classSection.disqualifications.any((entry) => entry.isFurOrWool),
         )
         .fold<int>(
           0,
@@ -415,7 +412,13 @@ class BreedResultsDetailReportPdf {
         .toList();
 
     for (final variety in regularVarieties) {
-      widgets.addAll(_buildVarietySection(variety, isRabbit: isRabbit));
+      widgets.addAll(
+        _buildVarietySection(
+          variety,
+          isRabbit: isRabbit,
+          showDqBreed: breedName == 'All Breeds',
+        ),
+      );
     }
 
     if (furWoolVarieties.isNotEmpty) {
@@ -427,43 +430,17 @@ class BreedResultsDetailReportPdf {
               : 'Fur / Wool Placements',
         ),
       );
-      widgets.addAll(_buildFurWoolPlacementSections(furWoolVarieties));
+      widgets.addAll(
+        _buildFurWoolPlacementSections(
+          furWoolVarieties,
+          showDqBreed: !isRabbit || breedName == 'All Breeds',
+        ),
+      );
     }
 
     widgets.add(pw.SizedBox(height: 8));
     widgets.add(_buildPointsSummary(breedName, breedAwards, varieties));
 
-    if (section.disqualifications.isNotEmpty) {
-      widgets.add(pw.SizedBox(height: 8));
-      widgets.add(_sectionTitle('Disqualifications (DQ)'));
-      final showBreed = !isRabbit || breedName == 'All Breeds';
-      widgets.add(
-        _buildReportTable(
-          headers: [
-            'Animal',
-            'Exhibitor',
-            if (showBreed) 'Breed',
-            'Variety',
-            'Class',
-            'Reason',
-          ],
-          rows: [
-            for (final dq in section.disqualifications)
-              [
-                dq.animal,
-                dq.exhibitorName,
-                if (showBreed) dq.breedName,
-                dq.variety,
-                [
-                  dq.className,
-                  dq.sex,
-                ].where((part) => part.isNotEmpty).join(' '),
-                dq.reason,
-              ],
-          ],
-        ),
-      );
-    }
     if (section.zeroPointExhibitors.isNotEmpty) {
       widgets.add(pw.SizedBox(height: 8));
       widgets.add(_sectionTitle('Zero-point exhibitors who showed'));
@@ -635,6 +612,7 @@ class BreedResultsDetailReportPdf {
   List<pw.Widget> _buildVarietySection(
     VarietySection variety, {
     required bool isRabbit,
+    required bool showDqBreed,
   }) {
     final widgets = <pw.Widget>[];
 
@@ -654,6 +632,9 @@ class BreedResultsDetailReportPdf {
         : cavyBreedResultsClassBlocks(variety);
     for (final block in blocks) {
       final classGroup = block.classSection;
+      if (classGroup.disqualifications.isNotEmpty) {
+        widgets.add(pw.NewPage(freeSpace: 90));
+      }
       widgets.add(
         pw.Text(
           '${block.heading} — ${classGroup.animalsJudged} animals / ${classGroup.exhibitorsJudged} exhibitors judged',
@@ -662,15 +643,25 @@ class BreedResultsDetailReportPdf {
       );
       widgets.add(pw.SizedBox(height: 4));
 
-      if (classGroup.rows.isEmpty) {
+      if (classGroup.rows.isEmpty && classGroup.disqualifications.isEmpty) {
         widgets.add(
           pw.Text(
             'No top 5 placements recorded.',
             style: const pw.TextStyle(fontSize: 8),
           ),
         );
-      } else {
+      } else if (classGroup.rows.isNotEmpty) {
         widgets.add(_buildPlacementTable(classGroup.rows));
+      }
+      if (classGroup.disqualifications.isNotEmpty) {
+        widgets.add(pw.SizedBox(height: 4));
+        widgets.add(
+          _buildDisqualificationTable(
+            classGroup.disqualifications,
+            classLabel: '${variety.varietyName} ${block.heading}'.trim(),
+            showBreed: showDqBreed,
+          ),
+        );
       }
 
       widgets.add(pw.SizedBox(height: 8));
@@ -704,9 +695,12 @@ class BreedResultsDetailReportPdf {
                     animalsJudged: classGroup.animalsJudged,
                     exhibitorsJudged: classGroup.exhibitorsJudged,
                     rows: rows,
+                    disqualifications: classGroup.disqualifications
+                        .where((dq) => !dq.isFurOrWool)
+                        .toList(),
                   );
                 })
-                .where((classGroup) => classGroup.rows.isNotEmpty)
+                .where((classGroup) => classGroup.hasResults)
                 .toList(growable: false);
 
             return SexSection(
@@ -743,9 +737,12 @@ class BreedResultsDetailReportPdf {
                     animalsJudged: classGroup.animalsJudged,
                     exhibitorsJudged: classGroup.exhibitorsJudged,
                     rows: rows,
+                    disqualifications: classGroup.disqualifications
+                        .where((dq) => dq.isFurOrWool)
+                        .toList(),
                   );
                 })
-                .where((classGroup) => classGroup.rows.isNotEmpty)
+                .where((classGroup) => classGroup.hasResults)
                 .toList(growable: false);
 
             return SexSection(
@@ -762,7 +759,7 @@ class BreedResultsDetailReportPdf {
     if (variety.awards.isNotEmpty) return true;
     for (final sexSection in variety.sexSections) {
       for (final classGroup in sexSection.classes) {
-        if (classGroup.rows.isNotEmpty) return true;
+        if (classGroup.hasResults) return true;
       }
     }
     return false;
@@ -781,12 +778,14 @@ class BreedResultsDetailReportPdf {
   }
 
   List<pw.Widget> _buildFurWoolPlacementSections(
-    List<VarietySection> varieties,
-  ) {
+    List<VarietySection> varieties, {
+    required bool showDqBreed,
+  }) {
     final widgets = <pw.Widget>[];
     final categoryOrder = <String>['White', 'Colored', 'Uncategorized'];
     final awardsByCategory = <String, List<BreedAward>>{};
     final rowsByCategory = <String, List<ClassEntry>>{};
+    final disqualificationsByCategory = <String, List<ClassDisqualification>>{};
     final animalsJudgedByCategory = <String, int>{};
     final exhibitorsJudgedByCategory = <String, int>{};
 
@@ -823,10 +822,22 @@ class BreedResultsDetailReportPdf {
 
       for (final sexSection in variety.sexSections) {
         for (final classGroup in sexSection.classes) {
-          final classCategories = classGroup.rows
-              .map((row) => categoryForRow(row, classGroup, variety))
-              .where((category) => category.isNotEmpty)
-              .toSet();
+          final classCategories = {
+            for (final row in classGroup.rows)
+              categoryForRow(row, classGroup, variety),
+          };
+          if (classGroup.disqualifications.isNotEmpty) {
+            final label = _categoryLabelFromValues([
+              classGroup.className,
+              variety.varietyName,
+            ]);
+            final category = label.isEmpty ? 'Uncategorized' : label;
+            classCategories.add(category);
+            disqualificationsByCategory
+                .putIfAbsent(category, () => [])
+                .addAll(classGroup.disqualifications);
+            if (!categoryOrder.contains(category)) categoryOrder.add(category);
+          }
 
           for (final category in classCategories) {
             final currentAnimals = animalsJudgedByCategory[category];
@@ -862,8 +873,11 @@ class BreedResultsDetailReportPdf {
           return a.exhibitorName.compareTo(b.exhibitorName);
         });
 
-      if (awards.isEmpty && rows.isEmpty) continue;
+      final disqualifications =
+          disqualificationsByCategory[category] ?? const [];
+      if (awards.isEmpty && rows.isEmpty && disqualifications.isEmpty) continue;
 
+      if (disqualifications.isNotEmpty) widgets.add(pw.NewPage(freeSpace: 110));
       widgets.add(_varietyHeader(category));
 
       // Display the full judged class size supplied by the loader, not merely
@@ -891,15 +905,25 @@ class BreedResultsDetailReportPdf {
         widgets.add(pw.SizedBox(height: 8));
       }
 
-      if (rows.isEmpty) {
+      if (rows.isEmpty && disqualifications.isEmpty) {
         widgets.add(
           pw.Text(
             'No top 5 wool placements recorded.',
             style: const pw.TextStyle(fontSize: 8),
           ),
         );
-      } else {
+      } else if (rows.isNotEmpty) {
         widgets.add(_buildFurWoolPlacementTable(rows));
+      }
+      if (disqualifications.isNotEmpty) {
+        widgets.add(pw.SizedBox(height: 4));
+        widgets.add(
+          _buildDisqualificationTable(
+            disqualifications,
+            classLabel: '$category Fur / Wool',
+            showBreed: showDqBreed,
+          ),
+        );
       }
 
       widgets.add(pw.SizedBox(height: 10));
@@ -937,6 +961,23 @@ class BreedResultsDetailReportPdf {
       },
     );
   }
+
+  pw.Widget _buildDisqualificationTable(
+    List<ClassDisqualification> entries, {
+    required String classLabel,
+    required bool showBreed,
+  }) => _buildReportTable(
+    headers: [
+      'Animal',
+      'Exhibitor',
+      if (showBreed) 'Breed',
+      'DQ Reason ($classLabel)',
+    ],
+    rows: [
+      for (final dq in entries)
+        [dq.animal, dq.exhibitorName, if (showBreed) dq.breedName, dq.reason],
+    ],
+  );
 
   String _categoryLabelFromValues(List<String> values) {
     for (final value in values) {

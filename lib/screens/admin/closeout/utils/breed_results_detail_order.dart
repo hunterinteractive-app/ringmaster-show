@@ -225,7 +225,7 @@ List<RabbitBreedResultsClassBlock> rabbitBreedResultsClassBlocks(
   final blocks = <({String sexLabel, ClassSection classSection})>[];
   for (final sexSection in variety.sexSections) {
     for (final classSection in sexSection.classes) {
-      if (classSection.rows.isEmpty) continue;
+      if (!classSection.hasResults) continue;
       blocks.add((sexLabel: sexSection.sexLabel, classSection: classSection));
     }
   }
