@@ -3,7 +3,8 @@ create extension if not exists pgtap with schema extensions;
 set local search_path=public,extensions;
 select no_plan();
 create temporary table recognition_fixture(key text primary key,id uuid default gen_random_uuid());
-insert into recognition_fixture(key) values ('show'),('nov'),('dec'),('early'),('late'),('retired'),('cavy');
+insert into recognition_fixture(key) values ('show'),('nov'),('dec'),('early'),('late'),('retired'),('cavy'),
+ ('early-parent'),('late-parent'),('cod-variety'),('ordinary');
 insert into public.catalog_recognition_history(species,breed_name,variety_name,status,effective_date,source_note) values
  ('rabbit','Recognition Fixture','Blue (COD)','cod','2026-01-01','test'),
  ('rabbit','Recognition Fixture','Blue (COD)','recognized','2026-12-01','test'),
@@ -30,6 +31,17 @@ insert into public.show_sections(id,show_id,kind,letter,judging_date) select id,
 insert into public.entries(id,show_id,section_id,species,breed,variety,sex,class_name,placement,result_status,judged_by_show_judge_id)
  select id,(select id from recognition_fixture where key='show'),(select id from recognition_fixture where key=case when f.key='early' then 'nov' else 'dec' end),
  'rabbit','Recognition Fixture','Blue (COD)','Doe','Senior','1','Shown',gen_random_uuid() from recognition_fixture f where key in ('early','late');
+insert into public.entries(id,show_id,section_id,species,breed,variety,sex,class_name)
+select entry.id, sh.id, sec.id, 'rabbit', fixture.breed, fixture.variety, 'Doe', 'Senior'
+from (values
+  ('early-parent','nov','Parent (COD)','Solid'),
+  ('late-parent','dec','Parent (COD)','Solid'),
+  ('cod-variety','dec','Parent (COD)','Broken (COD)'),
+  ('ordinary','dec','Recognition Fixture','Black')
+) fixture(entry_key, section_key, breed, variety)
+join recognition_fixture entry on entry.key = fixture.entry_key
+join recognition_fixture sec on sec.key = fixture.section_key
+join recognition_fixture sh on sh.key = 'show';
 set constraints all immediate;
 select is(public.entry_recognition_status((select id from recognition_fixture where key='early')),'cod','November section stays COD');
 select is(public.entry_recognition_status((select id from recognition_fixture where key='late')),'recognized','December section uses recognition not show start');
@@ -59,6 +71,19 @@ grant select on recognition_fixture to authenticated;
 select set_config('request.jwt.claims',jsonb_build_object('role','authenticated','sub',(select owner_user_id from public.shows where id=(select id from recognition_fixture where key='show')))::text,true);
 set local role authenticated;
 select is((select r->>'recognition_status' from public.report_results_entry_rows_dated_page((select id from recognition_fixture where key='show'),p_entry_ids=>array[(select id from recognition_fixture where key='late')]) r),'recognized','authorized show owner can read dated status through RLS');
+select results_eq(
+  $$select f.key, label->>'breed_recognition_status', label->>'recognition_status', e.breed, e.variety
+    from public.entries e join recognition_fixture f on f.id = e.id
+    cross join lateral public.entry_label_recognition_context(e) as recognition(label)
+    order by f.key$$,
+  $$values ('cod-variety'::text, 'recognized'::text, 'cod'::text, 'Parent (COD)'::text, 'Broken (COD)'::text),
+           ('early', null, 'cod', 'Recognition Fixture', 'Blue (COD)'),
+           ('early-parent', 'cod', 'cod', 'Parent (COD)', 'Solid'),
+           ('late', null, 'recognized', 'Recognition Fixture', 'Blue (COD)'),
+           ('late-parent', 'recognized', 'recognized', 'Parent (COD)', 'Solid'),
+           ('ordinary', null, null, 'Recognition Fixture', 'Black')$$,
+  'entry labels use the judging date and resolve breed and variety separately'
+);
 reset role;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"9f000000-0000-0000-0000-000000000001"}',true);
 set local role authenticated;

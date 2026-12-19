@@ -57,7 +57,7 @@ void main() {
         final rows = <Map<String, dynamic>>[
           for (final (i, species, breed) in [
             (1, 'cavy', 'Teddy'),
-            (2, 'rabbit', 'Rex'),
+            (2, 'rabbit', 'Velveteen Lop (COD)'),
             (3, 'cavy', 'Texel'),
             (4, 'cavy', 'American'),
             (5, 'rabbit', 'American'),
@@ -76,7 +76,14 @@ void main() {
                 'section_sort_order': section == 'A' ? 0 : 1,
                 'species': species,
                 'breed': breed,
-                'variety': 'Black',
+                'variety': i == 2
+                    ? (section == 'A' ? 'Solid (COD)' : 'Broken (COD)')
+                    : 'Black',
+                if (i == 2)
+                  'entry_label_recognition_context': {
+                    'breed_recognition_status': 'recognized',
+                    'recognition_status': section == 'A' ? 'recognized' : 'cod',
+                  },
                 'class_name': 'Senior',
                 'sex': 'Buck',
                 'tattoo': 'T$i',

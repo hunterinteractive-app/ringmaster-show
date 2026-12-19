@@ -103,15 +103,22 @@ String recognitionDisplayName(String name, RecognitionStatus status) {
   return status == RecognitionStatus.cod ? '$plain (COD)' : plain;
 }
 
+Map<String, dynamic>? _entryLabelRecognition(Map<String, dynamic>? entry) {
+  final context = entry?['entry_label_recognition_context'];
+  return context is Map<String, dynamic> ? context : entry;
+}
+
 String resultsRecognitionDisplayName(String name, Map<String, dynamic> entry) {
-  return entry['recognition_status'] == RecognitionStatus.recognized.name
+  final status = _entryLabelRecognition(entry)?['recognition_status'];
+  return status == RecognitionStatus.recognized.name
       ? recognitionDisplayName(name, RecognitionStatus.recognized)
       : name;
 }
 
 String resultsBreedDisplayName(String name, Map<String, dynamic>? entry) {
+  final context = _entryLabelRecognition(entry);
   final status =
-      entry?['breed_recognition_status'] ?? entry?['recognition_status'];
+      context?['breed_recognition_status'] ?? context?['recognition_status'];
   return status == RecognitionStatus.recognized.name
       ? recognitionDisplayName(name, RecognitionStatus.recognized)
       : name;

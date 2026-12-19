@@ -10,6 +10,8 @@ import 'package:flutter/services.dart';
 import 'package:ringmaster_show/widgets/ringmaster_page_shell.dart';
 import 'package:ringmaster_show/services/ringmaster_backend.dart';
 import 'package:ringmaster_show/services/show_lock_service.dart';
+import 'package:ringmaster_show/services/catalog/recognition_catalog_labels.dart';
+import 'package:ringmaster_show/services/catalog/recognition_timeline.dart';
 import 'package:ringmaster_show/services/app_session.dart';
 import 'package:ringmaster_show/policies/manual_exhibitor_information_policy.dart';
 import 'package:ringmaster_show/screens/admin/entry_management_search.dart';
@@ -180,6 +182,7 @@ class _AdminEntryManagementScreenState
   bool _loading = true;
   bool _canRefund = false;
   DateTime? _penTattooCutoff;
+  DateTime? _showStartDate;
   bool _showLocked = false;
   bool get _penTattooDeadlinePassed =>
       _penTattooCutoff != null && !DateTime.now().isBefore(_penTattooCutoff!);
@@ -341,10 +344,11 @@ class _AdminEntryManagementScreenState
     final show = await supabase
         .from('shows')
         .select(
-          'coop_numbering_mode,entry_close_at,entry_change_cutoffs,is_locked',
+          'coop_numbering_mode,entry_close_at,entry_change_cutoffs,is_locked,start_date',
         )
         .eq('id', widget.showId)
         .single();
+    _showStartDate = DateTime.tryParse((show['start_date'] ?? '').toString());
     final cutoffs = show['entry_change_cutoffs'] as Map?;
     _penTattooCutoff = DateTime.tryParse(
       (cutoffs?['tattoo'] ?? show['entry_close_at'] ?? '').toString(),
@@ -706,7 +710,15 @@ class _AdminEntryManagementScreenState
     // account, and RLS correctly prevents show staff from editing those rows.
     // Updating the entries row keeps the current show entry correct without
     // changing the exhibitor's saved animal profile.
-    final saved = await showAdminEntryEditSheet(context, entry: entry);
+    final section = entry['show_sections'] as Map?;
+    final judgingDate = DateTime.tryParse(
+      (section?['judging_date'] ?? '').toString(),
+    );
+    final saved = await showAdminEntryEditSheet(
+      context,
+      entry: entry,
+      judgingDate: judgingDate ?? _showStartDate,
+    );
 
     if (saved == true) {
       await _loadEntries();
@@ -1126,8 +1138,14 @@ class _AdminEntryManagementScreenState
                               final animalName = (e['animal_name'] ?? '')
                                   .toString()
                                   .trim();
-                              final breed = (e['breed'] ?? '').toString();
-                              final variety = (e['variety'] ?? '').toString();
+                              final breed = resultsBreedDisplayName(
+                                (e['breed'] ?? '').toString(),
+                                e,
+                              );
+                              final variety = resultsRecognitionDisplayName(
+                                (e['variety'] ?? '').toString(),
+                                e,
+                              );
                               final furVariety = (e['fur_variety'] ?? '')
                                   .toString();
                               final className = displayClassNameForSpecies(
@@ -1272,6 +1290,7 @@ class _AdminEntryManagementScreenState
 Future<bool?> showAdminEntryEditSheet(
   BuildContext context, {
   required Map<String, dynamic> entry,
+  DateTime? judgingDate,
   Future<void> Function({
     required Map<String, dynamic> originalEntry,
     required Map<String, dynamic> updatedEntry,
@@ -1285,7 +1304,11 @@ Future<bool?> showAdminEntryEditSheet(
     backgroundColor: Colors.transparent,
     builder: (_) => _themedBottomSheetShell(
       context,
-      child: _EditEntrySheet(entry: entry, onSavedAudit: onSavedAudit),
+      child: _EditEntrySheet(
+        entry: entry,
+        judgingDate: judgingDate,
+        onSavedAudit: onSavedAudit,
+      ),
     ),
   );
 }
@@ -1356,13 +1379,18 @@ const _entrySheetFocusedInputLabelStyle = TextStyle(
 
 class _EditEntrySheet extends StatefulWidget {
   final Map<String, dynamic> entry;
+  final DateTime? judgingDate;
   final Future<void> Function({
     required Map<String, dynamic> originalEntry,
     required Map<String, dynamic> updatedEntry,
   })?
   onSavedAudit;
 
-  const _EditEntrySheet({required this.entry, this.onSavedAudit});
+  const _EditEntrySheet({
+    required this.entry,
+    this.judgingDate,
+    this.onSavedAudit,
+  });
 
   @override
   State<_EditEntrySheet> createState() => _EditEntrySheetState();
@@ -1392,6 +1420,7 @@ class _EditEntrySheetState extends State<_EditEntrySheet> {
 
   List<Map<String, dynamic>> _breedOptions = [];
   List<Map<String, dynamic>> _varietyOptions = [];
+  RecognitionCatalogLabels? _recognitionLabels;
   bool _loadingBreeds = false;
   bool _loadingVarieties = false;
   bool _isLopBreedName(String breedName) {
@@ -1422,6 +1451,25 @@ class _EditEntrySheetState extends State<_EditEntrySheet> {
     if (_classValue == null || _classOptions.contains(_classValue)) return;
     _classValue = null;
     _className.clear();
+  }
+
+  Future<void> _loadRecognitionLabels() async {
+    final judgingDate =
+        widget.judgingDate ??
+        DateTime.tryParse(
+          (widget.entry['recognition_judging_date'] ?? '').toString(),
+        );
+    if (judgingDate == null) return;
+
+    try {
+      final labels = await RecognitionCatalogLabels.load(
+        supabase,
+        date: judgingDate,
+      );
+      if (mounted) setState(() => _recognitionLabels = labels);
+    } catch (_) {
+      // The original entry still has its server-resolved recognition context.
+    }
   }
 
   Future<void> _loadBreedsForSpecies({String? initialBreedName}) async {
@@ -1773,6 +1821,7 @@ class _EditEntrySheetState extends State<_EditEntrySheet> {
         : null;
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      unawaited(_loadRecognitionLabels());
       await _loadBreedsForSpecies(initialBreedName: _breed.text);
     });
   }
@@ -2085,17 +2134,22 @@ class _EditEntrySheetState extends State<_EditEntrySheet> {
                     labelText: 'Breed',
                     border: OutlineInputBorder(),
                   ),
-                  items: _breedOptions
-                      .map(
-                        (b) => DropdownMenuItem<String>(
-                          value: (b['id'] ?? '').toString(),
-                          child: Text(
-                            (b['name'] ?? '').toString(),
-                            style: _entrySheetDropdownTextStyle,
-                          ),
-                        ),
-                      )
-                      .toList(),
+                  items: _breedOptions.map((b) {
+                    final name = (b['name'] ?? '').toString();
+                    return DropdownMenuItem<String>(
+                      value: (b['id'] ?? '').toString(),
+                      child: Text(
+                        _recognitionLabels?.label(_species, name) ??
+                            resultsBreedDisplayName(
+                              name,
+                              name == widget.entry['breed']
+                                  ? widget.entry
+                                  : null,
+                            ),
+                        style: _entrySheetDropdownTextStyle,
+                      ),
+                    );
+                  }).toList(),
                   onChanged: _saving
                       ? null
                       : (value) async {
@@ -2133,17 +2187,29 @@ class _EditEntrySheetState extends State<_EditEntrySheet> {
                     labelText: 'Variety',
                     border: OutlineInputBorder(),
                   ),
-                  items: _varietyOptions
-                      .map(
-                        (v) => DropdownMenuItem<String>(
-                          value: (v['name'] ?? '').toString(),
-                          child: Text(
-                            (v['name'] ?? '').toString(),
-                            style: _entrySheetDropdownTextStyle,
-                          ),
-                        ),
-                      )
-                      .toList(),
+                  items: _varietyOptions.map((v) {
+                    final name = (v['name'] ?? '').toString();
+                    final isEntryVariety =
+                        name == widget.entry['variety'] &&
+                        _breed.text == widget.entry['breed'];
+                    return DropdownMenuItem<String>(
+                      value: name,
+                      child: Text(
+                        _recognitionLabels?.label(
+                              _species,
+                              _breed.text,
+                              name,
+                            ) ??
+                            (isEntryVariety
+                                ? resultsRecognitionDisplayName(
+                                    name,
+                                    widget.entry,
+                                  )
+                                : name),
+                        style: _entrySheetDropdownTextStyle,
+                      ),
+                    );
+                  }).toList(),
                   onChanged: (_saving || _breedId == null)
                       ? null
                       : (value) {

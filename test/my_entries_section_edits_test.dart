@@ -26,8 +26,12 @@ void main() {
             'animal_id': 'animal',
             'species': 'rabbit',
             'tattoo': 'FUR1',
-            'breed': 'Havana',
-            'variety': 'Black',
+            'breed': 'Velveteen Lop (COD)',
+            'variety': section == 'a' ? 'Solid (COD)' : 'Broken (COD)',
+            'entry_label_recognition_context': {
+              'breed_recognition_status': 'recognized',
+              'recognition_status': section == 'a' ? 'recognized' : 'cod',
+            },
             'sex': 'Buck',
             'class_name': section == 'a' ? 'Senior' : 'Junior',
             'status': 'submitted',
@@ -66,8 +70,8 @@ void main() {
                 'id': 'animal',
                 'species': 'rabbit',
                 'tattoo': 'FUR1',
-                'breed': 'Havana',
-                'variety': 'Black',
+                'breed': 'Velveteen Lop (COD)',
+                'variety': 'Solid (COD)',
                 'sex': 'Buck',
               },
             ];
@@ -76,7 +80,7 @@ void main() {
             data = [
               {
                 'id': 'breed',
-                'name': 'Havana',
+                'name': 'Velveteen Lop (COD)',
                 'species': 'rabbit',
                 'class_system': 'four',
               },
@@ -213,6 +217,9 @@ void main() {
           .toList();
       expect(sectionLabels[0], contains('Section: Open A'));
       expect(sectionLabels[1], contains('Section: Open B'));
+      expect(find.textContaining('Velveteen Lop (COD)'), findsNothing);
+      expect(sectionLabels[0], contains('Class entry • Solid •'));
+      expect(sectionLabels[1], contains('Class entry • Broken (COD) •'));
       await tester.ensureVisible(edit);
       await render();
       await tester.tap(edit);

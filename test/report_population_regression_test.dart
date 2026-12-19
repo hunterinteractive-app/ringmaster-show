@@ -382,9 +382,43 @@ void main() {
           report.entries.any((entry) => entry.earnedLeg),
           status == 'recognized',
         );
+        expect(report.entries.map((entry) => entry.variety).toSet(), {
+          status == 'recognized' ? 'Black' : 'Black (COD)',
+        });
       },
     );
   }
+  test(
+    'exhibitor report prints Velveteen Lop with either Solid or Broken COD',
+    () async {
+      final fixture = _Fixture([
+        for (final (tattoo, variety, status) in [
+          ('solid', 'Solid (COD)', 'recognized'),
+          ('broken', 'Broken (COD)', 'cod'),
+        ])
+          _row(
+            tattoo,
+            values: {
+              'breed_name': 'Velveteen Lop (COD)',
+              'variety_name': variety,
+              'breed_recognition_status': 'recognized',
+              'recognition_status': status,
+            },
+          ),
+      ]);
+      addTearDown(fixture.client.dispose);
+
+      final report = await ExhibitorReportLoader(fixture.repo).load(_request);
+
+      expect(report.entries.map((entry) => entry.breed).toSet(), {
+        'Velveteen Lop',
+      });
+      expect(
+        {for (final entry in report.entries) entry.tattoo: entry.variety},
+        {'solid': 'Solid', 'broken': 'Broken (COD)'},
+      );
+    },
+  );
   test('all-breed RIS scope uses recognition on the judging date', () {
     final catalog = [
       {

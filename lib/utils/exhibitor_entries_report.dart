@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../services/catalog/recognition_timeline.dart';
 import '../screens/admin/closeout/utils/report_entry_order.dart';
 import 'species_sex.dart';
 
@@ -224,7 +225,8 @@ String buildExhibitorEntriesReport({
       final furVariety = (e['fur_variety'] as String?)?.trim();
       final variety = isFur && furVariety?.isNotEmpty == true
           ? furVariety
-          : e['variety'];
+          : resultsRecognitionDisplayName((e['variety'] ?? '').toString(), e);
+      final breed = resultsBreedDisplayName((e['breed'] ?? '').toString(), e);
       var sex = displaySexForSpecies(
         species: species,
         sex: e['sex'],
@@ -252,7 +254,7 @@ String buildExhibitorEntriesReport({
           <td>${esc(sectionLabel(e['section_id'] as String?))}</td>
           <td>${esc(e['animal_name'])}</td>
           <td>${esc(e['tattoo'])}</td>
-          <td>${esc(e['breed'])}</td>
+          <td>${esc(breed)}</td>
           <td>${esc(variety)}</td>
           <td>${esc(isFur ? 'Fur / Wool' : displayClassNameForSpecies(species: species, className: className))}</td>
           <td>${esc(sex)}</td>

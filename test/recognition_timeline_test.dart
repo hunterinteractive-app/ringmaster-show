@@ -55,6 +55,33 @@ void main() {
     );
   });
   test(
+    'entry rows display all five December recognitions using dated status',
+    () {
+      for (final (breed, variety) in [
+        ('French Lop', 'Otter Group'),
+        ('Mini Rex', 'Brindle'),
+        ('Netherland Dwarf', 'Frosty'),
+        ('Satin', 'Silver Marten Group'),
+        ('Velveteen Lop', 'Solid'),
+      ]) {
+        final storedBreed = breed == 'Velveteen Lop' ? '$breed (COD)' : breed;
+        final storedVariety = '$variety (COD)';
+        final entry = {
+          'breed': storedBreed,
+          'variety': storedVariety,
+          'entry_label_recognition_context': {
+            'breed_recognition_status': 'recognized',
+            'recognition_status': 'recognized',
+          },
+        };
+        expect(resultsBreedDisplayName(storedBreed, entry), breed);
+        expect(resultsRecognitionDisplayName(storedVariety, entry), variety);
+        expect(entry['breed'], storedBreed);
+        expect(entry['variety'], storedVariety);
+      }
+    },
+  );
+  test(
     'canonical identity survives COD suffix and capitalization differences',
     () {
       expect(

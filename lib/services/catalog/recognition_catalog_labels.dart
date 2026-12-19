@@ -9,7 +9,10 @@ class RecognitionCatalogLabels {
   final List<Map<String, dynamic>> rows;
   final DateTime date;
 
-  static Future<RecognitionCatalogLabels> load(SupabaseClient client) async {
+  static Future<RecognitionCatalogLabels> load(
+    SupabaseClient client, {
+    DateTime? date,
+  }) async {
     final rows = <Map<String, dynamic>>[];
     while (true) {
       final page = await client
@@ -20,7 +23,7 @@ class RecognitionCatalogLabels {
       if (page.isEmpty) break;
       rows.addAll(page);
     }
-    return RecognitionCatalogLabels(rows);
+    return RecognitionCatalogLabels(rows, date: date);
   }
 
   String label(String species, String breed, [String variety = '']) {

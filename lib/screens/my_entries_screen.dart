@@ -9,6 +9,7 @@ import '../widgets/entry_section_selection_dialog.dart';
 import 'package:flutter/material.dart';
 import 'dart:html' as html;
 import 'package:ringmaster_show/services/ringmaster_backend.dart';
+import 'package:ringmaster_show/services/catalog/recognition_timeline.dart';
 import 'package:ringmaster_show/widgets/ringmaster_page_shell.dart';
 
 import 'admin/closeout/data/report_catalog_order.dart';
@@ -226,6 +227,7 @@ class _MyEntriesScreenState extends State<MyEntriesScreen> {
           'id,show_id,exhibitor_id,animal_id,'
           '${updated ? 'animal_name,' : ''}species,tattoo,meat_pen_id,meat_pen_tattoos,breed,variety,sex,'
           'class_name,status,is_fur,fur_variety,section_id,created_at,exhibitor_user_id,'
+          'entry_label_recognition_context,'
           'animal:animals!entries_animal_id_fkey(sex)';
 
       final rowsById = <String, Map<String, dynamic>>{};
@@ -1594,13 +1596,17 @@ class _ShowExpansionCard extends StatelessWidget {
     List<Map<String, dynamic>> entries,
   ) {
     final animal = entries.first;
+    final breed = resultsBreedDisplayName(
+      (animal['breed'] ?? '').toString(),
+      animal,
+    );
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '${animal['tattoo'] ?? 'Animal'} • ${animal['breed'] ?? ''}',
+            '${animal['tattoo'] ?? 'Animal'} • $breed',
             key: ValueKey('animal-group-${entryAnimalKey(animal)}'),
             style: Theme.of(context).textTheme.titleSmall,
           ),
@@ -1617,7 +1623,10 @@ class _ShowExpansionCard extends StatelessWidget {
     final heading = hasMeatPenId(first)
         ? 'Pen ID: ${first['meat_pen_id']}'
         : animalLabel;
-    final breed = (first['breed'] ?? '').toString().trim();
+    final breed = resultsBreedDisplayName(
+      (first['breed'] ?? '').toString().trim(),
+      first,
+    );
 
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpacing.sm),
@@ -1700,6 +1709,10 @@ class _ShowExpansionCard extends StatelessWidget {
     final canRestore = !readOnly && scratched && !deadlinePassed;
     final animal = _entryAnimalLabel(entry);
     final fur = entry['is_fur'] == true;
+    final variety = resultsRecognitionDisplayName(
+      (entry['variety'] ?? '').toString(),
+      entry,
+    );
     final species = entry['species'];
     final className = entry['class_name'];
 
@@ -1744,7 +1757,7 @@ class _ShowExpansionCard extends StatelessWidget {
               meatPenTattooSummary(entry)
             else if (updated && animal != animalLabel)
               animal,
-            '${fur ? 'Fur/Wool' : 'Class entry'} • ${entry['variety'] ?? ''} • '
+            '${fur ? 'Fur/Wool' : 'Class entry'} • $variety • '
                 '${displayClassNameForSpecies(species: species, className: className)} • '
                 '${displaySexForSpecies(species: species, sex: entry['sex'], className: className)}',
             'Status: $status',

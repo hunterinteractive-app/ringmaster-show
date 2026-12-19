@@ -1,4 +1,5 @@
 import 'package:ringmaster_show/services/results/class_population.dart';
+import 'package:ringmaster_show/services/catalog/recognition_timeline.dart';
 // lib/screens/admin/closeout/data/loaders/exhibitor_report_loader.dart
 
 import '../../utils/report_entry_order.dart';
@@ -196,8 +197,8 @@ class ExhibitorReportLoader {
         showSection: showLabel,
         showSectionSort: showSort,
         tattoo: _str(row['tattoo']),
-        breed: _str(row['breed_name']),
-        variety: _str(row['variety_name']),
+        breed: resultsBreedDisplayName(_str(row['breed_name']), row),
+        variety: resultsRecognitionDisplayName(_str(row['variety_name']), row),
         className: _str(row['class_name']),
         sex: _str(row['sex']),
         placing: _displayResultOrPlacement(row),

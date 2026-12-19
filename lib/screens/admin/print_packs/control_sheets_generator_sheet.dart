@@ -9,6 +9,7 @@ import 'package:ringmaster_show/utils/species_sex.dart';
 import 'package:ringmaster_show/services/ringmaster_backend.dart';
 import 'package:ringmaster_show/services/app_session.dart';
 import 'package:ringmaster_show/services/role_service.dart';
+import 'package:ringmaster_show/services/catalog/recognition_timeline.dart';
 import 'package:ringmaster_show/services/results/control_sheet_scan.dart';
 
 import 'package:pdf/pdf.dart';
@@ -526,7 +527,8 @@ class _ControlSheetsGeneratorSheetState
       supabase,
       table: 'entries',
       columns:
-          'id,is_fur,fur_variety,variety,animal_id,judged_by_show_judge_id',
+          'id,is_fur,fur_variety,variety,animal_id,judged_by_show_judge_id,'
+          'entry_label_recognition_context',
       ids: rpcEntryIds,
     );
 
@@ -548,6 +550,8 @@ class _ControlSheetsGeneratorSheetState
       row['is_wool'] = false;
       row['animal_id'] = flags['animal_id'];
       row['judged_by_show_judge_id'] = flags['judged_by_show_judge_id'];
+      row['entry_label_recognition_context'] =
+          flags['entry_label_recognition_context'];
     }
 
     for (final sectionId in sortedIdsToFetch) {
@@ -825,9 +829,12 @@ class _ControlSheetsGeneratorSheetState
     return letter.isEmpty ? kindLabel : '$kindLabel $letter';
   }
 
-  String _colorLabel(Map<String, dynamic> row) {
+  String _colorLabel(Map<String, dynamic> row, {bool forDisplay = false}) {
     final groupName = _safe(row, 'group_name');
-    final variety = _safe(row, 'variety');
+    final rawVariety = _safe(row, 'variety');
+    final variety = forDisplay
+        ? resultsRecognitionDisplayName(rawVariety, row)
+        : rawVariety;
 
     if (groupName.isNotEmpty && variety.isNotEmpty) {
       return '$groupName / $variety';
@@ -1066,10 +1073,14 @@ class _ControlSheetsGeneratorSheetState
           'sectionLetter': _safe(first, 'section_letter').toUpperCase(),
           'sectionSortOrder': _toInt(first['section_sort_order']),
           'breed': _safe(first, 'breed'),
+          'displayBreed': resultsBreedDisplayName(_safe(first, 'breed'), first),
           'species': _safe(first, 'species'),
           'color': isFurOrWool
               ? controlSheetFurColor(first)
               : _colorLabel(first),
+          'displayColor': isFurOrWool
+              ? controlSheetFurColor(first)
+              : _colorLabel(first, forDisplay: true),
           'class': isFurOrWool
               ? _furWoolLabel(first)
               : _ageOnly(_safe(first, 'class_name')),
@@ -1799,8 +1810,8 @@ class _ControlSheetsGeneratorSheetState
 
           List<pw.Widget> classHeading({String? classPageLabel}) => [
             compactClassHeaderBlock(
-              breed: breed,
-              color: (p['color'] ?? '').toString(),
+              breed: _safe(p, 'displayBreed'),
+              color: _safe(p, 'displayColor'),
               cls: (p['class'] ?? '').toString(),
               sex: (p['sex'] ?? '').toString(),
               breedCount: breedStats[breed]?['entries'] ?? 0,
@@ -2049,8 +2060,8 @@ class _ControlSheetsGeneratorSheetState
                   top + bubbleControlSheetBlockHeaderHeight + rowHeight ~/ 2,
               awards: (group['specials'] as List<String>).toSet(),
             ),
-            breed: _safe(group, 'breed'),
-            variety: _safe(group, 'color').replaceAll(' / ', '/'),
+            breed: _safe(group, 'displayBreed'),
+            variety: _safe(group, 'displayColor').replaceAll(' / ', '/'),
             className: _safe(group, 'class'),
             sex: _safe(group, 'sex'),
             judge: _safe(group, 'judgeName'),
