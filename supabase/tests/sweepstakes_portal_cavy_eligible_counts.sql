@@ -1,7 +1,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(7);
+select plan(8);
 
 create temporary table portal_fixture (name text primary key, id uuid default gen_random_uuid());
 insert into portal_fixture (name) values
@@ -50,8 +50,18 @@ from (values
   ('open_b', 'Cavy', 'PORTAL-COUNT-CAVY-B', 'NATIONAL CLUB'),
   ('youth_a', 'Cavy', 'PORTAL-COUNT-CAVY-Y', 'NATIONAL CLUB'),
   ('open_a', 'Dutch', 'PORTAL-COUNT-DUTCH', 'NATIONAL CLUB'),
-  ('open_a', 'All Breeds', 'PORTAL-COUNT-STATE', 'STATE CLUB')
+  ('open_a', 'All Breeds', 'PORTAL-COUNT-STATE', 'STATE CLUB'),
+  ('open_a', 'Cavy', 'PORTAL-COUNT-SHARED', 'NATIONAL CLUB'),
+  ('open_b', 'Cavy', 'PORTAL-COUNT-SHARED', 'NATIONAL CLUB'),
+  ('open_a', 'Dutch', 'PORTAL-COUNT-SHARED', 'NATIONAL CLUB')
 ) as fixture(section, breed, sanction, sanctioning_body);
+
+insert into public.show_report_artifacts (show_id, report_name, artifact_status, section_ids, metadata) values
+  (pg_temp.fixture_id('show'), 'sweepstakes_report', 'generated', array[pg_temp.fixture_id('open_a')],
+   '{"breed_name":"Cavy","club_name":"Portal Eligible Count Test Club","sanction_number":"PORTAL-COUNT-SHARED"}'),
+  (pg_temp.fixture_id('show'), 'sweepstakes_report', 'queued', array[pg_temp.fixture_id('open_a'), pg_temp.fixture_id('open_b')],
+   jsonb_build_object('breed_name', 'Cavy', 'club_name', 'Portal Eligible Count Test Club',
+     'sanction_number', 'PORTAL-COUNT-SHARED', 'section_id', pg_temp.fixture_id('open_b')));
 
 do $$
 begin
@@ -78,6 +88,14 @@ select is(pg_temp.eligible_count('PORTAL-COUNT-DUTCH'), 1,
   'Dutch sanction still counts entries by breed');
 select is(pg_temp.eligible_count('PORTAL-COUNT-STATE'), 3,
   'State club sanction still counts both species in its section');
+select results_eq(
+  $$select item->>'section_label', item->>'breed_name', item->>'report_status'
+    from jsonb_array_elements(public.get_sweepstakes_portal_shows_payload()) as item
+    where item->>'sanction_number' = 'PORTAL-COUNT-SHARED'
+    order by 1, 2$$,
+  $$values ('Open A'::text, 'Cavy'::text, 'generated'::text),
+           ('Open A', 'Dutch', 'not_ready'), ('Open B', 'Cavy', 'queued')$$,
+  'Shared sanction numbers keep each breed and section report status separate');
 
 do $$
 begin

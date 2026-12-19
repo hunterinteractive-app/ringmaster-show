@@ -175,6 +175,33 @@ SupabaseClient fixture({bool cavy = false, String? breed}) => SupabaseClient(
           ];
       }
     }
+    if (breed == 'Czech Frosty') {
+      final rows = _czechFrostyReportRows();
+      switch (name) {
+        case 'entries':
+        case 'report_results_entry_rows_dated':
+        case 'report_results_entry_rows_for_breed_detail_dated':
+          data = rows;
+        case 'breeds':
+          data = [
+            {'id': 'czech-frosty', 'name': 'Czech Frosty', 'species': 'rabbit'},
+          ];
+        case 'varieties':
+          data = [
+            {'id': 'standard', 'breed_id': 'czech-frosty', 'name': 'Standard'},
+          ];
+        case 'report_results_awards_for_breed_detail':
+          data = [
+            {...rows.first, 'award_code': 'BOB'},
+            {...rows[8], 'award_code': 'BOSB'},
+          ];
+        case 'sweepstakes_entry_results':
+          data = [
+            {'entry_id': 'CF1', 'points_source': 'BOB', 'points': 18},
+            {'entry_id': 'CF9', 'points_source': 'BOSB', 'points': 9},
+          ];
+      }
+    }
     if (cavy &&
         (name == 'entry_awards' ||
             name == 'report_results_awards_for_breed_detail')) {
@@ -295,6 +322,24 @@ List<Map<String, dynamic>> _himalayanReportRows() => [
     },
 ];
 
+List<Map<String, dynamic>> _czechFrostyReportRows() => [
+  for (var i = 1; i <= 11; i++)
+    {
+      ...entryRows().first,
+      'id': 'CF$i',
+      'entry_id': 'CF$i',
+      'tattoo': 'CF$i',
+      'breed': 'Czech Frosty',
+      'breed_name': 'Czech Frosty',
+      'variety': 'Standard',
+      'variety_name': 'Standard',
+      'sex': i == 9 ? 'Doe' : 'Buck',
+      'exhibitor_id': 'exhibitor-${i % 3}',
+      'is_shown': i != 10,
+      'is_fur': i == 11,
+    },
+];
+
 ReportRequest request(String name) => ReportRequest(
   showId: 'show',
   reportName: name,
@@ -310,6 +355,33 @@ ReportRequest request(String name) => ReportRequest(
 );
 
 void main() {
+  test(
+    'Czech Frosty breed awards display the full judged breed count',
+    () async {
+      final client = fixture(breed: 'Czech Frosty');
+      addTearDown(client.dispose);
+      final data =
+          await BreedResultsDetailReportLoader(CloseoutRepository(client)).load(
+            ReportRequest(
+              showId: 'show',
+              reportName: 'breed_results_detail_report',
+              finalizeRunId: 'run',
+              scope: 'OPEN',
+              showLetter: 'A',
+              species: 'rabbit',
+              breedName: 'Czech Frosty',
+            ),
+          );
+      expect(
+        data.breedAwards.map(
+          (award) =>
+              (award.animalsJudged, award.exhibitorsJudged, award.pointsEarned),
+        ),
+        [(9, 3, 18.0), (9, 3, 9.0)],
+      );
+    },
+  );
+
   test('Himalayan detail prints DQs in their classes with eligible counts', () async {
     final client = fixture(breed: 'Himalayan');
     addTearDown(client.dispose);

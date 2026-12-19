@@ -45,6 +45,8 @@ class BreedResultsDetailReportLoader {
   BreedResultsDetailReportLoader(this.repo);
 
   final CloseoutRepository repo;
+  static const _czechFrostyBreed = 'czech frosty';
+  static const _czechFrostyJudgedCount = 'BREED::czech frosty';
 
   Future<BreedResultsDetailReportData> load(ReportRequest request) async {
     final showId = request.showId;
@@ -1124,6 +1126,7 @@ class BreedResultsDetailReportLoader {
 
     final count = _countForAward(
       rawAwardCode,
+      breedName,
       variety,
       groupName,
       className,
@@ -1182,6 +1185,16 @@ class BreedResultsDetailReportLoader {
       breedResultsDetailIsSweepstakesCountable,
     );
     counts['BREED'] = countFor(recognizedRows);
+    counts[_czechFrostyJudgedCount] = countFor(
+      recognizedRows.where(
+        (row) =>
+            _firstNonEmpty([
+              _safe(row['breed_name']),
+              _safe(row['breed']),
+            ]).toLowerCase() ==
+            _czechFrostyBreed,
+      ),
+    );
     for (final age in const ['junior', 'intermediate', 'senior']) {
       counts['BREED_AGE::$age'] = countFor(
         recognizedRows.where(
@@ -1262,6 +1275,7 @@ class BreedResultsDetailReportLoader {
 
   _JudgedCount _countForAward(
     String award,
+    String breedName,
     String variety,
     String groupName,
     String className,
@@ -1270,6 +1284,11 @@ class BreedResultsDetailReportLoader {
   ) {
     final upper = _awardCodeKey(award);
     final sexKey = _sexKey(sex);
+
+    if (breedName.trim().toLowerCase() == _czechFrostyBreed &&
+        const {'BOB', 'BOSB', 'BOS'}.contains(upper)) {
+      return counts[_czechFrostyJudgedCount] ?? const _JudgedCount();
+    }
 
     if (upper == 'BIS' ||
         upper == 'RIS' ||

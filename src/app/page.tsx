@@ -246,7 +246,7 @@ export default function Home() {
     [portalShows],
   );
   const selectedShows = portalShows.filter(
-    (show) => !clubId || show.portal_club_id === clubId,
+    (show) => show.portal_club_id === clubId,
   );
   const selectedClub =
     clubs.find((club) => club.id === clubId)?.name ?? "Your club";
@@ -332,6 +332,7 @@ export default function Home() {
         </aside>
         {screen === "shows" ? (
           <Shows
+            key={clubId}
             clubs={clubs}
             clubId={clubId}
             isTester={isTester}
@@ -721,7 +722,13 @@ function Shows({
     (show) => show.report_status === "generated",
   ).length;
   const keyFor = (show: PortalShow) =>
-    `${show.portal_club_id}-${show.show_id}-${show.sanction_number}`;
+    JSON.stringify([
+      show.portal_club_id,
+      show.show_id,
+      show.sanction_number,
+      show.section_label,
+      show.breed_name,
+    ]);
 
   async function getReports(show: PortalShow, refresh: boolean) {
     const { data, error } = await supabase.functions.invoke(
@@ -731,6 +738,8 @@ function Shows({
           show_id: show.show_id,
           portal_club_id: show.portal_club_id,
           sanction_number: show.sanction_number,
+          section_label: show.section_label,
+          breed_name: show.breed_name,
           refresh,
         },
       },

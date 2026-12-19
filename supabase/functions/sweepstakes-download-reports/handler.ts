@@ -8,6 +8,9 @@ const corsHeaders = {
 const json = (body: Record<string, unknown>, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 const normalized = (value: unknown) => String(value ?? "").trim().toLowerCase();
+const sectionName = (section: { kind: string; letter: string; display_name?: string | null }) =>
+  section.display_name ||
+  `${section.kind.charAt(0).toUpperCase()}${section.kind.slice(1)} ${section.letter.toUpperCase()}`;
 
 export function createReportDownloadHandler({ createClient, supabaseUrl, anonKey, serviceRole, triggerWorker }: any) {
 return async (request: Request) => {
@@ -25,6 +28,7 @@ return async (request: Request) => {
   if (userError || !user) return json({ error: "Unauthorized" }, 401);
 
   const body = await request.json().catch(() => ({}));
+  if (!body || typeof body !== "object") return json({ error: "Report details are missing." }, 400);
   const showId = String(body.show_id ?? "").trim();
   const portalClubId = String(body.portal_club_id ?? "").trim();
   const sanctionNumber = String(body.sanction_number ?? "").trim();
@@ -35,15 +39,33 @@ return async (request: Request) => {
   // the signed-in chair (or the designated tester preview account).
   const { data: visibleRows, error: visibleError } = await userClient.rpc("get_sweepstakes_portal_shows_payload");
   if (visibleError) return json({ error: "We could not confirm portal access." }, 403);
-  const visible = (visibleRows ?? []).find((row: any) =>
-    String(row.portal_club_id) === portalClubId && String(row.show_id) === showId && String(row.sanction_number ?? "") === sanctionNumber
+  const matchingRows = (visibleRows ?? []).filter((row: any) =>
+    String(row.portal_club_id) === portalClubId &&
+    String(row.show_id) === showId &&
+    String(row.sanction_number ?? "").trim() === sanctionNumber &&
+    (!Object.hasOwn(body, "section_label") || normalized(row.section_label) === normalized(body.section_label)) &&
+    (!Object.hasOwn(body, "breed_name") || normalized(row.breed_name) === normalized(body.breed_name))
   );
-  if (!visible) return json({ error: "That report is not available to this portal account." }, 403);
+  if (!matchingRows.length) return json({ error: "That report is not available to this portal account." }, 403);
+  if (matchingRows.length !== 1) return json({ error: "Please reload the portal and select a specific show section." }, 409);
 
+  const [visible] = matchingRows;
   const clubName = String(visible.club_name ?? "");
   const bodyName = String(visible.sanctioning_body ?? "").trim().toUpperCase();
   const sectionLabel = normalized(visible.section_label);
   const isArba = normalized(clubName) === "arba";
+  let sectionId: string | null = null;
+  if (sectionLabel && !isArba) {
+    const { data: sections, error: sectionError } = await admin
+      .from("show_sections")
+      .select("id, display_name, kind, letter")
+      .eq("show_id", showId);
+    if (sectionError) return json({ error: "We could not locate the show section." }, 500);
+    const matchingSections = (sections ?? []).filter((section) => normalized(sectionName(section)) === sectionLabel);
+    if (matchingSections.length !== 1) return json({ error: "The report's show section could not be identified." }, 409);
+    sectionId = matchingSections[0].id;
+  }
+
   const { data: artifacts, error: artifactError } = await admin
     .from("show_report_artifacts")
     .select("id, finalize_run_id, scope_key, section_ids, report_name, artifact_status, storage_bucket, storage_path, file_name, metadata, generated_at")
@@ -53,20 +75,21 @@ return async (request: Request) => {
 
   const matching = (artifacts ?? []).filter((artifact: any) => {
     const meta = artifact.metadata ?? {};
-    // A sanction can be blank or shared by several sections (notably state
-    // club reports). In that case the report's structured section label is the
-    // boundary that keeps one portal row from refreshing every section.
-    const sectionMatches = !sectionLabel ||
-      !meta.section_label ||
-      normalized(meta.section_label) === sectionLabel;
     if (isArba) return artifact.report_name === "arba_report" && String(artifact.id) === String(visible.report_artifact_id);
     if (normalized(meta.club_name) !== normalized(clubName)) return false;
+
+    // Older artifacts can lack a label, but the report still has a section ID.
+    const artifactSectionId = String(meta.section_id ?? "").trim() ||
+      (artifact.section_ids?.length === 1 ? artifact.section_ids[0] : "");
+    if (sectionId && (artifactSectionId ? artifactSectionId !== sectionId : normalized(meta.section_label) !== sectionLabel)) return false;
+
     if (bodyName === "STATE CLUB") {
       if (!["details_by_breed", "exh_by_breed", "best_display_report"].includes(artifact.report_name)) return false;
-      return String(meta.sanction_number ?? sanctionNumber) === sanctionNumber && sectionMatches;
+      return String(meta.sanction_number ?? sanctionNumber).trim() === sanctionNumber;
     }
     if (!["sweepstakes_report", "breed_results_detail_report", "details_by_breed", "exh_by_breed"].includes(artifact.report_name)) return false;
-    return String(meta.sanction_number ?? "") === sanctionNumber && sectionMatches;
+    return String(meta.sanction_number ?? "").trim() === sanctionNumber &&
+      normalized(meta.breed_name) === normalized(visible.breed_name);
   }).sort((a: any, b: any) => String(a.report_name).localeCompare(String(b.report_name)));
 
   if (!matching.length) return json({ error: "The report files are still being prepared." }, 409);
