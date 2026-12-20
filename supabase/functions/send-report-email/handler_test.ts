@@ -42,6 +42,8 @@ async function run(options: {
   includeJson?: boolean;
   copyEmail?: string;
   reportName?: string;
+  stateClub?: boolean;
+  noStateClubOverrides?: boolean;
 } = {}) {
   const savedFetch = globalThis.fetch;
   const env = {
@@ -60,6 +62,18 @@ async function run(options: {
   const inserted: any[] = [];
   let downloads = 0;
   let historyLookups = 0;
+  const clubName = "Test State Club";
+  const stateClubPackages = ["rabbit", "cavy"].map((species, index) => ({
+    ...artifact(artifactIds[index]),
+    report_name: "details_by_breed",
+    metadata: {
+      club_name: clubName,
+      sanctioning_body: "STATE CLUB",
+      species,
+      section_id: "open-a",
+      sweepstakes_email: "club-contact@example.test",
+    },
+  }));
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init);
     const url = new URL(req.url);
@@ -85,7 +99,22 @@ async function run(options: {
     if (url.pathname.endsWith("/rpc/user_can_email_reports")) {
       return json(options.allowed !== false);
     }
+    if (url.pathname.endsWith("/state_club_report_contacts")) {
+      assert(options.stateClub);
+      assert(url.searchParams.get("is_active") === "eq.true");
+      return json(options.noStateClubOverrides ? [] : ["rabbit", "cavy"].map((species) => ({
+        club_name: clubName,
+        species,
+        email: `${species}@example.test`,
+      })));
+    }
     if (url.pathname.endsWith("/show_report_artifacts")) {
+      if (options.stateClub) {
+        const byId = url.searchParams.get("id");
+        return json(byId
+          ? stateClubPackages.filter((row) => byId.slice(4, -1).split(",").includes(row.id))
+          : stateClubPackages.toReversed());
+      }
       if (options.sanctionGeneration !== undefined) {
         assert(
           url.searchParams.get("id") === `in.(${artifactIds.join(",")})`,
@@ -138,7 +167,9 @@ async function run(options: {
       historyLookups++;
       assert(url.searchParams.get("show_id") === "eq.show");
       assert(
-        url.searchParams.get("artifact_id") === `in.(${artifactIds.join(",")})`,
+        options.stateClub
+          ? !!url.searchParams.get("artifact_id")
+          : url.searchParams.get("artifact_id") === `in.(${artifactIds.join(",")})`,
       );
       assert(url.searchParams.get("sent_at") === "not.is.null");
       assert(
@@ -273,6 +304,35 @@ Deno.test("a direct report recipient does not receive a second blind copy", asyn
   const result = await run({ copyEmail: "Reader@example.test" });
   assert(result.status === 200 && result.providerCalls.length === 1);
   assert(!Object.hasOwn(result.providerCalls[0].body, "bcc"));
+});
+Deno.test("a state club send never expands across species sharing the same saved address", async () => {
+  for (const [species, id] of [["rabbit", "a"], ["cavy", "b"]]) {
+    const result = await run({
+      stateClub: true,
+      body: { to: `${species}@example.test`, artifact_ids: [id] },
+    });
+    assert(result.status === 200 && result.providerCalls.length === 1);
+    const attachments = result.providerCalls[0].body.attachments;
+    assert(attachments.length === 1 && attachments[0].filename === `${id}.pdf`);
+    assert(result.inserted.length === 1 && result.inserted[0].artifact_id === id);
+  }
+});
+Deno.test("a bulk send skips the general club address when both species have their own recipients", async () => {
+  const result = await run({
+    stateClub: true,
+    body: { to: "club-contact@example.test", resend_scope: "bulk" },
+  });
+  assert(result.status === 200 && result.body.skipped === true);
+  assert(result.providerCalls.length === 0 && result.downloads === 0);
+});
+Deno.test("a state club without species recipients can receive reports for both species", async () => {
+  const result = await run({
+    stateClub: true,
+    noStateClubOverrides: true,
+    body: { to: "club-contact@example.test" },
+  });
+  assert(result.status === 200 && result.providerCalls.length === 1);
+  assert(result.providerCalls[0].body.attachments.length === 2);
 });
 Deno.test("sanction correction emails only the requested package and records its generation", async () => {
   const options = {

@@ -165,6 +165,41 @@ export async function handleReportEmail(req: Request) {
         error: `Some artifacts were not found: ${missingIds.join(", ")}`
       }, 404);
     }
+    const normalized = (value) => String(value ?? "").trim().toLowerCase();
+    const isStateClub = (artifact) =>
+      normalized(artifact.metadata?.sanctioning_body) === "state club";
+    const stateClubSpecies = (artifact) => normalized(artifact.metadata?.species);
+    if (!sanctionUpdate && artifacts.some(isStateClub)) {
+      const stateClubs = [...new Set(artifacts.filter(isStateClub)
+        .map((artifact) => String(artifact.metadata?.club_name ?? "").trim())
+        .filter(Boolean))];
+      if (stateClubs.length > 0) {
+        const { data: contacts, error: contactError } = await adminClient
+          .from("state_club_report_contacts").select("club_name,species,email")
+          .eq("is_active", true).in("club_name", stateClubs)
+          .in("species", ["rabbit", "cavy"]);
+        if (contactError) {
+          return json({ error: "Could not check the state club report recipients." }, 500);
+        }
+        artifacts = artifacts.filter((artifact) => {
+          if (!isStateClub(artifact)) return true;
+          const clubName = normalized(artifact.metadata?.club_name);
+          const species = stateClubSpecies(artifact);
+          const specificEmails = (contacts ?? [])
+            .filter((contact) => normalized(contact.club_name) === clubName &&
+              normalized(contact.species) === species)
+            .map((contact) => normalized(contact.email)).filter(Boolean);
+          return specificEmails.length === 0 ||
+            recipients.every((recipient) => specificEmails.includes(recipient));
+        });
+        if (artifacts.length === 0) {
+          const message = "These reports have a different state club recipient for their species.";
+          return body.resend_scope === "bulk"
+            ? json({ ok: true, skipped: true, message }, 200)
+            : json({ error: message }, 409);
+        }
+      }
+    }
     // A breed club must receive one email containing every current report
     // for that breed across all applicable show sections.
     const anchorMeta = artifacts[0]?.metadata ?? {};
@@ -230,7 +265,7 @@ export async function handleReportEmail(req: Request) {
           error: `Breed report grouping failed: ${groupedError.message}`
         }, 500);
       }
-      const normalized = (value)=>String(value ?? "").trim().toLowerCase();
+      const stateSpecies = new Set(artifacts.filter(isStateClub).map(stateClubSpecies));
       const matchingRows = (groupedRows ?? []).filter((row)=>{
         const meta = row.metadata ?? {};
         const rowBreed = normalized(meta["breed_name"]);
@@ -239,6 +274,8 @@ export async function handleReportEmail(req: Request) {
         if (anchorBreed && rowBreed !== normalized(anchorBreed)) return false;
         if (anchorClub && rowClub !== normalized(anchorClub)) return false;
         if (anchorEmail && rowEmail !== anchorEmail) return false;
+        if (anchorSanctioningBody === "STATE CLUB" &&
+          (!isStateClub(row) || !stateSpecies.has(stateClubSpecies(row)))) return false;
         return true;
       });
       const logicalArtifacts = new Map();
@@ -250,6 +287,7 @@ export async function handleReportEmail(req: Request) {
           sectionId,
           normalized(meta["breed_name"]),
           normalized(meta["club_name"]),
+          isStateClub(row) ? stateClubSpecies(row) : "",
           normalized(meta["scope"]),
           normalized(meta["show_letter"])
         ].join("|");

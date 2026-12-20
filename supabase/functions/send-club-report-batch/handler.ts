@@ -62,6 +62,7 @@ export async function handleClubReportBatch(req: Request) {
         return {
           to: delivery.to,
           ok: response.ok && data?.ok === true,
+          skipped: data?.skipped === true,
           already_sent: data?.already_sent === true,
           error: data?.error ?? data?.message ?? null,
         };
@@ -69,13 +70,15 @@ export async function handleClubReportBatch(req: Request) {
       results.push(...outcomes);
     }
 
-    const sentCount = results.filter((result) => result.ok && !result.already_sent).length;
+    const sentCount = results.filter((result) => result.ok && !result.already_sent && !result.skipped).length;
     const alreadySentCount = results.filter((result) => result.ok && result.already_sent).length;
+    const skippedCount = results.filter((result) => result.ok && result.skipped).length;
     const failures = results.filter((result) => !result.ok);
     return json({
       ok: true,
       sent_count: sentCount,
       already_sent_count: alreadySentCount,
+      skipped_count: skippedCount,
       failed_count: failures.length,
       failures: failures.map(({ to, error }) => ({ to, error })),
     });

@@ -21,6 +21,7 @@ async function run(body: Record<string, unknown>) {
       JSON.stringify({
         ok: true,
         already_sent: payload.to === "old@example.test",
+        skipped: payload.to === "fallback@example.test",
       }),
     );
   }) as typeof fetch;
@@ -87,5 +88,14 @@ Deno.test("ordinary batch notes never force resend and skips are not counted as 
   assert(
     result.body.sent_count === 1 && result.body.already_sent_count === 1 &&
       result.body.failed_count === 0,
+  );
+});
+Deno.test("obsolete state club recipients are counted as skipped", async () => {
+  const result = await run({
+    deliveries: [{ to: "fallback@example.test", artifact_ids: ["a"] }],
+  });
+  assert(
+    result.body.sent_count === 0 && result.body.skipped_count === 1 &&
+      result.body.already_sent_count === 0 && result.body.failed_count === 0,
   );
 });
