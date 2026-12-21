@@ -9,6 +9,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:ringmaster_show/models/show_addon.dart';
 import 'package:ringmaster_show/models/contest_settings.dart';
 import 'package:ringmaster_show/models/contest_template.dart';
+import 'package:ringmaster_show/models/isrba_membership.dart';
 import 'package:ringmaster_show/screens/admin/show_addon_settings_screen.dart';
 import 'package:ringmaster_show/screens/show_addon_registrations_screen.dart';
 import 'package:ringmaster_show/screens/show_addons_screen.dart';
@@ -22,6 +23,7 @@ void main() {
   String? animalExhibitor;
   var pageFixture = false;
   ShowAddon? wsgOffering;
+  bool membershipFixture = false;
   List<Map<String, dynamic>> wsgRegistrations = [];
   var registrationStatus = 'open';
   int? availableStock;
@@ -89,7 +91,15 @@ void main() {
             response = {
               'currency': 'usd',
               'items': [
-                if (wsgOffering case final item?)
+                if (membershipFixture)
+                  ShowAddon(
+                    id: 'isrba',
+                    kind: 'extra',
+                    name: 'ISRBA Membership Renewal',
+                    isrbaMembership: true,
+                    priceCents: 800,
+                  ).toJson()..addAll({'membership_year': 2027})
+                else if (wsgOffering case final item?)
                   item.toJson()
                 else if (availableStock == null)
                   ShowAddon(
@@ -123,7 +133,23 @@ void main() {
                 'id': 'ex1',
                 'display_name': 'First Exhibitor',
                 'exhibitor_number': 101,
+                if (membershipFixture) ...{
+                  'type': 'adult',
+                  'address_line1': '1 Test St',
+                  'city': 'Indianapolis',
+                  'state': 'IN',
+                  'zip': '46201',
+                  'phone': '3175550134',
+                },
               },
+              if (membershipFixture)
+                {
+                  'id': 'ex3',
+                  'display_name': 'Youth Member',
+                  'type': 'youth',
+                  'arba_number': 70001,
+                  'birth_date': '2014-04-02',
+                },
               {
                 'id': 'ex2',
                 'display_name': 'Second Exhibitor',
@@ -164,6 +190,7 @@ void main() {
     animalExhibitor = null;
     pageFixture = false;
     wsgOffering = null;
+    membershipFixture = false;
     wsgRegistrations = [];
     registrationStatus = 'open';
     availableStock = null;
@@ -186,6 +213,83 @@ void main() {
     await tester.tap(finder);
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'membership checkout is readable and saves a named family on a phone',
+    (tester) async {
+      pageFixture = true;
+      membershipFixture = true;
+      HouseholdSession.selection.value = 'owner';
+      await size(tester, 390);
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: const ShowAddonsScreen(
+            cartId: 'cart',
+            showId: 'show',
+            showName: 'ISRBA State Convention',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tapVisible(tester, find.text('Add Membership Renewal'));
+
+      final dialogFinder = find.byType(AlertDialog);
+      final dialogTheme = Theme.of(tester.element(dialogFinder));
+      final background = dialogTheme.dialogTheme.backgroundColor!;
+      for (final foreground in [
+        dialogTheme.dialogTheme.contentTextStyle!.color!,
+        dialogTheme.inputDecorationTheme.errorStyle!.color!,
+        dialogTheme.textButtonTheme.style!.foregroundColor!.resolve({})!,
+      ]) {
+        final low =
+            background.computeLuminance() < foreground.computeLuminance()
+            ? background
+            : foreground;
+        final high = low == foreground ? background : foreground;
+        expect(
+          (high.computeLuminance() + .05) / (low.computeLuminance() + .05),
+          greaterThanOrEqualTo(4.5),
+        );
+      }
+
+      await tapVisible(tester, find.text('Save to Cart'));
+      expect(
+        find.text('Confirm that you can renew for the selected members.'),
+        findsOneWidget,
+      );
+      final plan = find.byType(DropdownButtonFormField<IsrbaMembershipPlan>);
+      await tapVisible(tester, plan);
+      await tapVisible(tester, find.text('Family').last);
+      await tapVisible(tester, find.byType(DropdownButtonFormField<int>));
+      await tapVisible(tester, find.text('2 years').last);
+
+      final people = find.descendant(
+        of: dialogFinder,
+        matching: find.byType(DropdownButtonFormField<String>),
+      );
+      await tapVisible(tester, people.at(1));
+      await tapVisible(tester, find.text('Second Exhibitor').last);
+      await tapVisible(tester, people.at(2));
+      await tapVisible(tester, find.text('Youth Member').last);
+      expect(find.text('Renewal total USD 40.00'), findsOneWidget);
+      expect(
+        find.text('Membership expires December 31, 2028.'),
+        findsOneWidget,
+      );
+      await tapVisible(tester, find.byType(CheckboxListTile));
+      await tapVisible(tester, find.text('Save to Cart'));
+      expect(registration?['p_quantity'], 1);
+      expect(registration?['p_registration_data']['years'], 2);
+      expect(
+        registration?['p_registration_data']['members'][2]['arba_number'],
+        '70001',
+      );
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('exhibitors review WSG class and Skein fiber on a phone', (
     tester,

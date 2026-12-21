@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 import '../../widgets/contests/contest_configuration_editor.dart';
 import '../../models/show_addon.dart';
+import '../../models/isrba_membership.dart';
 import '../../models/contest_template.dart';
 import '../../services/show_addon_service.dart';
 import '../../theme/app_theme.dart';
@@ -253,6 +254,24 @@ class _ShowAddonSettingsScreenState extends State<ShowAddonSettingsScreen> {
                           icon: const Icon(Icons.add),
                           label: Text(_contest ? 'Add Contest' : 'Add Add-On'),
                         ),
+                        if (!_contest &&
+                            _currency.toLowerCase() == 'usd' &&
+                            !_items.any((item) => item.isrbaMembership))
+                          OutlinedButton.icon(
+                            onPressed: _busy
+                                ? null
+                                : () => _edit(
+                                    ShowAddon(
+                                      kind: 'extra',
+                                      name: 'ISRBA Membership Renewal',
+                                      isrbaMembership: true,
+                                      priceCents:
+                                          IsrbaMembershipPlan.youth.baseCents,
+                                    ),
+                                  ),
+                            icon: const Icon(Icons.card_membership_outlined),
+                            label: const Text('Add ISRBA Membership Renewal'),
+                          ),
                         if (!_contest)
                           OutlinedButton.icon(
                             onPressed: () => Navigator.push(
@@ -289,7 +308,9 @@ class _ShowAddonSettingsScreenState extends State<ShowAddonSettingsScreen> {
                           title: Text(item.name),
                           subtitle: Text(
                             [
-                              item.priceCents == 0
+                              item.isrbaMembership
+                                  ? 'Individual, couple, family, and lifetime dues'
+                                  : item.priceCents == 0
                                   ? 'Free'
                                   : addonMoney(item.priceCents, _currency),
                               if (item.inventoryLabel case final label?) label,
@@ -317,10 +338,11 @@ class _ShowAddonSettingsScreenState extends State<ShowAddonSettingsScreen> {
                                 value: 'edit',
                                 child: Text('Edit'),
                               ),
-                              const PopupMenuItem(
-                                value: 'copy',
-                                child: Text('Duplicate'),
-                              ),
+                              if (!item.isrbaMembership)
+                                const PopupMenuItem(
+                                  value: 'copy',
+                                  child: Text('Duplicate'),
+                                ),
                               const PopupMenuItem(
                                 value: 'delete',
                                 child: Text('Delete'),
@@ -618,10 +640,12 @@ class _ShowAddonEditorScreenState extends State<ShowAddonEditorScreen> {
     });
     item.name = _name.text;
     item.description = _description.text;
-    item.priceCents = addonPriceCents(_price.text)!;
-    item.maxPerExhibitor = int.parse(_limit.text);
-    if (!item.isContest) {
-      item.maxAvailableQuantity = int.tryParse(_inventoryLimit.text.trim());
+    if (!item.isrbaMembership) {
+      item.priceCents = addonPriceCents(_price.text)!;
+      item.maxPerExhibitor = int.parse(_limit.text);
+      if (!item.isContest) {
+        item.maxAvailableQuantity = int.tryParse(_inventoryLimit.text.trim());
+      }
     }
     item.divisions = item.isContest ? _divisionNames() : [];
     final configError = item.contest.validate(item.divisions);
@@ -830,66 +854,77 @@ class _ShowAddonEditorScreenState extends State<ShowAddonEditorScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                TextFormField(
-                  controller: _price,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
+                if (item.isrbaMembership) ...[
+                  for (final plan in IsrbaMembershipPlan.values)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Text('${plan.label} • ${plan.priceLabel}'),
+                    ),
+                  const Text(
+                    'Annual renewals cover the show’s calendar year. Exhibitors can choose up to six years. No animal entry is required.',
                   ),
-                  decoration: InputDecoration(
-                    labelText:
-                        '${item.isContest ? 'Entry fee' : 'Unit price'} (${widget.currency.toUpperCase()})',
-                    helperText: 'Enter 0 for no charge.',
-                  ),
-                  validator: (v) => addonPriceCents(v ?? '') == null
-                      ? 'Enter an amount from 0 to 99,999.99.'
-                      : null,
-                ),
-                ...[
-                  const SizedBox(height: 16),
+                ] else ...[
                   TextFormField(
-                    controller: _limit,
-                    keyboardType: TextInputType.number,
+                    controller: _price,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
                     decoration: InputDecoration(
-                      labelText: item.isContest
-                          ? 'Maximum registrations per exhibitor'
-                          : 'Maximum quantity per exhibitor',
-                      helperText:
-                          'Applies across the full show, including earlier purchases.',
+                      labelText:
+                          '${item.isContest ? 'Entry fee' : 'Unit price'} (${widget.currency.toUpperCase()})',
+                      helperText: 'Enter 0 for no charge.',
                     ),
-                    validator: (v) {
-                      final n = int.tryParse(v ?? '');
-                      return n == null || n < 1 || n > 999
-                          ? 'Enter a number from 1 to 999.'
-                          : null;
-                    },
+                    validator: (v) => addonPriceCents(v ?? '') == null
+                        ? 'Enter an amount from 0 to 99,999.99.'
+                        : null,
                   ),
-                ],
-                if (!item.isContest) ...[
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    controller: _inventoryLimit,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Maximum quantity available',
-                      labelStyle: TextStyle(color: AppColors.muted),
-                      floatingLabelStyle: TextStyle(
-                        color: AppColors.secondaryButton,
+                  ...[
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: _limit,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: item.isContest
+                            ? 'Maximum registrations per exhibitor'
+                            : 'Maximum quantity per exhibitor',
+                        helperText:
+                            'Applies across the full show, including earlier purchases.',
                       ),
-                      helperText:
-                          'Total for the show. Leave blank for unlimited stock.',
-                      helperMaxLines: 2,
+                      validator: (v) {
+                        final n = int.tryParse(v ?? '');
+                        return n == null || n < 1 || n > 999
+                            ? 'Enter a number from 1 to 999.'
+                            : null;
+                      },
                     ),
-                    validator: (value) {
-                      final text = (value ?? '').trim();
-                      if (text.isEmpty) return null;
-                      final quantity = int.tryParse(text, radix: 10);
-                      return quantity == null ||
-                              quantity < 0 ||
-                              quantity > 2147483647
-                          ? 'Enter a nonnegative whole number.'
-                          : null;
-                    },
-                  ),
+                  ],
+                  if (!item.isContest) ...[
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: _inventoryLimit,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Maximum quantity available',
+                        labelStyle: TextStyle(color: AppColors.muted),
+                        floatingLabelStyle: TextStyle(
+                          color: AppColors.secondaryButton,
+                        ),
+                        helperText:
+                            'Total for the show. Leave blank for unlimited stock.',
+                        helperMaxLines: 2,
+                      ),
+                      validator: (value) {
+                        final text = (value ?? '').trim();
+                        if (text.isEmpty) return null;
+                        final quantity = int.tryParse(text, radix: 10);
+                        return quantity == null ||
+                                quantity < 0 ||
+                                quantity > 2147483647
+                            ? 'Enter a nonnegative whole number.'
+                            : null;
+                      },
+                    ),
+                  ],
                 ],
                 const SizedBox(height: 12),
                 SwitchListTile(

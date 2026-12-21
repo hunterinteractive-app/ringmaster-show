@@ -146,6 +146,8 @@ class ShowAddon {
     this.maxPerExhibitor = 1,
     this.maxAvailableQuantity,
     this.remainingQuantity,
+    this.isrbaMembership = false,
+    this.membershipYear,
     List<ContestField>? fields,
     ContestSettings? contestSettings,
   }) : id = id ?? const Uuid().v4(),
@@ -181,6 +183,8 @@ class ShowAddon {
   int maxPerExhibitor;
   int? maxAvailableQuantity;
   final int? remainingQuantity;
+  final bool isrbaMembership;
+  final int? membershipYear;
   String? get inventoryLabel => switch (remainingQuantity) {
     null => null,
     0 => 'Sold out',
@@ -213,6 +217,8 @@ class ShowAddon {
     maxPerExhibitor: (row['max_per_exhibitor'] as num).toInt(),
     maxAvailableQuantity: (row['max_available_quantity'] as num?)?.toInt(),
     remainingQuantity: (row['remaining_quantity'] as num?)?.toInt(),
+    isrbaMembership: row['isrba_membership'] == true,
+    membershipYear: (row['membership_year'] as num?)?.toInt(),
     contestSettings: ContestSettings(
       Map<String, dynamic>.from(row['contest_config'] as Map? ?? {}),
     ),
@@ -239,6 +245,7 @@ class ShowAddon {
     'divisions': divisions,
     'max_per_exhibitor': maxPerExhibitor,
     if (!isContest) 'max_available_quantity': maxAvailableQuantity,
+    if (isrbaMembership) 'isrba_membership': true,
     'fields': fields.map((f) => f.toJson()).toList(),
     'contest_config': contest.toJson(),
   };

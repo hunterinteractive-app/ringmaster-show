@@ -92,6 +92,50 @@ List<Map<String, dynamic>> fixture() => [
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('paid membership CSV includes one row per member on settled orders', () {
+    Map<String, dynamic> renewal(String status, String name) => {
+      'id': status,
+      'kind': 'extra',
+      'payment_status': status,
+      'registration_data': {
+        'program': 'isrba',
+        'plan': 'family',
+        'membership_year': 2027,
+        'expires_on': '2028-12-31',
+        'members': [
+          {'name': name, 'youth': false},
+          {
+            'name': '$name youth',
+            'youth': true,
+            'arba_number': '70001',
+            'birthdate': '2014-04-02',
+          },
+        ],
+      },
+    };
+    final report = ShowAddonReportService.paidIsrbaRenewalsCsv('Test Show', [
+      ...fixture(),
+      renewal('paid', 'Paid family'),
+      renewal('overpaid', 'Overpaid family'),
+      renewal('unpaid', 'Unpaid family'),
+      renewal('partially_paid', 'Partial family'),
+      renewal('refunded', 'Refunded family'),
+      {...renewal('paid', 'Contest entry'), 'kind': 'contest'},
+    ]);
+    final csv = utf8.decode(report.bytes);
+    expect(report.metadata['row_count'], 4);
+    expect(
+      csv,
+      contains(
+        '"Paid family youth","Youth","70001","2014-04-02","Family","2027","2028-12-31"',
+      ),
+    );
+    expect(csv, contains('Overpaid family'));
+    expect(csv, isNot(contains('Unpaid family')));
+    expect(csv, isNot(contains('Partial family')));
+    expect(csv, isNot(contains('Refunded family')));
+    expect(csv, isNot(contains('Contest entry')));
+  });
   test(
     'purchases retain deleted products, quantities, exact money and separate currencies',
     () {

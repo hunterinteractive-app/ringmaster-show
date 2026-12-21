@@ -3,6 +3,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../models/contest_settings.dart';
+import '../models/isrba_membership.dart';
 import '../screens/admin/closeout/csv/report_csv.dart';
 import '../screens/admin/closeout/models/base/report_file_result.dart';
 import 'show_addon_service.dart';
@@ -37,6 +38,56 @@ class ShowAddonReportService {
       entries: rows,
     );
     return asCsv ? data.csv() : data.pdf();
+  }
+
+  Future<ReportFileResult> paidIsrbaRenewals(
+    String showId,
+    String showName,
+  ) async {
+    final orders = await _service.registrations(showId: showId);
+    return paidIsrbaRenewalsCsv(showName, orders);
+  }
+
+  static ReportFileResult paidIsrbaRenewalsCsv(
+    String showName,
+    List<Map<String, dynamic>> orders,
+  ) {
+    final rows = <List<Object?>>[];
+    for (final order in orders) {
+      final renewal = IsrbaRenewal.fromOrder(order);
+      if (renewal == null || !IsrbaRenewal.isPaid(order)) continue;
+      for (final member in renewal.members) {
+        rows.add([
+          member['name'],
+          member['youth'] == true ? 'Youth' : 'Adult',
+          member['arba_number'],
+          member['birthdate'],
+          renewal.plan.label,
+          renewal.data['membership_year'],
+          renewal.expiresOn ?? 'Lifetime',
+          renewal.data['mailing_address'],
+          renewal.data['phone'],
+          renewal.data['email'],
+          order['id'],
+        ]);
+      }
+    }
+    return ReportCsvTable(const [
+      'Member',
+      'Member type',
+      'ARBA number',
+      'Youth birth date',
+      'Membership type',
+      'First year',
+      'Expires',
+      'Mailing address',
+      'Contact phone',
+      'Contact email',
+      'Purchase ID',
+    ], rows).toFile(
+      title: 'Paid ISRBA Membership Renewals',
+      showName: showName,
+    );
   }
 }
 

@@ -8,11 +8,13 @@ import '../widgets/contests/contest_answer_field.dart';
 import 'package:flutter/material.dart';
 import 'package:ringmaster_show/services/ringmaster_backend.dart';
 import '../models/show_addon.dart';
+import '../models/isrba_membership.dart';
 import '../utils/date_time_utils.dart';
 import '../services/app_session.dart';
 import '../services/show_addon_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/ringmaster_page_shell.dart';
+import '../widgets/isrba_membership_renewal_dialog.dart';
 import 'cart_screen.dart';
 
 class ShowAddonsScreen extends StatefulWidget {
@@ -62,17 +64,22 @@ class _ShowAddonsScreenState extends State<ShowAddonsScreen> {
       final data = await _service.catalog(widget.showId);
       final cart = await _service.cart(widget.cartId);
       final drafts = await _service.drafts(widget.cartId);
+      final items = (data['items'] as List)
+          .map((r) => ShowAddon.fromJson(Map<String, dynamic>.from(r)))
+          .toList();
       final exhibitors = await ringMasterClient
           .from('exhibitors')
-          .select('id,showing_name,display_name,exhibitor_number')
+          .select(
+            items.any((item) => item.isrbaMembership)
+                ? 'id,showing_name,display_name,exhibitor_number,type,arba_number,birth_date,address_line1,address_line2,city,state,zip,phone,email'
+                : 'id,showing_name,display_name,exhibitor_number',
+          )
           .eq('owner_user_id', ownerId)
           .eq('is_active', true)
           .order('created_at');
       if (!mounted) return;
       setState(() {
-        _items = (data['items'] as List)
-            .map((r) => ShowAddon.fromJson(Map<String, dynamic>.from(r)))
-            .toList();
+        _items = items;
         _cart = cart;
         _drafts = drafts;
         _currency = data['currency'].toString();
@@ -112,6 +119,10 @@ class _ShowAddonsScreenState extends State<ShowAddonsScreen> {
   }
 
   Future<void> _choose(ShowAddon item, {Map<String, dynamic>? existing}) async {
+    if (item.isrbaMembership) {
+      await _chooseRenewal(item, existing);
+      return;
+    }
     final exhibitorId = _exhibitorId!;
     List<Map<String, dynamic>> animals = [];
     if (item.isContest &&
@@ -206,6 +217,36 @@ class _ShowAddonsScreenState extends State<ShowAddonsScreen> {
     }
   }
 
+  Future<void> _chooseRenewal(
+    ShowAddon item,
+    Map<String, dynamic>? existing,
+  ) async {
+    final exhibitorId = existing?['exhibitor_id'] as String? ?? _exhibitorId;
+    final buyer = _exhibitors.where((e) => e['id'] == exhibitorId).firstOrNull;
+    if (buyer == null || item.membershipYear == null) return;
+    final id = existing?['id'] as String? ?? const Uuid().v4();
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => IsrbaMembershipRenewalDialog(
+        item: item,
+        household: _exhibitors,
+        buyer: buyer,
+        existing: existing == null ? null : IsrbaRenewal.fromOrder(existing),
+        save: (data) => _service.add(
+          cartId: widget.cartId,
+          offeringId: item.id,
+          exhibitorId: exhibitorId!,
+          quantity: 1,
+          answers: const {},
+          selectionId: id,
+          registrationData: data,
+        ),
+      ),
+    );
+    if (saved == true && mounted) await _load();
+  }
+
   Future<void> _remove(Map<String, dynamic> row) async {
     setState(() {
       _busy = true;
@@ -223,8 +264,12 @@ class _ShowAddonsScreenState extends State<ShowAddonsScreen> {
 
   Widget _registrationTile(ShowAddon item, Map<String, dynamic> row) {
     final summary = wsgEntrySummary(row, isWsg: item.contest.isWsg);
-    final entryLabel = summary?.className ?? contestEntryLabel(row);
-    final details = summary == null
+    final renewal = IsrbaRenewal.fromOrder(row);
+    final entryLabel =
+        renewal?.plan.label ?? summary?.className ?? contestEntryLabel(row);
+    final details = renewal != null
+        ? '${renewal.memberNames} • ${addonMoney((row['unit_price_cents'] as num).toInt(), _currency)}'
+        : summary == null
         ? [
             row['division'],
             row['registration_data']?['category'],
@@ -382,7 +427,9 @@ class _ShowAddonsScreenState extends State<ShowAddonsScreen> {
                                     ),
                                   const SizedBox(height: 8),
                                   Text(
-                                    item.priceCents == 0
+                                    item.isrbaMembership
+                                        ? 'Choose Single Adult, Married Couple, Youth, Family, or Lifetime.'
+                                        : item.priceCents == 0
                                         ? 'Free'
                                         : '${addonMoney(item.priceCents, _currency)}${item.isContest ? ' per registration' : ' each'}',
                                   ),
@@ -414,7 +461,7 @@ class _ShowAddonsScreenState extends State<ShowAddonsScreen> {
                                       'closed' => 'Registration has closed.',
                                       _ => 'This show is locked or finalized.',
                                     }),
-                                  if (!item.isContest)
+                                  if (!item.isContest && !item.isrbaMembership)
                                     Text(
                                       'Limit ${item.maxPerExhibitor} per exhibitor for this show.',
                                     ),
@@ -460,6 +507,11 @@ class _ShowAddonsScreenState extends State<ShowAddonsScreen> {
                                         ),
                                       ),
                                   ],
+                                  if (item.isrbaMembership)
+                                    for (final row in _cart.where(
+                                      (r) => r['offering_id'] == item.id,
+                                    ))
+                                      _registrationTile(item, row),
                                   Wrap(
                                     spacing: 12,
                                     runSpacing: 8,
@@ -468,6 +520,9 @@ class _ShowAddonsScreenState extends State<ShowAddonsScreen> {
                                         onPressed:
                                             _busy ||
                                                 _exhibitorId == null ||
+                                                (item.isrbaMembership &&
+                                                    item.membershipYear ==
+                                                        null) ||
                                                 !item.registrationIsOpen ||
                                                 _remainingForExhibitor(item) ==
                                                     0 ||
@@ -475,7 +530,9 @@ class _ShowAddonsScreenState extends State<ShowAddonsScreen> {
                                             ? null
                                             : () => _choose(item),
                                         child: Text(
-                                          item.isContest
+                                          item.isrbaMembership
+                                              ? 'Add Membership Renewal'
+                                              : item.isContest
                                               ? (_selection(item) == null
                                                     ? 'Register'
                                                     : 'Add Another Registration')
@@ -485,6 +542,7 @@ class _ShowAddonsScreenState extends State<ShowAddonsScreen> {
                                         ),
                                       ),
                                       if (!item.isContest &&
+                                          !item.isrbaMembership &&
                                           _selection(item) != null)
                                         TextButton(
                                           onPressed:

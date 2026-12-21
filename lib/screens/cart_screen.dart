@@ -33,6 +33,7 @@ import '../services/exhibitor_fee_service.dart';
 import '../services/show_addon_service.dart';
 import '../models/contest_settings.dart';
 import '../models/show_addon.dart';
+import '../models/isrba_membership.dart';
 import 'show_addons_screen.dart';
 
 import 'enter_show_screen.dart';
@@ -1861,12 +1862,17 @@ class _CartScreenState extends State<CartScreen> {
   Widget _addonCartTile(Map<String, dynamic> addon, String currency) {
     final data = addon['registration_data'] as Map?;
     final summary = wsgEntrySummary(addon);
+    final renewal = IsrbaRenewal.fromOrder(addon);
     final price = addonMoney(
       (addon['quantity'] as num).toInt() *
           (addon['unit_price_cents'] as num).toInt(),
       currency,
     );
     final details = [
+      if (renewal != null) ...[
+        renewal.memberNames,
+        if (renewal.expiresOn case final expiry?) 'Expires $expiry',
+      ],
       if (summary != null) ...[
         summary.className,
         if (summary.fiberContent case final fiber?) fiber,
@@ -1888,7 +1894,11 @@ class _CartScreenState extends State<CartScreen> {
         context,
         child: Card(
           child: ListTile(
-            title: Text('${addon['name']} × ${addon['quantity']}'),
+            title: Text(
+              renewal == null
+                  ? '${addon['name']} × ${addon['quantity']}'
+                  : '${addon['name']} • ${renewal.plan.label}',
+            ),
             subtitle: Text(details.join('\n')),
             trailing: IconButton(
               tooltip: 'Remove ${addon['name']}',

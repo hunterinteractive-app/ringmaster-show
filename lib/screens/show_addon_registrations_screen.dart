@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import '../models/show_addon.dart';
+import '../models/isrba_membership.dart';
 import 'show_addons_screen.dart';
 import '../models/contest_settings.dart';
 import '../services/app_session.dart';
 import '../services/show_addon_service.dart';
+import '../services/show_addon_report_service.dart';
 import '../services/contest_report_service.dart';
 import '../services/wsg_host_report_service.dart';
 import '../theme/app_theme.dart';
@@ -12,6 +14,7 @@ import '../widgets/ringmaster_page_shell.dart';
 import '../widgets/contests/contest_result_dialog.dart';
 import '../widgets/contests/wsg_host_report_panel.dart';
 import '../widgets/contests/wsg_item_returns_dialog.dart';
+import '../utils/csv_exporter.dart';
 
 class ShowAddonRegistrationsScreen extends StatefulWidget {
   const ShowAddonRegistrationsScreen({
@@ -44,6 +47,7 @@ class _ShowAddonRegistrationsScreenState
   bool _loading = true, _busy = false, _allowed = false;
   String? _error, _contest, _division, _category, _session;
   String _search = '', _tab = 'Registrations', _currency = 'usd';
+  bool _paidRenewalsOnly = false;
   List<Map<String, dynamic>> _rows = [], _offerings = [];
   bool get _household => widget._exhibitorView || widget.showId == null;
   bool get _manage => !_household && widget.kind == 'contest';
@@ -105,6 +109,9 @@ class _ShowAddonRegistrationsScreenState
                 r['registration_data']?['category'] == _category) &&
             (_session == null ||
                 r['registration_data']?['session_name'] == _session) &&
+            (!_paidRenewalsOnly ||
+                (IsrbaRenewal.fromOrder(r) != null &&
+                    IsrbaRenewal.isPaid(r))) &&
             (_search.isEmpty || _matchesSearch(r)),
       )
       .toList();
@@ -115,6 +122,7 @@ class _ShowAddonRegistrationsScreenState
       row['name'],
       row['exhibitor_name'],
       row['exhibitor_number'],
+      IsrbaRenewal.fromOrder(row)?.memberNames,
       if (summary == null)
         contestEntryLabel(row)
       else ...[
@@ -396,6 +404,15 @@ class _ShowAddonRegistrationsScreenState
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _exportPaidRenewals() async {
+    await _action(() async {
+      final file = await ShowAddonReportService(
+        service: _service,
+      ).paidIsrbaRenewals(widget.showId!, widget.showName ?? 'Show');
+      await exportCsvBytes(bytes: file.bytes, suggestedName: file.fileName);
+    });
   }
 
   Future<void> _printWsgCommentCards(String offeringId) async {
@@ -783,6 +800,31 @@ class _ShowAddonRegistrationsScreenState
                           offeringId: _contest!,
                         ),
                     ],
+                    if (!_household &&
+                        widget.kind == 'extra' &&
+                        _rows.any(
+                          (row) => IsrbaRenewal.fromOrder(row) != null,
+                        )) ...[
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          FilterChip(
+                            label: const Text('Paid ISRBA renewals'),
+                            selected: _paidRenewalsOnly,
+                            onSelected: (value) =>
+                                setState(() => _paidRenewalsOnly = value),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _busy ? null : _exportPaidRenewals,
+                            icon: const Icon(Icons.download_outlined),
+                            label: const Text('Download Paid Renewals CSV'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     TextField(
                       decoration: const InputDecoration(
                         labelText:
@@ -823,6 +865,7 @@ class _ShowAddonRegistrationsScreenState
       r['registration_data'] as Map? ?? {},
     );
     final team = data['team'] as Map?;
+    final renewal = IsrbaRenewal.fromOrder(r);
     final published = r['results_published_at'] != null;
     final writable = _manage && !_busy && !AppSession.supportReadOnly;
     final wsg =
@@ -844,6 +887,10 @@ class _ShowAddonRegistrationsScreenState
       '$exhibitorLabel • #${r['exhibitor_number'] ?? '—'}',
       '${r['show_name']}',
       '$price • ${r['payment_status']}',
+      if (renewal != null) ...[
+        renewal.memberNames,
+        if (renewal.expiresOn case final expiry?) 'Expires $expiry',
+      ],
       if (r['kind'] == 'contest') ...[
         if (summary == null)
           '${r['division'] ?? ''}${data['category'] == null ? '' : ' • ${data['category']}'}'
@@ -857,13 +904,31 @@ class _ShowAddonRegistrationsScreenState
       child: ExpansionTile(
         key: ValueKey('${r['id']}:$_tab'),
         title: Text(
-          '${r['name']}${r['kind'] == 'extra' ? ' × ${r['quantity']}' : ''}',
+          renewal == null
+              ? '${r['name']}${r['kind'] == 'extra' ? ' × ${r['quantity']}' : ''}'
+              : '${r['name']} • ${renewal.plan.label}',
         ),
         subtitle: Text(details.join('\n')),
         initiallyExpanded: _manage && _tab != 'Registrations',
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         expandedCrossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (renewal != null) ...[
+            for (final member in renewal.members)
+              Text(
+                [
+                  '${member['name']}',
+                  if (member['arba_number'] != '')
+                    'ARBA #${member['arba_number']}',
+                  if (member['birthdate'] case final birthdate?)
+                    'Born $birthdate',
+                ].join(' • '),
+              ),
+            const SizedBox(height: 8),
+            Text('${data['mailing_address']}'),
+            Text('${data['phone']}'),
+            if (data['email'] != '') Text('${data['email']}'),
+          ],
           if (r['kind'] == 'contest')
             Wrap(
               spacing: 12,
