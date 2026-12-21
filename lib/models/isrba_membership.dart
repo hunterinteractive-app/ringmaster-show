@@ -7,6 +7,8 @@ enum IsrbaMembershipPlan {
 
   const IsrbaMembershipPlan(this.label, this.baseCents, this.adults);
 
+  static const _renewalIncreaseCents = 100;
+
   final String label;
   final int baseCents, adults;
 
@@ -14,14 +16,19 @@ enum IsrbaMembershipPlan {
       baseCents + (this == family ? 500 * youths : 0);
 
   int totalCents(int years, int youths) =>
-      this == lifetime ? baseCents : annualCents(youths) * years;
+      (this == lifetime ? baseCents : annualCents(youths) * years) +
+      _renewalIncreaseCents;
 
   int get initialYouths => this == youth || this == family ? 1 : 0;
 
   String get priceLabel => switch (this) {
-    family => r'$15 for two adults + $5 per youth per year',
-    lifetime => r'$150 one time',
-    _ => '\$${baseCents ~/ 100} per year',
+    family =>
+      '\$${totalCents(1, 0) ~/ 100} for two adults in year one, plus '
+          '\$5 per youth per year. Additional years are \$${baseCents ~/ 100} for two adults.',
+    lifetime => '\$${totalCents(1, 0) ~/ 100} one time',
+    _ =>
+      '\$${totalCents(1, 0) ~/ 100} for one year, '
+          '\$${baseCents ~/ 100} per additional year',
   };
 }
 

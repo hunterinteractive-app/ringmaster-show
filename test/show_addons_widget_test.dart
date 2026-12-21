@@ -97,7 +97,7 @@ void main() {
                     kind: 'extra',
                     name: 'ISRBA Membership Renewal',
                     isrbaMembership: true,
-                    priceCents: 800,
+                    priceCents: 900,
                   ).toJson()..addAll({'membership_year': 2027})
                 else if (wsgOffering case final item?)
                   item.toJson()
@@ -273,7 +273,13 @@ void main() {
       await tapVisible(tester, find.text('Second Exhibitor').last);
       await tapVisible(tester, people.at(2));
       await tapVisible(tester, find.text('Youth Member').last);
-      expect(find.text('Renewal total USD 40.00'), findsOneWidget);
+      final membershipNumber = find
+          .widgetWithText(TextFormField, 'ISRBA membership number (optional)')
+          .at(2);
+      await tester.ensureVisible(membershipNumber);
+      await tester.enterText(membershipNumber, 'ISR-0007');
+      await tester.pumpAndSettle();
+      expect(find.text('Renewal total USD 41.00'), findsOneWidget);
       expect(
         find.text('Membership expires December 31, 2028.'),
         findsOneWidget,
@@ -282,6 +288,9 @@ void main() {
       await tapVisible(tester, find.text('Save to Cart'));
       expect(registration?['p_quantity'], 1);
       expect(registration?['p_registration_data']['years'], 2);
+      final members = registration?['p_registration_data']['members'] as List;
+      expect(members[0]['isrba_membership_number'], isNull);
+      expect(members[2]['isrba_membership_number'], 'ISR-0007');
       expect(
         registration?['p_registration_data']['members'][2]['arba_number'],
         '70001',

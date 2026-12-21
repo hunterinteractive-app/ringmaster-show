@@ -265,8 +265,8 @@ class _ShowAddonSettingsScreenState extends State<ShowAddonSettingsScreen> {
                                       kind: 'extra',
                                       name: 'ISRBA Membership Renewal',
                                       isrbaMembership: true,
-                                      priceCents:
-                                          IsrbaMembershipPlan.youth.baseCents,
+                                      priceCents: IsrbaMembershipPlan.youth
+                                          .totalCents(1, 1),
                                     ),
                                   ),
                             icon: const Icon(Icons.card_membership_outlined),

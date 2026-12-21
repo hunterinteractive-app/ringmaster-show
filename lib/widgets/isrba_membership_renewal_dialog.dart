@@ -355,7 +355,7 @@ class _IsrbaMembershipRenewalDialogState
                   onChanged: _saving
                       ? null
                       : (id) {
-                          if (id == null) return;
+                          if (id == null || id == member.id) return;
                           setState(() {
                             _confirmed = false;
                             member.select(
@@ -385,6 +385,14 @@ class _IsrbaMembershipRenewalDialogState
             ],
           ),
           const SizedBox(height: 8),
+          TextFormField(
+            controller: member.membershipNumber,
+            enabled: !_saving,
+            maxLength: 64,
+            decoration: const InputDecoration(
+              labelText: 'ISRBA membership number (optional)',
+            ),
+          ),
           TextFormField(
             controller: member.arba,
             enabled: !_saving,
@@ -432,11 +440,13 @@ class _Member {
   }) {
     if (profile != null) select(profile);
     if (saved == null) return;
+    membershipNumber.text = '${saved['isrba_membership_number'] ?? ''}';
     arba.text = '${saved['arba_number'] ?? ''}';
     if (!birthDateFromProfile) birthday.text = '${saved['birthdate'] ?? ''}';
   }
 
   final bool youth;
+  final membershipNumber = TextEditingController();
   final arba = TextEditingController();
   final birthday = TextEditingController();
   String? id;
@@ -444,6 +454,7 @@ class _Member {
 
   void select(Map<String, dynamic> profile) {
     id = '${profile['id']}';
+    membershipNumber.clear();
     arba.text = '${profile['arba_number'] ?? ''}';
     birthday.text = youth ? '${profile['birth_date'] ?? ''}' : '';
     birthDateFromProfile = birthday.text.isNotEmpty;
@@ -452,11 +463,14 @@ class _Member {
   Map<String, dynamic> toJson() => {
     'exhibitor_id': id,
     'youth': youth,
+    if (membershipNumber.text.trim().isNotEmpty)
+      'isrba_membership_number': membershipNumber.text.trim(),
     'arba_number': arba.text.trim(),
     if (youth) 'birthdate': birthday.text.trim(),
   };
 
   void dispose() {
+    membershipNumber.dispose();
     arba.dispose();
     birthday.dispose();
   }

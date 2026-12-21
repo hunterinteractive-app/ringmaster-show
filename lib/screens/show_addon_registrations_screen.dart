@@ -918,6 +918,8 @@ class _ShowAddonRegistrationsScreenState
               Text(
                 [
                   '${member['name']}',
+                  if (member['isrba_membership_number'] case final number?)
+                    'ISRBA #$number',
                   if (member['arba_number'] != '')
                     'ARBA #${member['arba_number']}',
                   if (member['birthdate'] case final birthdate?)

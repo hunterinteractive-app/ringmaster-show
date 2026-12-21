@@ -60,6 +60,7 @@ class ShowAddonReportService {
         rows.add([
           member['name'],
           member['youth'] == true ? 'Youth' : 'Adult',
+          member['isrba_membership_number'],
           member['arba_number'],
           member['birthdate'],
           renewal.plan.label,
@@ -75,6 +76,7 @@ class ShowAddonReportService {
     return ReportCsvTable(const [
       'Member',
       'Member type',
+      'ISRBA membership number',
       'ARBA number',
       'Youth birth date',
       'Membership type',

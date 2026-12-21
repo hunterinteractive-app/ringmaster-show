@@ -107,6 +107,7 @@ void main() {
           {
             'name': '$name youth',
             'youth': true,
+            'isrba_membership_number': 'ISR-0007',
             'arba_number': '70001',
             'birthdate': '2014-04-02',
           },
@@ -127,9 +128,14 @@ void main() {
     expect(
       csv,
       contains(
-        '"Paid family youth","Youth","70001","2014-04-02","Family","2027","2028-12-31"',
+        '"Paid family youth","Youth","ISR-0007","70001","2014-04-02","Family","2027","2028-12-31"',
       ),
     );
+    expect(
+      csv,
+      contains('"Member type","ISRBA membership number","ARBA number"'),
+    );
+    expect(csv, contains('"Paid family","Adult","","","","Family"'));
     expect(csv, contains('Overpaid family'));
     expect(csv, isNot(contains('Unpaid family')));
     expect(csv, isNot(contains('Partial family')));
