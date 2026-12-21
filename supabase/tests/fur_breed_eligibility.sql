@@ -155,11 +155,17 @@ select is((select blocked_reason from public.report_fur_breed_eligibility(
  (select day_show_id from payment_test_context),array[(select id from fur_test_ids where is_fur)])),
  'Breed entry disqualified: Overweight','breed DQ flags existing fur without rewriting historical result');
 select lives_ok($t$update public.entries set paid_at=now() where id=(select id from fur_test_ids where is_fur)$t$,'historical fur issue does not block payment bookkeeping');
-select throws_ok($t$update public.entries set fur_placement=2 where id=(select id from fur_test_ids where is_fur)$t$,
- 'P0001','Fur / Wool result cannot be saved: Breed entry disqualified: Overweight','DQ blocks new fur placement');
-select lives_ok($t$update public.entries set result_status='Disqualified - Overweight',fur_placement=null,is_disqualified=true where id=(select id from fur_test_ids where is_fur)$t$,'writer may record fur DQ');
+select lives_ok($t$update public.entries set fur_placement=2 where id=(select id from fur_test_ids where is_fur)$t$,
+ 'a breed DQ allows editing an existing fur placement');
+select lives_ok($t$update public.entries set result_status='Disqualified - Overweight',fur_placement=null,is_disqualified=true where id=(select id from fur_test_ids where is_fur)$t$,'writer may record the suggested fur DQ');
+select lives_ok($t$select public.save_results_entry(
+ (select day_show_id from payment_test_context),(select id from fur_test_ids where is_fur),
+ '1','Shown',null,true,false,null,'Fur results fixture',null,array[]::text[],false)$t$,
+ 'normal results save can replace a fur DQ with a placement');
+select is((select result_status from public.entries where id=(select id from fur_test_ids where not is_fur)),
+ 'Disqualified - Overweight','the override leaves the recorded breed DQ intact');
 update public.entries set result_status='No Show',is_disqualified=false,is_shown=false where id=(select id from fur_test_ids where not is_fur);
-select throws_ok($t$update public.entries set result_status='Shown',fur_placement=1 where id=(select id from fur_test_ids where is_fur)$t$,
+select throws_ok($t$update public.entries set result_status='Shown',fur_placement=2 where id=(select id from fur_test_ids where is_fur)$t$,
  'P0001','Fur / Wool result cannot be saved: The animal did not show in its breed class.','No Show blocks fur');
 update public.entries set scratched_at=now() where id=(select id from fur_test_ids where not is_fur);
 select is((select blocked_reason from public.report_fur_breed_eligibility(

@@ -6538,8 +6538,23 @@ class ResultsEntrySheet extends StatefulWidget {
 }
 
 class ResultsEntrySheetState extends State<ResultsEntrySheet> {
+  static const _breedDqPrefix = 'Breed entry disqualified: ';
+
   bool _checkingFurEligibility = false;
+  bool _resultStatusEdited = false;
   String? _furEligibilityMessage;
+  String? _furBreedDq;
+
+  bool get _hasRecordedFurResult =>
+      widget.entry['is_disqualified'] == true ||
+      [
+        'result_status',
+        'placement',
+        'fur_placement',
+        'disqualified_reason',
+        'fur_disqualified_reason',
+        'result_entered_at',
+      ].any((key) => '${widget.entry[key] ?? ''}'.trim().isNotEmpty);
 
   Future<void> _checkFurEligibility() async {
     if (!widget.isFurOrWoolClass) return;
@@ -6558,11 +6573,35 @@ class ResultsEntrySheetState extends State<ResultsEntrySheet> {
         },
       );
       if (!mounted) return;
+      final reason = (rows as List).isEmpty
+          ? 'Unable to verify the matching breed entry. Refresh and try again.'
+          : (rows.first as Map)['blocked_reason'] as String?;
       setState(() {
-        _furEligibilityMessage = (rows as List).isEmpty
-            ? 'Unable to verify the matching breed entry. Refresh and try again.'
-            : (rows.first as Map)['blocked_reason'] as String?;
+        final breedDq = reason != null && reason.startsWith(_breedDqPrefix)
+            ? reason
+            : null;
+        _furEligibilityMessage = breedDq == null ? reason : null;
+        _furBreedDq = breedDq;
         _checkingFurEligibility = false;
+        if (breedDq != null &&
+            !_hasRecordedFurResult &&
+            !_resultStatusEdited &&
+            !_isScratched(widget.entry)) {
+          final detail = breedDq
+              .substring(_breedDqPrefix.length)
+              .trim()
+              .toLowerCase();
+          final status = resultEntryStatuses
+              .where(
+                (status) =>
+                    status.isDq &&
+                    (status.storedValue.toLowerCase() == detail ||
+                        _dqReasonFromStatus(status.storedValue).toLowerCase() ==
+                            detail),
+              )
+              .firstOrNull;
+          _resultStatus = (status ?? ResultStatus.otherDq).storedValue;
+        }
       });
     } catch (_) {
       if (!mounted) return;
@@ -6687,7 +6726,6 @@ class ResultsEntrySheetState extends State<ResultsEntrySheet> {
   @override
   void initState() {
     super.initState();
-    _checkFurEligibility();
 
     final storedStatus = (widget.entry['result_status'] ?? '')
         .toString()
@@ -6794,6 +6832,7 @@ class ResultsEntrySheetState extends State<ResultsEntrySheet> {
     if (_selectedAwards.any((award) => finalAwardJudgeCode(award) != null)) {
       _loadAwardJudgeDefaults();
     }
+    _checkFurEligibility();
   }
 
   @override
@@ -7839,14 +7878,19 @@ class ResultsEntrySheetState extends State<ResultsEntrySheet> {
                   ),
                 ),
               ],
-              if (_checkingFurEligibility || _furEligibilityMessage != null)
+              if (_checkingFurEligibility ||
+                  _furEligibilityMessage != null ||
+                  _furBreedDq != null)
                 Container(
                   padding: const EdgeInsets.all(12),
-                  color: Colors.grey.shade200,
+                  color: AppColors.surface,
                   child: Text(
                     _checkingFurEligibility
                         ? 'Checking breed eligibility…'
+                        : _furBreedDq != null
+                        ? '$_furBreedDq. You can change the Fur / Wool result.'
                         : 'Fur / Wool unavailable: $_furEligibilityMessage',
+                    style: const TextStyle(color: AppColors.text),
                   ),
                 ),
               if (!widget.awardsOnly) ...[
@@ -7877,6 +7921,7 @@ class ResultsEntrySheetState extends State<ResultsEntrySheet> {
                 ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String>(
+                  key: _furBreedDq == null ? null : ValueKey(_furBreedDq),
                   isExpanded: true,
                   initialValue: _resultStatus,
                   decoration: const InputDecoration(labelText: 'Result Status'),
@@ -7893,6 +7938,7 @@ class ResultsEntrySheetState extends State<ResultsEntrySheet> {
                       : (value) {
                           if (value == null) return;
                           setState(() {
+                            _resultStatusEdited = true;
                             _resultStatus = value;
 
                             if (_resultStatus != 'Shown') {
