@@ -32,6 +32,7 @@ import 'show_wave_schedule_dialog.dart';
 import 'show_checkin_dashboard_screen.dart';
 import 'checkin_change_requests_screen.dart';
 import 'show_finances_screen.dart';
+import 'show_judge_recommendations_screen.dart';
 import 'show_comparison_dialog.dart';
 import 'show_overview_charts.dart';
 import '../../widgets/rm_timezone_notice_banner.dart';
@@ -95,6 +96,7 @@ enum _ShowTool {
   waves,
   contests,
   addOns,
+  judgeRecommendations,
   checkInSettings,
   paybacks,
   lineup,
@@ -158,6 +160,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
   bool _loadingPermissions = true;
   ShowPermissions _permissions = ShowPermissions.none;
   bool _canManageCheckinSettings = false;
+  bool _canManageJudgeRecommendations = false;
   bool _contestsEnabled = false;
   bool get _canOpenManageContests =>
       _permissions.canManageContests && _contestsEnabled;
@@ -633,11 +636,25 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
         // Keep this fail-closed until the database confirms access.
       }
       final permissions = await ShowPermissionsService.load(widget.showId);
+      var canManageJudgeRecommendations = false;
+      if (permissions.canManageShowSettings) {
+        try {
+          canManageJudgeRecommendations =
+              await supabase.rpc(
+                'can_manage_show_judge_recommendations',
+                params: {'p_show_id': widget.showId},
+              ) ==
+              true;
+        } catch (_) {
+          // Hide this tool until the database confirms access.
+        }
+      }
 
       if (!mounted) return;
       setState(() {
         _permissions = permissions;
         _canManageCheckinSettings = canManageCheckinSettings;
+        _canManageJudgeRecommendations = canManageJudgeRecommendations;
         _loadingPermissions = false;
       });
     } catch (e) {
@@ -645,6 +662,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       setState(() {
         _permissions = ShowPermissions.none;
         _canManageCheckinSettings = false;
+        _canManageJudgeRecommendations = false;
         _loadingPermissions = false;
         _msg = 'Failed to load permissions: $e';
       });
@@ -1183,6 +1201,23 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
     );
   }
 
+  void _openJudgeRecommendations() {
+    if (_saving || !_canManageJudgeRecommendations) return;
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        settings: _workspaceLocation(
+          detail: _ShowTool.judgeRecommendations.name,
+        ).settings(),
+        builder: (_) => ShowJudgeRecommendationsScreen(
+          showId: widget.showId,
+          showName: _effectiveShowName(),
+          defaultYear: (_startDate ?? DateTime.now()).year + 1,
+          readOnly: _isReadOnly,
+        ),
+      ),
+    );
+  }
+
   void _openAuditLogTable() {
     Navigator.push(
       context,
@@ -1428,6 +1463,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
         if (permissions.canManageContests) _ShowTool.contests,
         if (permissions.canManageShowSettings) ...[
           _ShowTool.addOns,
+          if (_canManageJudgeRecommendations) _ShowTool.judgeRecommendations,
           if (_canConfigureBestOpposite) _ShowTool.waves,
           if (_canManageCheckinSettings) _ShowTool.checkInSettings,
         ],
@@ -1807,6 +1843,7 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
           _ShowTool.contests,
         ),
         _ShowTool.addOns => () => _openAddonSettings('extra', _ShowTool.addOns),
+        _ShowTool.judgeRecommendations => _openJudgeRecommendations,
         _ => null,
       };
       open?.call();
@@ -2002,6 +2039,12 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
       onTap: (_saving || _isReadOnly)
           ? null
           : () => _openAddonSettings('extra', _ShowTool.addOns),
+    ),
+    _ShowTool.judgeRecommendations: _buildSettingsActionTile(
+      icon: Icons.how_to_vote_outlined,
+      title: 'Judge Recommendations',
+      subtitle: 'Ask at checkout and view or export responses',
+      onTap: _saving ? null : _openJudgeRecommendations,
     ),
     _ShowTool.checkInSettings: _buildSettingsActionTile(
       icon: Icons.qr_code_2,
@@ -3286,6 +3329,8 @@ class _EditShowSettingsScreenState extends State<EditShowSettingsScreen> {
                                 if (_permissions.canManageContests)
                                   tools[_ShowTool.contests]!,
                                 tools[_ShowTool.addOns]!,
+                                if (_canManageJudgeRecommendations)
+                                  tools[_ShowTool.judgeRecommendations]!,
                                 if (_canManageCheckinSettings)
                                   tools[_ShowTool.checkInSettings]!,
                                 tools[_ShowTool.paybacks]!,

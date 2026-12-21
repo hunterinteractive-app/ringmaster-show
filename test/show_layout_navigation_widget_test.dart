@@ -111,6 +111,8 @@ void main() {
   var creatingNationalShow = false;
   var contestsOnly = false;
   var secretaryWithoutContests = false;
+  var judgeRecommendationsAllowed = false;
+  var checkoutQuestion = 'Who should judge in 2028?';
   const feeSetupCreatedAt = '2026-01-01T00:00:00Z';
   final feeSetupRows = <Map<String, dynamic>>[];
   final feeSetupPayment = <String, dynamic>{};
@@ -240,6 +242,11 @@ void main() {
         if (path == 'get_show_addon_registrations') {
           addOnRequests.add(jsonDecode(request.body) as Map<String, dynamic>);
         }
+        if (path == 'set_show_judge_recommendations') {
+          final settings = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(settings['p_show_id'], showId);
+          checkoutQuestion = settings['p_prompt'] as String;
+        }
         final body =
             const {
               'secretary_show_overview',
@@ -277,6 +284,14 @@ void main() {
           }
         }
         Object? data = switch (path) {
+          'can_manage_show_judge_recommendations' =>
+            judgeRecommendationsAllowed,
+          'get_show_judge_recommendations' => {
+            'year': 2028,
+            'enabled': true,
+            'prompt': checkoutQuestion,
+            'responses': [],
+          },
           'get_hosting_clubs_for_user' when creatingNationalShow => [
             {'id': 'fixture-club', 'name': 'Oak Club', 'role': 'owner'},
           ],
@@ -552,7 +567,9 @@ void main() {
             request.body,
           )['p_enabled'],
           'user_can_manage_show' || 'user_can_manage_entries' => !contestsOnly,
-          'user_can_manage_show_settings' when secretaryWithoutContests => true,
+          'user_can_manage_show_settings'
+              when secretaryWithoutContests || judgeRecommendationsAllowed =>
+            true,
           'user_can_manage_show_contests' => contestsOnly,
           'entry_carts' when query['status'] == 'eq.active' => [
             {
@@ -1528,11 +1545,61 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, 'Setup'));
     await _render(tester);
     expect(find.text('Show Add-Ons'), findsOneWidget);
+    expect(find.text('Judge Recommendations'), findsNothing);
     expect(find.text('Role Assignments'), findsOneWidget);
     expect(find.text('Contest Settings'), findsNothing);
     await tester.tap(find.widgetWithText(TextButton, 'Judging'));
     await _render(tester);
     expect(find.text('Manage Contests'), findsNothing);
+    await _close(tester);
+  });
+
+  testWidgets('the permitted show can edit the checkout question on a phone', (
+    tester,
+  ) async {
+    judgeRecommendationsAllowed = true;
+    addTearDown(() {
+      judgeRecommendationsAllowed = false;
+      checkoutQuestion = 'Who should judge in 2028?';
+    });
+    await _signIn(secretary);
+    await _open(
+      tester,
+      const EditShowSettingsScreen(showId: showId),
+      phase: ShowLayoutRollout.launched,
+    );
+    await tester.tap(find.widgetWithText(TextButton, 'Setup'));
+    await _render(tester);
+
+    final tool = find.widgetWithText(ListTile, 'Judge Recommendations');
+    expect(tool, findsOneWidget);
+    await tester.ensureVisible(tool);
+    await tester.tap(tool.hitTestable());
+    await _render(tester);
+    final question = find.widgetWithText(TextFormField, 'Checkout question');
+    final save = find.widgetWithText(FilledButton, 'Save settings');
+    expect(
+      tester.widget<TextFormField>(question).controller!.text,
+      checkoutQuestion,
+    );
+
+    await tester.enterText(question, '');
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await _render(tester);
+    expect(find.text('Enter a checkout question.'), findsOneWidget);
+
+    const editedQuestion = 'Which judges would you invite to the convention?';
+    await tester.enterText(question, editedQuestion);
+    await tester.ensureVisible(save);
+    await tester.tap(save);
+    await _render(tester);
+    expect(checkoutQuestion, editedQuestion);
+    expect(
+      tester.widget<TextFormField>(question).controller!.text,
+      editedQuestion,
+    );
+    expect(tester.takeException(), isNull);
     await _close(tester);
   });
 

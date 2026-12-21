@@ -136,6 +136,7 @@ jobs:
             test-files: >-
               test/custom_payback_widget_test.dart
               test/cart_registration_requirements_test.dart
+              test/checkout_judge_recommendations_test.dart
               test/qr_results_species_widget_test.dart
               test/my_entries_section_edits_test.dart
               test/secretary_dashboard_counts_test.dart

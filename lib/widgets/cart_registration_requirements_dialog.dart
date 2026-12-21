@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../services/ringmaster_backend.dart';
 import '../theme/app_theme.dart';
+import 'checkout_judge_recommendations_dialog.dart';
 import 'state_dropdown_field.dart';
 
 Future<bool> completeCartRegistrationRequirements(
@@ -16,29 +17,34 @@ Future<bool> completeCartRegistrationRequirements(
         as Map,
   );
   if (!context.mounted) return false;
-  if (data['required'] != true) return true;
-  return await showDialog<bool>(
-        context: context,
-        barrierDismissible: false,
-        builder: (dialogContext) => Theme(
-          data: AppTheme.surfaceDialogTheme(Theme.of(dialogContext)),
-          child: CartRegistrationRequirementsDialog(
-            requirements: data,
-            save: (schools) async {
-              await ringMasterClient.rpc(
-                'save_cart_registration_requirements',
-                params: {
-                  'p_cart_id': cartId,
-                  'p_version': data['version'],
-                  'p_agreed': true,
-                  'p_schools': schools,
-                },
-              );
-            },
-          ),
+  if (data['required'] == true) {
+    final approved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => Theme(
+        data: AppTheme.surfaceDialogTheme(Theme.of(dialogContext)),
+        child: CartRegistrationRequirementsDialog(
+          requirements: data,
+          save: (schools) async {
+            await ringMasterClient.rpc(
+              'save_cart_registration_requirements',
+              params: {
+                'p_cart_id': cartId,
+                'p_version': data['version'],
+                'p_agreed': true,
+                'p_schools': schools,
+              },
+            );
+          },
         ),
-      ) ??
-      false;
+      ),
+    );
+    if (approved != true || !context.mounted) return false;
+  }
+  if (data['judge_recommendations'] case final Map<String, dynamic> survey) {
+    return collectCheckoutJudgeRecommendations(context, cartId, survey);
+  }
+  return true;
 }
 
 class CartRegistrationRequirementsDialog extends StatefulWidget {
