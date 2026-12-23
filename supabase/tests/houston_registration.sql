@@ -4,7 +4,7 @@ set local search_path=public,extensions;
 select no_plan();
 create temporary table fx(k text primary key,id uuid default gen_random_uuid());
 insert into fx(k) values('secretary'),('buyer'),('other'),('club'),('host'),('cavy'),('ordinary'),
- ('host_section'),('youth_section'),('open_section'),('ordinary_section'),('kid'),('kid2'),('adult'),('stranger'),
+ ('host_section'),('youth_section'),('open_section'),('ordinary_section'),('kid'),('kid2'),('adult'),('stranger'),('recipient'),
  ('cart'),('host_cart'),('ordinary_cart'),('open_cart'),('other_cart'),('bad_cart'),('contest'),('not_linked'),('youth_item'),('kid2_item'),('open_item'),('existing');
 grant select on fx to authenticated;
 create function pg_temp.fx(text) returns uuid language sql as $$select id from fx where k=$1$$;
@@ -27,7 +27,7 @@ create function pg_temp.policy_version() returns text language sql as $$select v
 grant execute on function pg_temp.policy_version() to authenticated;
 insert into exhibitors(id,display_name,owner_user_id,exhibitor_number,email,is_active,is_test)
 select id,k,case when k='stranger' then pg_temp.fx('other') else pg_temp.fx('buyer') end,
- 998100+row_number() over(order by k),k||'@example.invalid',true,true from fx where k in('kid','kid2','adult','stranger');
+ 998100+row_number() over(order by k),k||'@example.invalid',true,true from fx where k in('kid','kid2','adult','stranger','recipient');
 insert into show_sections(id,show_id,kind,letter,display_name,sort_order) values
  (pg_temp.fx('host_section'),pg_temp.fx('host'),'youth','A','Youth Rabbit',1),
  (pg_temp.fx('youth_section'),pg_temp.fx('cavy'),'youth','A','Youth Cavy',2),
@@ -181,7 +181,26 @@ update entry_carts set status='submitted' where id=pg_temp.fx('open_cart');
 set local role authenticated;
 select is(get_exhibitor_school_for_show(pg_temp.fx('cavy'),pg_temp.fx('kid'))#>>'{school,school_name}','Draft School','latest submitted school for this show is displayed');
 reset role;
-update show_registration_private.schools set exhibitor_id=pg_temp.fx('stranger') where cart_id=pg_temp.fx('open_cart');
+update entries set exhibitor_id=pg_temp.fx('recipient')
+where show_id=pg_temp.fx('cavy') and source_cart_id=pg_temp.fx('cart') and source_cart_item_id=pg_temp.fx('youth_item');
+insert into show_registration_private.schools(cart_id,exhibitor_id,school_name,city,state,updated_at) values
+ (pg_temp.fx('cart'),pg_temp.fx('recipient'),'Corrected School','Bryan','TX',now()),
+ (pg_temp.fx('open_cart'),pg_temp.fx('recipient'),'Unrelated Cart School','Other City','TX',now()+interval '3 hours');
+select is((select exhibitor_id from entry_cart_items where id=pg_temp.fx('youth_item')),
+ pg_temp.fx('kid'),'reassignment preserves the original checkout line');
+set local role authenticated;
+select is(get_exhibitor_school_for_show(pg_temp.fx('cavy'),pg_temp.fx('recipient'))->'school',
+ '{"school_name":"Corrected School","city":"Bryan","state":"TX"}'::jsonb,
+ 'staff see the recipient school from the moved youth entry source cart, even with a newer unrelated cart');
+select is(get_exhibitor_school_for_show(pg_temp.fx('host'),pg_temp.fx('recipient'))->>'applicable','false',
+ 'the correction does not appear in the shared contest host without its own registration');
+reset role;
+update entries set exhibitor_id=pg_temp.fx('stranger')
+where show_id=pg_temp.fx('cavy') and source_cart_id=pg_temp.fx('cart') and source_cart_item_id=pg_temp.fx('kid2_item');
+insert into show_registration_private.schools(cart_id,exhibitor_id,school_name,city,state)
+values(pg_temp.fx('cart'),pg_temp.fx('stranger'),'Foreign Household School','Other City','TX');
+update show_registration_private.schools set exhibitor_id=pg_temp.fx('stranger')
+where cart_id=pg_temp.fx('open_cart') and exhibitor_id=pg_temp.fx('kid');
 update entries set exhibitor_id=pg_temp.fx('stranger') where id=pg_temp.fx('existing');
 set local role authenticated;
 select is(get_exhibitor_school_for_show(pg_temp.fx('cavy'),pg_temp.fx('stranger'))->>'applicable','true','youth entry with no valid school has a missing-information state');
