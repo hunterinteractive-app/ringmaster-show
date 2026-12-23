@@ -766,7 +766,7 @@ class _AdminCoopNumbersScreenState extends State<AdminCoopNumbersScreen> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       if (_meatPenNumbering)
-                        const Text('Exhibitor number + A or B'),
+                        const Text('Sequential number + A or B'),
                       if (!_meatPenNumbering) ...[
                         const Text(
                           'Numbering mode:',

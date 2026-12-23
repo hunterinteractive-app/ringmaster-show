@@ -1,10 +1,10 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(8);
+select plan(10);
 
 create temporary table coop_fixture (name text primary key, id uuid not null default gen_random_uuid());
-insert into coop_fixture (name) values ('staff'), ('buyer'), ('show'), ('section'), ('first'), ('second'), ('single'), ('a'), ('b'), ('c'), ('extra');
+insert into coop_fixture (name) values ('staff'), ('buyer'), ('show'), ('section'), ('first'), ('second'), ('late'), ('a'), ('b'), ('c'), ('d'), ('extra');
 create function pg_temp.coop_id(text) returns uuid language sql stable as $$
   select id from coop_fixture where name = $1;
 $$;
@@ -25,7 +25,8 @@ select 'New Zealand', 'rabbit', 'six', true where not exists (
 );
 insert into public.exhibitors(id, display_name, owner_user_id, email, exhibitor_number, is_active, is_test)
 values (pg_temp.coop_id('first'), 'Pen Exhibitor', pg_temp.coop_id('buyer'), 'first-pen@example.invalid', 998930, true, true),
-       (pg_temp.coop_id('second'), 'Single Pen Exhibitor', pg_temp.coop_id('buyer'), 'second-pen@example.invalid', 998931, true, true);
+       (pg_temp.coop_id('second'), 'Single Pen Exhibitor', pg_temp.coop_id('buyer'), 'second-pen@example.invalid', 998931, true, true),
+       (pg_temp.coop_id('late'), 'Late Pen Exhibitor', pg_temp.coop_id('buyer'), 'late-pen@example.invalid', 998929, true, true);
 insert into public.entries(id, show_id, section_id, exhibitor_user_id, exhibitor_id, species, breed, tattoo, class_name, status, created_at, meat_pen_tattoos)
 select pg_temp.coop_id(k), pg_temp.coop_id('show'), pg_temp.coop_id('section'), pg_temp.coop_id('buyer'), pg_temp.coop_id(who),
   'rabbit', 'New Zealand', 'Pending', 'Meat Pen', 'entered', now() + step * interval '1 second', '{}'::text[]
@@ -39,17 +40,23 @@ reset role;
 
 select is(meat_pens_private.assign_coop_numbers(pg_temp.coop_id('show')),3,'assigns every pen without an animal ID');
 select is((select coop_number from public.show_meat_pen_coop_numbers where entry_id=pg_temp.coop_id('a')),
-  '998930 A','first submitted pen receives A');
+  '1 A','first submitted pen receives A');
 select is((select coop_number from public.show_meat_pen_coop_numbers where entry_id=pg_temp.coop_id('b')),
-  '998930 B','second submitted pen receives B');
+  '1 B','second submitted pen shares the base number and receives B');
 select is((select coop_number from public.show_meat_pen_coop_numbers where entry_id=pg_temp.coop_id('c')),
-  '998931 A','a single pen receives A');
+  '2 A','a single pen receives the next sequential number and A');
 select is(meat_pens_private.assign_coop_numbers(pg_temp.coop_id('show')),0,'retry preserves existing numbers');
 
 set local role authenticated;
 select is((select count(*)::int from public.show_meat_pen_coop_numbers where show_id=pg_temp.coop_id('show')),
   0,'pen assignments are restricted to show staff');
 reset role;
+insert into public.entries(id, show_id, section_id, exhibitor_user_id, exhibitor_id, species, breed, tattoo, class_name, status, meat_pen_tattoos)
+values (pg_temp.coop_id('d'),pg_temp.coop_id('show'),pg_temp.coop_id('section'),pg_temp.coop_id('buyer'),pg_temp.coop_id('late'),
+  'rabbit','New Zealand','Pending','Meat Pen','entered','{}');
+select is(meat_pens_private.assign_coop_numbers(pg_temp.coop_id('show')),1,'can assign a later exhibitor without changing existing labels');
+select is((select coop_number from public.show_meat_pen_coop_numbers where entry_id=pg_temp.coop_id('d')),
+  '3 A','the late exhibitor follows the existing bases regardless of their exhibitor number');
 insert into public.entries(id, show_id, section_id, exhibitor_user_id, exhibitor_id, species, breed, tattoo, class_name, status, meat_pen_tattoos)
 values (pg_temp.coop_id('extra'),pg_temp.coop_id('show'),pg_temp.coop_id('section'),pg_temp.coop_id('buyer'),pg_temp.coop_id('first'),
   'rabbit','New Zealand','Pending','Meat Pen','entered','{}');
