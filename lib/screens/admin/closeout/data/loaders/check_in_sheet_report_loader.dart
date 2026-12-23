@@ -282,6 +282,7 @@ class CheckInSheetReportLoader {
           ? ''
           : (coopNumberByAnimalAndScope['$animalId|$scope'] ?? '');
     }
+    await attachMeatPenCoopNumbers(supabase, showId: showId, rows: entries);
   }
 
   bool _truthy(dynamic value) {

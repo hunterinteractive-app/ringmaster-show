@@ -6,6 +6,7 @@ import 'package:ringmaster_show/reporting_core/pdf/report_pdf_theme.dart';
 import '../../models/base/report_file_result.dart';
 import '../../models/base/report_request.dart';
 import '../../models/exhibitor/check_in_sheet_report_data.dart';
+import '../../../print_packs/print_pack_ear_numbers.dart';
 
 class CheckInSheetReportPdfBuilder {
   CheckInSheetReportPdfBuilder({required this.assets});
@@ -113,7 +114,11 @@ class CheckInSheetReportPdfBuilder {
               pw.Text(sheet.waveNote!, style: pw.TextStyle(fontSize: 9)),
             ],
             _instructions(),
-            ..._entrySections(entries, repeatHeaders: sheet.waveNote != null),
+            ..._entrySections(
+              entries,
+              showId: request.showId,
+              repeatHeaders: sheet.waveNote != null,
+            ),
             pw.SizedBox(height: 12),
             pw.Row(
               children: [
@@ -145,6 +150,7 @@ class CheckInSheetReportPdfBuilder {
 
   List<pw.Widget> _entrySections(
     List<Map<String, dynamic>> entries, {
+    required String showId,
     bool repeatHeaders = false,
   }) {
     final bySection = <String, List<Map<String, dynamic>>>{};
@@ -167,7 +173,7 @@ class CheckInSheetReportPdfBuilder {
           style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold),
         ),
         pw.SizedBox(height: 4),
-        _entriesTable(rows, repeatHeaders: repeatHeaders),
+        _entriesTable(rows, showId: showId, repeatHeaders: repeatHeaders),
       ];
     }).toList();
   }
@@ -302,6 +308,7 @@ class CheckInSheetReportPdfBuilder {
 
   pw.Widget _entriesTable(
     List<Map<String, dynamic>> entries, {
+    required String showId,
     bool repeatHeaders = false,
   }) {
     final header = pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold);
@@ -344,7 +351,10 @@ class CheckInSheetReportPdfBuilder {
 
           return pw.TableRow(
             children: [
-              _tableCell(_safe(entry, 'tattoo'), cell),
+              _tableCell(
+                printPackEarNumber(showId, _safe(entry, 'tattoo')),
+                cell,
+              ),
               _tableCell(_safe(entry, 'coop_number'), cell),
               _tableCell(_safe(entry, 'breed'), cell),
               _tableCell(_groupVarietyLabel(entry), cell),

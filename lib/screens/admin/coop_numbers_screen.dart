@@ -6,6 +6,9 @@ import 'package:ringmaster_show/services/ringmaster_backend.dart';
 
 import 'package:ringmaster_show/theme/app_theme.dart';
 
+import 'closeout/data/report_data_reader.dart';
+import 'print_packs/print_pack_ear_numbers.dart';
+
 class AdminCoopNumbersScreen extends StatefulWidget {
   final String showId;
   final String showName;
@@ -26,6 +29,7 @@ class _AdminCoopNumbersScreenState extends State<AdminCoopNumbersScreen> {
 
   bool _loading = true;
   bool _busy = false;
+  bool _meatPenNumbering = false;
   String _scopeMode = 'separate';
   String? _message;
   bool _messageIsError = false;
@@ -69,6 +73,11 @@ class _AdminCoopNumbersScreenState extends State<AdminCoopNumbersScreen> {
     }
 
     try {
+      if (widget.showId == houstonYouthMeatPenShowId) {
+        final rows = await _loadMeatPenAssignments();
+        _setAssignments(rows, mode: 'separate', meatPenNumbering: true);
+        return;
+      }
       final show = await _supabase
           .from('shows')
           .select('coop_numbering_mode')
@@ -236,19 +245,7 @@ class _AdminCoopNumbersScreenState extends State<AdminCoopNumbersScreen> {
         );
       }
 
-      newRows.sort(_compareRows);
-
-      if (!mounted) return;
-
-      for (final row in _rows) {
-        row.coopController.dispose();
-      }
-
-      setState(() {
-        _scopeMode = mode == 'combined' ? 'combined' : 'separate';
-        _rows = newRows;
-        _loading = false;
-      });
+      _setAssignments(newRows, mode: mode);
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -257,6 +254,59 @@ class _AdminCoopNumbersScreenState extends State<AdminCoopNumbersScreen> {
         _message = 'Failed to load coop numbers: ${_cleanError(error)}';
       });
     }
+  }
+
+  Future<List<_CoopAssignmentRow>> _loadMeatPenAssignments() async {
+    final rows = await readAllReportPages(
+      (from, to) => _supabase
+          .from('show_meat_pen_coop_numbers')
+          .select(
+            'entry_id,coop_number,entries!inner(meat_pen_id,breed,scratched_at)',
+          )
+          .eq('show_id', widget.showId)
+          .isFilter('entries.scratched_at', null)
+          .order('entry_id')
+          .range(from, to),
+    );
+    return rows.map((row) {
+      final entry = row['entries'] as Map;
+      return _CoopAssignmentRow(
+        animalId: '',
+        scope: 'youth',
+        breedName: (entry['breed'] ?? '').toString(),
+        coopNumber: row['coop_number'] as String,
+        variety: '',
+        className: 'Meat Pen',
+        sex: '',
+        tattoo: '',
+        penId: entry['meat_pen_id'] as String,
+        showLetters: '',
+        isManual: false,
+      );
+    }).toList();
+  }
+
+  void _setAssignments(
+    List<_CoopAssignmentRow> rows, {
+    required String mode,
+    bool meatPenNumbering = false,
+  }) {
+    if (!mounted) {
+      for (final row in rows) {
+        row.coopController.dispose();
+      }
+      return;
+    }
+    rows.sort(_compareRows);
+    for (final row in _rows) {
+      row.coopController.dispose();
+    }
+    setState(() {
+      _scopeMode = mode == 'combined' ? 'combined' : 'separate';
+      _meatPenNumbering = meatPenNumbering;
+      _rows = rows;
+      _loading = false;
+    });
   }
 
   int _scopeRank(String scope) {
@@ -276,6 +326,14 @@ class _AdminCoopNumbersScreenState extends State<AdminCoopNumbersScreen> {
   }
 
   int _compareRows(_CoopAssignmentRow a, _CoopAssignmentRow b) {
+    if (a.penId != null && b.penId != null) {
+      final aNumber = a.coopController.text;
+      final bNumber = b.coopController.text;
+      final byExhibitor = int.parse(
+        aNumber.split(' ').first,
+      ).compareTo(int.parse(bNumber.split(' ').first));
+      return byExhibitor == 0 ? aNumber.compareTo(bNumber) : byExhibitor;
+    }
     final scopeCompare = _scopeRank(a.scope).compareTo(_scopeRank(b.scope));
     if (scopeCompare != 0) return scopeCompare;
 
@@ -304,6 +362,7 @@ class _AdminCoopNumbersScreenState extends State<AdminCoopNumbersScreen> {
           row.className.toLowerCase().contains(query) ||
           row.sex.toLowerCase().contains(query) ||
           row.tattoo.toLowerCase().contains(query) ||
+          (row.penId?.toLowerCase().contains(query) ?? false) ||
           row.showLetters.toLowerCase().contains(query);
     }).toList();
   }
@@ -355,14 +414,19 @@ class _AdminCoopNumbersScreenState extends State<AdminCoopNumbersScreen> {
     });
 
     try {
-      final result = await _supabase.rpc(
-        'assign_show_coop_numbers',
-        params: {
-          'p_show_id': widget.showId,
-          'p_scope_mode': _scopeMode,
-          'p_overwrite_existing': overwrite,
-        },
-      );
+      final result = _meatPenNumbering
+          ? await _supabase.rpc(
+              'assign_show_meat_pen_coop_numbers',
+              params: {'p_show_id': widget.showId},
+            )
+          : await _supabase.rpc(
+              'assign_show_coop_numbers',
+              params: {
+                'p_show_id': widget.showId,
+                'p_scope_mode': _scopeMode,
+                'p_overwrite_existing': overwrite,
+              },
+            );
 
       await _load();
       if (!mounted) return;
@@ -587,6 +651,7 @@ class _AdminCoopNumbersScreenState extends State<AdminCoopNumbersScreen> {
                 child: TextField(
                   controller: row.coopController,
                   enabled: !_busy,
+                  readOnly: row.penId != null,
                   textCapitalization: TextCapitalization.characters,
                   decoration: const InputDecoration(
                     labelText: 'Coop #',
@@ -642,7 +707,9 @@ class _AdminCoopNumbersScreenState extends State<AdminCoopNumbersScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      row.tattoo.trim().isEmpty
+                      row.penId != null
+                          ? 'Pen ID ${row.penId}'
+                          : row.tattoo.trim().isEmpty
                           ? 'No tattoo / ear tag'
                           : 'Tattoo / Ear #: ${row.tattoo.trim()}',
                       style: const TextStyle(fontWeight: FontWeight.w600),
@@ -698,63 +765,67 @@ class _AdminCoopNumbersScreenState extends State<AdminCoopNumbersScreen> {
                     runSpacing: 10,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      const Text(
-                        'Numbering mode:',
-                        style: TextStyle(
-                          color: AppColors.headerForeground,
-                          fontWeight: FontWeight.w700,
+                      if (_meatPenNumbering)
+                        const Text('Exhibitor number + A or B'),
+                      if (!_meatPenNumbering) ...[
+                        const Text(
+                          'Numbering mode:',
+                          style: TextStyle(
+                            color: AppColors.headerForeground,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                      ),
-                      SegmentedButton<String>(
-                        style: ButtonStyle(
-                          backgroundColor: WidgetStateProperty.resolveWith((
-                            states,
-                          ) {
-                            if (states.contains(WidgetState.selected)) {
-                              return AppColors.surface;
-                            }
-                            return Colors.transparent;
-                          }),
-                          foregroundColor: WidgetStateProperty.resolveWith((
-                            states,
-                          ) {
-                            if (states.contains(WidgetState.disabled)) {
-                              return AppColors.headerForeground.withValues(
-                                alpha: .42,
-                              );
-                            }
-                            if (states.contains(WidgetState.selected)) {
-                              return AppColors.text;
-                            }
-                            return AppColors.headerForeground;
-                          }),
-                          side: WidgetStatePropertyAll(
-                            BorderSide(
-                              color: AppColors.headerForeground.withValues(
-                                alpha: .55,
+                        SegmentedButton<String>(
+                          style: ButtonStyle(
+                            backgroundColor: WidgetStateProperty.resolveWith((
+                              states,
+                            ) {
+                              if (states.contains(WidgetState.selected)) {
+                                return AppColors.surface;
+                              }
+                              return Colors.transparent;
+                            }),
+                            foregroundColor: WidgetStateProperty.resolveWith((
+                              states,
+                            ) {
+                              if (states.contains(WidgetState.disabled)) {
+                                return AppColors.headerForeground.withValues(
+                                  alpha: .42,
+                                );
+                              }
+                              if (states.contains(WidgetState.selected)) {
+                                return AppColors.text;
+                              }
+                              return AppColors.headerForeground;
+                            }),
+                            side: WidgetStatePropertyAll(
+                              BorderSide(
+                                color: AppColors.headerForeground.withValues(
+                                  alpha: .55,
+                                ),
                               ),
                             ),
                           ),
+                          segments: const [
+                            ButtonSegment<String>(
+                              value: 'separate',
+                              label: Text('Separate Open / Youth'),
+                              icon: Icon(Icons.call_split),
+                            ),
+                            ButtonSegment<String>(
+                              value: 'combined',
+                              label: Text('Intermix Open / Youth'),
+                              icon: Icon(Icons.merge_type),
+                            ),
+                          ],
+                          selected: {_scopeMode},
+                          onSelectionChanged: _busy
+                              ? null
+                              : (selection) {
+                                  setState(() => _scopeMode = selection.first);
+                                },
                         ),
-                        segments: const [
-                          ButtonSegment<String>(
-                            value: 'separate',
-                            label: Text('Separate Open / Youth'),
-                            icon: Icon(Icons.call_split),
-                          ),
-                          ButtonSegment<String>(
-                            value: 'combined',
-                            label: Text('Intermix Open / Youth'),
-                            icon: Icon(Icons.merge_type),
-                          ),
-                        ],
-                        selected: {_scopeMode},
-                        onSelectionChanged: _busy
-                            ? null
-                            : (selection) {
-                                setState(() => _scopeMode = selection.first);
-                              },
-                      ),
+                      ],
                       OutlinedButton.icon(
                         onPressed: _busy
                             ? null
@@ -762,23 +833,25 @@ class _AdminCoopNumbersScreenState extends State<AdminCoopNumbersScreen> {
                         icon: const Icon(Icons.add_circle_outline),
                         label: const Text('Generate Missing'),
                       ),
-                      OutlinedButton.icon(
-                        onPressed: _busy
-                            ? null
-                            : () => _generate(overwrite: true),
-                        icon: const Icon(Icons.refresh),
-                        label: const Text('Regenerate All'),
-                      ),
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.red.shade100,
-                          disabledForegroundColor: AppColors.headerForeground
-                              .withValues(alpha: .35),
+                      if (!_meatPenNumbering) ...[
+                        OutlinedButton.icon(
+                          onPressed: _busy
+                              ? null
+                              : () => _generate(overwrite: true),
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('Regenerate All'),
                         ),
-                        onPressed: _busy || _rows.isEmpty ? null : _clearAll,
-                        icon: const Icon(Icons.clear_all),
-                        label: const Text('Clear All'),
-                      ),
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.red.shade100,
+                            disabledForegroundColor: AppColors.headerForeground
+                                .withValues(alpha: .35),
+                          ),
+                          onPressed: _busy || _rows.isEmpty ? null : _clearAll,
+                          icon: const Icon(Icons.clear_all),
+                          label: const Text('Clear All'),
+                        ),
+                      ],
                     ],
                   ),
                   const SizedBox(height: 12),
@@ -845,21 +918,23 @@ class _AdminCoopNumbersScreenState extends State<AdminCoopNumbersScreen> {
                                 _buildAssignmentCard(filteredRows[index]),
                           ),
                   ),
-                  const SizedBox(height: 12),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        disabledBackgroundColor: AppColors.primaryButton
-                            .withValues(alpha: .35),
-                        disabledForegroundColor: AppColors.primaryButtonText
-                            .withValues(alpha: .45),
+                  if (!_meatPenNumbering) ...[
+                    const SizedBox(height: 12),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          disabledBackgroundColor: AppColors.primaryButton
+                              .withValues(alpha: .35),
+                          disabledForegroundColor: AppColors.primaryButtonText
+                              .withValues(alpha: .45),
+                        ),
+                        onPressed: _busy || _rows.isEmpty ? null : _save,
+                        icon: const Icon(Icons.save),
+                        label: const Text('Save Changes'),
                       ),
-                      onPressed: _busy || _rows.isEmpty ? null : _save,
-                      icon: const Icon(Icons.save),
-                      label: const Text('Save Changes'),
                     ),
-                  ),
+                  ],
                 ],
               ],
             ),
@@ -880,6 +955,7 @@ class _CoopAssignmentRow {
   final String tattoo;
   final String showLetters;
   final bool isManual;
+  final String? penId;
   final TextEditingController coopController;
 
   _CoopAssignmentRow({
@@ -893,6 +969,7 @@ class _CoopAssignmentRow {
     required this.tattoo,
     required this.showLetters,
     required this.isManual,
+    this.penId,
   }) : coopController = TextEditingController(text: coopNumber);
 
   String get scopeLabel {

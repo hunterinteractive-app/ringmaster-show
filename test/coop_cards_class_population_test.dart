@@ -5,11 +5,91 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:supabase/supabase.dart';
 import 'package:ringmaster_show/screens/admin/closeout/data/loaders/coop_cards_report_loader.dart';
+import 'package:ringmaster_show/screens/admin/print_packs/print_pack_ear_numbers.dart';
 
 void main() {
+  test('Houston print packs leave the ear field blank for this show only', () {
+    const tattoo = 'MP-000123 | A / B / C';
+    expect(printPackEarNumber(houstonYouthMeatPenShowId, tattoo), isEmpty);
+    expect(printPackEarNumber('other-meat-pen-show', tattoo), tattoo);
+  });
+
+  test('meat pens without animal IDs get separate coop cards', () async {
+    final pens = [
+      for (final (entry, exhibitor, penId) in [
+        ('entry-one', 'exhibitor-one', 'MP-000010'),
+        ('entry-two', 'exhibitor-one', 'MP-000011'),
+        ('entry-three', 'exhibitor-two', 'MP-000012'),
+      ])
+        {
+          'id': entry,
+          'entry_id': entry,
+          'exhibitor_id': exhibitor,
+          'section_id': 'youth',
+          'section_kind': 'youth',
+          'species': 'rabbit',
+          'breed': 'New Zealand',
+          'class_name': 'Meat Pen',
+          'tattoo': penId,
+        },
+    ];
+    final client = SupabaseClient(
+      'http://fixture.invalid',
+      'fixture-key',
+      authOptions: const AuthClientOptions(autoRefreshToken: false),
+      httpClient: MockClient((request) async {
+        final offset = int.parse(request.url.queryParameters['offset'] ?? '0');
+        final Object data = switch (request.url.path) {
+          '/rest/v1/shows' => {
+            'id': houstonYouthMeatPenShowId,
+            'coop_numbering_mode': 'separate',
+          },
+          '/rest/v1/show_sections' => [
+            {'id': 'youth', 'kind': 'youth', 'letter': 'A', 'sort_order': 1},
+          ],
+          '/rest/v1/rpc/report_checkin_entries' ||
+          '/rest/v1/entries' => pens.skip(offset).toList(),
+          '/rest/v1/exhibitors' => [
+            {'id': 'exhibitor-one', 'exhibitor_number': 1000},
+            {'id': 'exhibitor-two', 'exhibitor_number': 999},
+          ].skip(offset).toList(),
+          '/rest/v1/show_meat_pen_coop_numbers' => [
+            {'entry_id': 'entry-one', 'coop_number': '1000 A'},
+            {'entry_id': 'entry-two', 'coop_number': '1000 B'},
+            {'entry_id': 'entry-three', 'coop_number': '999 A'},
+          ].skip(offset).toList(),
+          '/rest/v1/show_animal_coop_numbers' => [],
+          _ => throw StateError('Unexpected request: ${request.url.path}'),
+        };
+        return http.Response(
+          jsonEncode(data),
+          200,
+          request: request,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    addTearDown(client.dispose);
+    final result = await CoopCardsReportLoader(
+      supabase: client,
+    ).load(showId: houstonYouthMeatPenShowId, scope: 'youth');
+    expect(result.cards.map((card) => card.coopNumber), [
+      '999 A',
+      '1000 A',
+      '1000 B',
+    ]);
+    for (final card in result.cards) {
+      expect(card.animalId, isEmpty);
+      expect(card.classEntryCount, 3);
+      expect(card.classExhibitorCount, 2);
+    }
+  });
+
   test(
     'Prejunior spellings share their own population, separate from Junior',
     () async {
+      String animalId(int index) =>
+          '10000000-0000-4000-8000-${index.toString().padLeft(12, '0')}';
       final rows = [
         for (final (i, age) in [
           (1, 'PREJUNIOR BUCK'),
@@ -21,7 +101,7 @@ void main() {
           {
             'id': 'entry$i',
             'entry_id': 'entry$i',
-            'animal_id': 'animal$i',
+            'animal_id': animalId(i),
             'exhibitor_id': 'ex$i',
             'section_id': 'open',
             'section_kind': 'OPEN',
@@ -62,14 +142,16 @@ void main() {
                   {'id': 'ex$n', 'exhibitor_number': '$n'},
               ].skip(offset).toList();
             case '/rest/v1/show_animal_coop_numbers':
-              data = [
-                for (var n = 1; n <= 5; n++)
-                  {
-                    'animal_id': 'animal$n',
-                    'scope': 'open',
-                    'coop_number': '$n',
-                  },
-              ].skip(offset).toList();
+              data = request.url.queryParameters.containsKey('or')
+                  ? []
+                  : [
+                      for (var n = 1; n <= 5; n++)
+                        {
+                          'animal_id': animalId(n),
+                          'scope': 'open',
+                          'coop_number': '$n',
+                        },
+                    ];
             default:
               throw StateError('Unexpected request: ${request.url.path}');
           }

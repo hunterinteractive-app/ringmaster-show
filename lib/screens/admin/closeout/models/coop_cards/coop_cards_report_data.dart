@@ -166,11 +166,14 @@ class CoopCardRow {
   }
 
   String get coopPrefix {
-    return coopNumber.replaceAll(RegExp(r'\d+$'), '').trim().toUpperCase();
+    return coopNumber
+        .replaceAll(RegExp(r'\d+(?: [AB])?$'), '')
+        .trim()
+        .toUpperCase();
   }
 
   String get coopSequence {
-    final match = RegExp(r'(\d+)$').firstMatch(coopNumber.trim());
+    final match = RegExp(r'(\d+)(?: [AB])?$').firstMatch(coopNumber.trim());
     return match?.group(1) ?? coopNumber.trim();
   }
 

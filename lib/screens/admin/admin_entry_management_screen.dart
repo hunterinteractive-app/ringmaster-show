@@ -407,6 +407,11 @@ class _AdminEntryManagementScreenState
           ? ''
           : (coopNumberByAnimalAndScope['$animalId|$scope'] ?? '');
     }
+    await attachMeatPenCoopNumbers(
+      supabase,
+      showId: widget.showId,
+      rows: loadedEntries,
+    );
     _entries = loadedEntries;
   }
 

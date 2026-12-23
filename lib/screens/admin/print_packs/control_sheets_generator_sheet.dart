@@ -17,6 +17,7 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../closeout/utils/breed_results_detail_order.dart';
 import 'print_pack_pdf_helpers.dart';
+import 'print_pack_ear_numbers.dart';
 import 'control_sheet_labels.dart';
 import 'control_sheet_footer.dart';
 import 'control_sheet_judging_order.dart';
@@ -276,6 +277,7 @@ class _ControlSheetsGeneratorSheetState
   }
 
   String _animalPrintLabel(Map<String, dynamic> row) {
+    if (printPackLeavesEarNumbersBlank(widget.showId)) return '';
     final name = _safe(row, 'animal_name');
     final tattoo = _safe(row, 'tattoo').toUpperCase();
 
@@ -295,7 +297,7 @@ class _ControlSheetsGeneratorSheetState
       (e[k] ?? '').toString().trim();
 
   int _coopNumberSortValue(String value) {
-    final match = RegExp(r'(\d+)$').firstMatch(value.trim());
+    final match = RegExp(r'(\d+)(?: [AB])?$').firstMatch(value.trim());
     return match == null ? 999999 : int.tryParse(match.group(1)!) ?? 999999;
   }
 
@@ -527,7 +529,7 @@ class _ControlSheetsGeneratorSheetState
       supabase,
       table: 'entries',
       columns:
-          'id,is_fur,fur_variety,variety,animal_id,judged_by_show_judge_id,'
+          'id,is_fur,fur_variety,variety,animal_id,meat_pen_id,judged_by_show_judge_id,'
           'entry_label_recognition_context',
       ids: rpcEntryIds,
     );
@@ -549,6 +551,7 @@ class _ControlSheetsGeneratorSheetState
       if (flags['is_fur'] == true) row['variety'] = flags['variety'];
       row['is_wool'] = false;
       row['animal_id'] = flags['animal_id'];
+      row['meat_pen_id'] = flags['meat_pen_id'];
       row['judged_by_show_judge_id'] = flags['judged_by_show_judge_id'];
       row['entry_label_recognition_context'] =
           flags['entry_label_recognition_context'];
@@ -752,6 +755,11 @@ class _ControlSheetsGeneratorSheetState
           ? ''
           : (coopByAnimalAndScope['$animalId|$scope'] ?? '');
     }
+    await attachMeatPenCoopNumbers(
+      supabase,
+      showId: widget.showId,
+      rows: dedupedRows,
+    );
 
     // Superintendent assignments are synced to entries. Resolve the assigned
     // judge once here so each printed class can carry the same judge name the
@@ -1419,6 +1427,9 @@ class _ControlSheetsGeneratorSheetState
             _safe(a, 'coop_number'),
           ).compareTo(_coopNumberSortValue(_safe(b, 'coop_number')));
           if (coopCompare != 0) return coopCompare;
+          if (printPackLeavesEarNumbersBlank(widget.showId)) {
+            return _safe(a, 'coop_number').compareTo(_safe(b, 'coop_number'));
+          }
           return _animalPrintLabel(a).compareTo(_animalPrintLabel(b));
         });
 
@@ -2034,6 +2045,13 @@ class _ControlSheetsGeneratorSheetState
             _safe(a, 'coop_number'),
           ).compareTo(_coopNumberSortValue(_safe(b, 'coop_number')));
           if (coop != 0) return coop;
+          if (printPackLeavesEarNumbersBlank(widget.showId)) {
+            final label = _safe(
+              a,
+              'coop_number',
+            ).compareTo(_safe(b, 'coop_number'));
+            if (label != 0) return label;
+          }
           final tattoo = _animalPrintLabel(a).compareTo(_animalPrintLabel(b));
           return tattoo != 0 ? tattoo : entryId(a).compareTo(entryId(b));
         });

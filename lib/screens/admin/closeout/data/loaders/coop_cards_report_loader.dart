@@ -52,20 +52,48 @@ class CoopCardsReportLoader {
     final reportRows = await _loadCheckInRows(normalizedShowId);
     await _attachAnimalIds(reportRows);
     await _attachExhibitorDetails(reportRows);
+    final coopByPenEntry = await attachMeatPenCoopNumbers(
+      supabase,
+      showId: normalizedShowId,
+      rows: reportRows,
+    );
 
     final assignments = await _loadAssignments(
       normalizedShowId,
       scope: assignmentScopeFilter,
     );
 
-    final activeRows = reportRows.where((row) {
-      return _safe(row, 'animal_id').isNotEmpty;
-    }).toList();
+    final activeRows = <Map<String, dynamic>>[];
 
     final rowsByAnimalId = <String, List<Map<String, dynamic>>>{};
-    for (final row in activeRows) {
+    final pensByEntryId = <String, Map<String, dynamic>>{};
+    for (final row in reportRows) {
       final animalId = _safe(row, 'animal_id');
-      rowsByAnimalId.putIfAbsent(animalId, () => []).add(row);
+      if (animalId.isNotEmpty) {
+        activeRows.add(row);
+        rowsByAnimalId.putIfAbsent(animalId, () => []).add(row);
+      } else if (coopByPenEntry[reportEntryId(row)] case final number?) {
+        final section = sectionById[_safe(row, 'section_id')];
+        final kind =
+            (section == null
+                    ? _safe(row, 'section_kind')
+                    : _safe(section, 'kind'))
+                .toLowerCase();
+        if (kind != 'open' && kind != 'youth') continue;
+        final scope = numberingMode == 'combined' ? 'all' : kind;
+        if (assignmentScopeFilter.isNotEmpty &&
+            scope != assignmentScopeFilter) {
+          continue;
+        }
+        activeRows.add(row);
+        final entryId = reportEntryId(row);
+        pensByEntryId[entryId] = row;
+        assignments.add({
+          'entry_id': entryId,
+          'scope': scope,
+          'coop_number': number,
+        });
+      }
     }
 
     final classStats = _buildClassStats(
@@ -79,12 +107,15 @@ class CoopCardsReportLoader {
 
     for (final assignment in assignments) {
       final animalId = _safe(assignment, 'animal_id');
+      final pen = pensByEntryId[_safe(assignment, 'entry_id')];
       final assignmentScope = _safe(assignment, 'scope').toLowerCase();
       final coopNumber = _safe(assignment, 'coop_number');
 
-      if (animalId.isEmpty || coopNumber.isEmpty) continue;
+      if ((animalId.isEmpty && pen == null) || coopNumber.isEmpty) continue;
 
-      final animalRows = rowsByAnimalId[animalId] ?? const [];
+      final animalRows = pen == null
+          ? rowsByAnimalId[animalId] ?? const []
+          : [pen];
       final scopedRows = animalRows.where((row) {
         final sectionId = _safe(row, 'section_id');
         final section = sectionById[sectionId];
@@ -416,7 +447,7 @@ class CoopCardsReportLoader {
       final animalId = _safe(row, 'animal_id');
       final exhibitorId = _safe(row, 'exhibitor_id');
 
-      if (animalId.isNotEmpty) stat.animalIds.add(animalId);
+      stat.animalIds.add(animalId.isNotEmpty ? animalId : reportEntryId(row));
       if (exhibitorId.isNotEmpty) stat.exhibitorIds.add(exhibitorId);
     }
 

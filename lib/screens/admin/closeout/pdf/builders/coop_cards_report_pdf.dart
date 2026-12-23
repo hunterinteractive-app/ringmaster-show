@@ -5,6 +5,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../../models/coop_cards/coop_cards_report_data.dart';
+import '../../../print_packs/print_pack_ear_numbers.dart';
 
 class CoopCardsReportPdfBuilder {
   static const double _cardWidth = 4.0 * PdfPageFormat.inch;
@@ -145,7 +146,7 @@ class CoopCardsReportPdfBuilder {
         children: [
           _buildTopBand(data, card),
           pw.SizedBox(height: 3),
-          _buildAnimalDetails(card),
+          _buildAnimalDetails(data.showId, card),
           pw.SizedBox(height: 4),
           _buildExhibitorSection(card),
           pw.SizedBox(height: 4),
@@ -318,7 +319,7 @@ class CoopCardsReportPdfBuilder {
     );
   }
 
-  pw.Widget _buildAnimalDetails(CoopCardRow card) {
+  pw.Widget _buildAnimalDetails(String showId, CoopCardRow card) {
     return pw.Container(
       padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 4),
       decoration: pw.BoxDecoration(
@@ -330,7 +331,8 @@ class CoopCardsReportPdfBuilder {
         children: [
           _detailLine(
             leftLabel: 'Ear No.',
-            leftValue: card.tattoo,
+            leftValue: printPackEarNumber(showId, card.tattoo),
+            leftEmptyValue: printPackLeavesEarNumbersBlank(showId) ? '' : '-',
             rightLabel: 'Animal Name',
             rightValue: card.animalName,
           ),
@@ -450,13 +452,20 @@ class CoopCardsReportPdfBuilder {
     required String leftValue,
     required String rightLabel,
     required String rightValue,
+    String leftEmptyValue = '-',
   }) {
     return pw.SizedBox(
       height: 12,
       child: pw.Row(
         crossAxisAlignment: pw.CrossAxisAlignment.center,
         children: [
-          pw.Expanded(child: _labelValue(leftLabel, leftValue)),
+          pw.Expanded(
+            child: _labelValue(
+              leftLabel,
+              leftValue,
+              emptyValue: leftEmptyValue,
+            ),
+          ),
           pw.SizedBox(width: 8),
           pw.Expanded(child: _labelValue(rightLabel, rightValue)),
         ],
@@ -468,8 +477,8 @@ class CoopCardsReportPdfBuilder {
     return pw.SizedBox(height: 12, child: _labelValue(label, value));
   }
 
-  pw.Widget _labelValue(String label, String value) {
-    final displayValue = value.trim().isEmpty ? '-' : value.trim();
+  pw.Widget _labelValue(String label, String value, {String emptyValue = '-'}) {
+    final displayValue = value.trim().isEmpty ? emptyValue : value.trim();
 
     return pw.Row(
       crossAxisAlignment: pw.CrossAxisAlignment.start,

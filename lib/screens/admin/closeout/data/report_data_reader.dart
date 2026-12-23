@@ -3,6 +3,41 @@ import 'package:supabase/supabase.dart';
 
 typedef ReportRows = List<Map<String, dynamic>>;
 
+String reportEntryId(Map<String, dynamic> row) {
+  final entryId = (row['entry_id'] ?? '').toString().trim();
+  return entryId.isNotEmpty ? entryId : (row['id'] ?? '').toString().trim();
+}
+
+Future<Map<String, String>> attachMeatPenCoopNumbers(
+  SupabaseClient client, {
+  required String showId,
+  required ReportRows rows,
+}) async {
+  final pens = rows.where((row) {
+    final className = (row['class_name'] ?? '').toString().trim().toLowerCase();
+    return const {'meat pen', 'meat pens', 'meat_pen'}.contains(className) ||
+        (row['meat_pen_id'] ?? '').toString().isNotEmpty;
+  }).toList();
+  final assignments = await loadReportRowsByIds(
+    client,
+    table: 'show_meat_pen_coop_numbers',
+    columns: 'entry_id,coop_number',
+    ids: pens.map(reportEntryId),
+    idColumn: 'entry_id',
+    orderColumns: const ['entry_id'],
+    filters: {'show_id': showId},
+  );
+  final byEntry = <String, String>{
+    for (final assignment in assignments)
+      assignment['entry_id'] as String: assignment['coop_number'] as String,
+  };
+  for (final pen in pens) {
+    final number = byEntry[reportEntryId(pen)];
+    if (number != null) pen['coop_number'] = number;
+  }
+  return byEntry;
+}
+
 /// Read to exhaustion, including when the server caps a page below pageSize.
 /// The query must supply a stable order (or retain its reporting RPC's order).
 /// A failed page propagates: a partial report must not look successful.

@@ -73,6 +73,7 @@ jobs:
           test/control_sheet_page_order_test.dart
           test/control_sheet_species_pdf_test.dart
           test/control_sheet_judging_order_test.dart
+          test/coop_cards_class_population_test.dart
           test/closeout_status_error_message_test.dart
           test/results_readiness_details_test.dart
           test/final_award_readiness_display_test.dart

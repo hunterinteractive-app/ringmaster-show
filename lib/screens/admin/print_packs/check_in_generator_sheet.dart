@@ -13,6 +13,7 @@ import 'package:ringmaster_show/utils/species_sex.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import 'print_pack_ear_numbers.dart';
 import 'print_pack_pdf_helpers.dart';
 import '../../../services/show_wave_schedule.dart';
 import 'package:intl/intl.dart';
@@ -293,6 +294,7 @@ class _CheckInGeneratorSheetState extends State<CheckInGeneratorSheet> {
           : (coopNumberByAnimalAndScope['$animalId|$scope'] ?? '');
       normalizeSpeciesSexPresentation(entry);
     }
+    await attachMeatPenCoopNumbers(supabase, showId: widget.showId, rows: list);
 
     int toInt(dynamic value, [int fallback = 9999]) {
       if (value == null) return fallback;
@@ -1210,7 +1212,10 @@ class _CheckInGeneratorSheetState extends State<CheckInGeneratorSheet> {
                 children: [
                   pw.Padding(
                     padding: const pw.EdgeInsets.all(6),
-                    child: pw.Text(_safe(e, 'tattoo'), style: style),
+                    child: pw.Text(
+                      printPackEarNumber(widget.showId, _safe(e, 'tattoo')),
+                      style: style,
+                    ),
                   ),
                   pw.Padding(
                     padding: const pw.EdgeInsets.all(6),
