@@ -1,20 +1,28 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 set local search_path = public, extensions;
-select plan(10);
+select plan(16);
 
 create temporary table coop_fixture (name text primary key, id uuid not null default gen_random_uuid());
-insert into coop_fixture (name) values ('staff'), ('buyer'), ('show'), ('section'), ('first'), ('second'), ('late'), ('a'), ('b'), ('c'), ('d'), ('extra');
+insert into coop_fixture (name) values
+  ('staff'), ('buyer'), ('show'), ('section'), ('first'), ('second'), ('late'),
+  ('a'), ('b'), ('c'), ('d'), ('extra'), ('kyle-show'), ('kyle-other-show');
+insert into coop_fixture (name,id) values ('kyle','bca983ed-59ac-4615-a9a7-a2ce56d3d8e8');
 create function pg_temp.coop_id(text) returns uuid language sql stable as $$
   select id from coop_fixture where name = $1;
 $$;
 grant select on coop_fixture to authenticated;
 insert into auth.users(id, aud, role, email)
 select id, 'authenticated', 'authenticated', id || '@example.invalid'
-from coop_fixture where name in ('staff', 'buyer');
+from coop_fixture where name in ('staff', 'buyer', 'kyle')
+on conflict (id) do nothing;
 insert into public.shows(id, created_by, owner_user_id, name, start_date, end_date, is_published, is_test)
 values (pg_temp.coop_id('show'), pg_temp.coop_id('staff'), pg_temp.coop_id('staff'), 'Meat pen coop fixture', current_date, current_date, true, true);
+insert into public.shows(id, created_by, owner_user_id, name, start_date, end_date, is_published, is_test)
+select id, pg_temp.coop_id('kyle'), pg_temp.coop_id('kyle'), name, current_date, current_date, true, true
+from coop_fixture where name in ('kyle-show', 'kyle-other-show');
 insert into meat_pens_private.enabled_shows values (pg_temp.coop_id('show'));
+insert into meat_pens_private.enabled_shows values (pg_temp.coop_id('kyle-show'));
 insert into public.show_sections(id, show_id, letter, display_name, kind, breed_scope, allow_meat_classes)
 values (pg_temp.coop_id('section'), pg_temp.coop_id('show'), 'A', 'Youth Meat Pen', 'youth', 'meat_only', true);
 insert into public.show_commercial_classes(show_id, class_code, display_name, is_enabled)
@@ -62,6 +70,26 @@ values (pg_temp.coop_id('extra'),pg_temp.coop_id('show'),pg_temp.coop_id('sectio
   'rabbit','New Zealand','Pending','Meat Pen','entered','{}');
 select throws_like($$select meat_pens_private.assign_coop_numbers(pg_temp.coop_id('show'))$$,
   '%no available A/B slot%', 'unexpected third pen fails without renumbering');
+
+select set_config('request.jwt.claim.sub', pg_temp.coop_id('staff')::text,true);
+set local role authenticated;
+select ok(not public.meat_pen_coop_printing_enabled(pg_temp.coop_id('show')),
+  'a different owner cannot enable Kyle’s print format even with meat pen registration');
+select is((select count(*)::int from public.show_meat_pen_coop_numbers where show_id=pg_temp.coop_id('show')),
+  0,'even staff of another owner’s show cannot retrieve sequential assignments');
+select throws_like($$select public.assign_show_meat_pen_coop_numbers(pg_temp.coop_id('show'))$$,
+  '%unavailable for this show%', 'another owner cannot use sequential generation');
+reset role;
+
+select set_config('request.jwt.claim.sub', pg_temp.coop_id('kyle')::text,true);
+set local role authenticated;
+select ok(public.meat_pen_coop_printing_enabled(pg_temp.coop_id('kyle-show')),
+  'Kyle can use the print options for a show with meat pen registration');
+select ok(not public.meat_pen_coop_printing_enabled(pg_temp.coop_id('kyle-other-show')),
+  'Kyle’s other shows retain the standard print options');
+select is(public.assign_show_meat_pen_coop_numbers(pg_temp.coop_id('kyle-show')),0,
+  'Kyle can use the normal generation endpoint on an eligible show');
+reset role;
 
 select * from finish();
 rollback;

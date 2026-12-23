@@ -5,7 +5,6 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../../models/coop_cards/coop_cards_report_data.dart';
-import '../../../print_packs/print_pack_ear_numbers.dart';
 
 class CoopCardsReportPdfBuilder {
   static const double _cardWidth = 4.0 * PdfPageFormat.inch;
@@ -146,7 +145,7 @@ class CoopCardsReportPdfBuilder {
         children: [
           _buildTopBand(data, card),
           pw.SizedBox(height: 3),
-          _buildAnimalDetails(data.showId, card),
+          _buildAnimalDetails(card),
           pw.SizedBox(height: 4),
           _buildExhibitorSection(card),
           pw.SizedBox(height: 4),
@@ -319,7 +318,7 @@ class CoopCardsReportPdfBuilder {
     );
   }
 
-  pw.Widget _buildAnimalDetails(String showId, CoopCardRow card) {
+  pw.Widget _buildAnimalDetails(CoopCardRow card) {
     return pw.Container(
       padding: const pw.EdgeInsets.symmetric(horizontal: 7, vertical: 4),
       decoration: pw.BoxDecoration(
@@ -331,8 +330,8 @@ class CoopCardsReportPdfBuilder {
         children: [
           _detailLine(
             leftLabel: 'Ear No.',
-            leftValue: printPackEarNumber(showId, card.tattoo),
-            leftEmptyValue: printPackLeavesEarNumbersBlank(showId) ? '' : '-',
+            leftValue: card.leaveEarNumberBlank ? '' : card.tattoo,
+            leftEmptyValue: card.leaveEarNumberBlank ? '' : '-',
             rightLabel: 'Animal Name',
             rightValue: card.animalName,
           ),
@@ -493,14 +492,20 @@ class CoopCardsReportPdfBuilder {
         pw.Expanded(
           child: pw.SizedBox(
             height: 12,
-            child: pw.FittedBox(
-              fit: pw.BoxFit.scaleDown,
-              alignment: pw.Alignment.centerLeft,
-              child: pw.Text(
-                displayValue,
-                style: pw.TextStyle(font: boldFont, fontSize: 8.7, color: _ink),
-              ),
-            ),
+            child: displayValue.isEmpty
+                ? null
+                : pw.FittedBox(
+                    fit: pw.BoxFit.scaleDown,
+                    alignment: pw.Alignment.centerLeft,
+                    child: pw.Text(
+                      displayValue,
+                      style: pw.TextStyle(
+                        font: boldFont,
+                        fontSize: 8.7,
+                        color: _ink,
+                      ),
+                    ),
+                  ),
           ),
         ),
       ],

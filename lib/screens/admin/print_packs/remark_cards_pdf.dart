@@ -1,6 +1,8 @@
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+import 'print_pack_ear_numbers.dart';
+
 /// Shared by the print dialog and PDF layout regression tests.
 class RemarkCardsPdfBuilder {
   final String showName;
@@ -247,7 +249,7 @@ class RemarkCardsPdfBuilder {
             pw.Expanded(
               child: _lineField(
                 label: 'Ear No.',
-                value: _safe(row, 'tattoo'),
+                value: printPackEarNumber(row),
                 height: 13,
                 labelSize: 6.5,
                 valueSize: 7,
@@ -396,7 +398,7 @@ class RemarkCardsPdfBuilder {
                           pw.Expanded(
                             child: _lineField(
                               label: 'Ear No.',
-                              value: _safe(row, 'tattoo'),
+                              value: printPackEarNumber(row),
                             ),
                           ),
                           pw.SizedBox(width: 8),

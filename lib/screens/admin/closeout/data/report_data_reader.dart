@@ -1,12 +1,24 @@
 import 'package:ringmaster_show/reporting_core/network/transient_retry.dart';
 import 'package:supabase/supabase.dart';
 
+import '../../print_packs/print_pack_ear_numbers.dart';
+
 typedef ReportRows = List<Map<String, dynamic>>;
 
 String reportEntryId(Map<String, dynamic> row) {
   final entryId = (row['entry_id'] ?? '').toString().trim();
   return entryId.isNotEmpty ? entryId : (row['id'] ?? '').toString().trim();
 }
+
+Future<bool> meatPenCoopPrintingEnabled(
+  SupabaseClient client,
+  String showId,
+) async =>
+    await client.rpc(
+      'meat_pen_coop_printing_enabled',
+      params: {'p_show_id': showId},
+    ) ==
+    true;
 
 Future<Map<String, String>> attachMeatPenCoopNumbers(
   SupabaseClient client, {
@@ -18,6 +30,9 @@ Future<Map<String, String>> attachMeatPenCoopNumbers(
     return const {'meat pen', 'meat pens', 'meat_pen'}.contains(className) ||
         (row['meat_pen_id'] ?? '').toString().isNotEmpty;
   }).toList();
+  if (pens.isEmpty || !await meatPenCoopPrintingEnabled(client, showId)) {
+    return {};
+  }
   final assignments = await loadReportRowsByIds(
     client,
     table: 'show_meat_pen_coop_numbers',
@@ -32,6 +47,7 @@ Future<Map<String, String>> attachMeatPenCoopNumbers(
       assignment['entry_id'] as String: assignment['coop_number'] as String,
   };
   for (final pen in pens) {
+    pen[blankPrintedEarNumber] = true;
     final number = byEntry[reportEntryId(pen)];
     if (number != null) pen['coop_number'] = number;
   }

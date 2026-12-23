@@ -2,13 +2,18 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'package:ringmaster_show/screens/admin/print_packs/print_pack_ear_numbers.dart';
 import 'package:ringmaster_show/screens/admin/print_packs/remark_cards_pdf.dart';
 
 void main() {
   final hasPoppler = Process.runSync('which', ['pdftotext']).exitCode == 0;
-  for (final runners in [true, false]) {
+  for (final (runners, blankEar) in [
+    (true, false),
+    (false, false),
+    (true, true),
+  ]) {
     test(
-      'remark cards keep all fields on page with runners=$runners',
+      'remark cards fit with runners=$runners and blank ear fields=$blankEar',
       () async {
         pw.Font font(String name) => pw.Font.ttf(
           ByteData.sublistView(
@@ -23,7 +28,8 @@ void main() {
           3,
           (i) => <String, dynamic>{
             'tattoo': 'EAR$i',
-            'coop_number': 'COOP$i',
+            'coop_number': blankEar ? ['1 A', '1 B', '2 A'][i] : 'COOP$i',
+            if (blankEar) blankPrintedEarNumber: true,
             'exhibitor_label': 'Test Exhibitor',
             'breed': 'American Fuzzy Lop',
             'variety': 'Broken',
@@ -35,10 +41,9 @@ void main() {
           showName: 'North Country R&CBA Triple Fall Show',
           includeRunnerCards: runners,
         ).build(entries: rows, theme: theme, showDateLabel: '09/12/2026');
-        final dir = Directory('tmp/pdfs')..createSync(recursive: true);
-        final file = File(
-          '${dir.path}/remark-cards-${runners ? 'runners' : 'plain'}.pdf',
-        );
+        final dir = Directory.systemTemp.createTempSync('remark-card-layout-');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final file = File('${dir.path}/remark-cards.pdf');
         await file.writeAsBytes(await doc.save());
         final result = await Process.run('pdftotext', [
           '-bbox',
@@ -49,10 +54,34 @@ void main() {
         final xml = result.stdout.toString();
         expect(RegExp('<page ').allMatches(xml).length, 2);
         expect(RegExp('>DETACHABLE<').allMatches(xml).length, runners ? 3 : 0);
-        // Every tattoo must appear in the main card and (when enabled) its runner.
+        if (blankEar) {
+          final layout = await Process.run('pdftotext', [
+            '-layout',
+            file.path,
+            '-',
+          ]);
+          expect(layout.exitCode, 0);
+          for (final coop in ['1 A', '1 B', '2 A']) {
+            expect(
+              RegExp(
+                'Coop No\\.\\s+$coop\\b',
+              ).allMatches(layout.stdout as String),
+              hasLength(2),
+            );
+          }
+        }
         for (var i = 0; i < 3; i++) {
-          expect(RegExp('>EAR$i<').allMatches(xml).length, runners ? 2 : 1);
-          expect(RegExp('>COOP$i<').allMatches(xml).length, runners ? 2 : 1);
+          expect(
+            RegExp('>EAR$i<').allMatches(xml).length,
+            blankEar
+                ? 0
+                : runners
+                ? 2
+                : 1,
+          );
+          if (!blankEar) {
+            expect(RegExp('>COOP$i<').allMatches(xml).length, runners ? 2 : 1);
+          }
         }
         for (final match in RegExp('yMax="([0-9.]+)"').allMatches(xml)) {
           expect(

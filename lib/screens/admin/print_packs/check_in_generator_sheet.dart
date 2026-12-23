@@ -1212,10 +1212,7 @@ class _CheckInGeneratorSheetState extends State<CheckInGeneratorSheet> {
                 children: [
                   pw.Padding(
                     padding: const pw.EdgeInsets.all(6),
-                    child: pw.Text(
-                      printPackEarNumber(widget.showId, _safe(e, 'tattoo')),
-                      style: style,
-                    ),
+                    child: pw.Text(printPackEarNumber(e), style: style),
                   ),
                   pw.Padding(
                     padding: const pw.EdgeInsets.all(6),

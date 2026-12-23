@@ -137,6 +137,7 @@ class _RemarkCardsGeneratorSheetState extends State<RemarkCardsGeneratorSheet> {
 
     await _attachExhibitorNumbers(out);
     await _attachCoopNumbers(out);
+    await attachMeatPenCoopNumbers(supabase, showId: widget.showId, rows: out);
 
     int toInt(dynamic value, [int fallback = 9999]) {
       if (value == null) return fallback;

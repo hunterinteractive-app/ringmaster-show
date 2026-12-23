@@ -4,6 +4,7 @@ import 'package:ringmaster_show/services/ringmaster_backend.dart';
 import 'package:ringmaster_show/utils/species_sex.dart';
 
 import '../../models/coop_cards/coop_cards_report_data.dart';
+import '../../../print_packs/print_pack_ear_numbers.dart';
 import '../report_data_reader.dart';
 
 class CoopCardsReportLoader {
@@ -68,11 +69,8 @@ class CoopCardsReportLoader {
     final rowsByAnimalId = <String, List<Map<String, dynamic>>>{};
     final pensByEntryId = <String, Map<String, dynamic>>{};
     for (final row in reportRows) {
-      final animalId = _safe(row, 'animal_id');
-      if (animalId.isNotEmpty) {
-        activeRows.add(row);
-        rowsByAnimalId.putIfAbsent(animalId, () => []).add(row);
-      } else if (coopByPenEntry[reportEntryId(row)] case final number?) {
+      final entryId = reportEntryId(row);
+      if (coopByPenEntry[entryId] case final number?) {
         final section = sectionById[_safe(row, 'section_id')];
         final kind =
             (section == null
@@ -86,13 +84,17 @@ class CoopCardsReportLoader {
           continue;
         }
         activeRows.add(row);
-        final entryId = reportEntryId(row);
         pensByEntryId[entryId] = row;
         assignments.add({
           'entry_id': entryId,
           'scope': scope,
           'coop_number': number,
         });
+      } else {
+        final animalId = _safe(row, 'animal_id');
+        if (animalId.isEmpty) continue;
+        activeRows.add(row);
+        rowsByAnimalId.putIfAbsent(animalId, () => []).add(row);
       }
     }
 
@@ -195,6 +197,7 @@ class CoopCardsReportLoader {
           animalId: animalId,
           animalName: _safe(first, 'animal_name'),
           tattoo: _safe(first, 'tattoo'),
+          leaveEarNumberBlank: printPackLeavesEarNumbersBlank(first),
           breed: _safe(first, 'breed').isNotEmpty
               ? _safe(first, 'breed')
               : _safe(first, 'breed_name'),
@@ -447,7 +450,11 @@ class CoopCardsReportLoader {
       final animalId = _safe(row, 'animal_id');
       final exhibitorId = _safe(row, 'exhibitor_id');
 
-      stat.animalIds.add(animalId.isNotEmpty ? animalId : reportEntryId(row));
+      stat.animalIds.add(
+        animalId.isEmpty || printPackLeavesEarNumbersBlank(row)
+            ? reportEntryId(row)
+            : animalId,
+      );
       if (exhibitorId.isNotEmpty) stat.exhibitorIds.add(exhibitorId);
     }
 

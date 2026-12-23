@@ -277,7 +277,7 @@ class _ControlSheetsGeneratorSheetState
   }
 
   String _animalPrintLabel(Map<String, dynamic> row) {
-    if (printPackLeavesEarNumbersBlank(widget.showId)) return '';
+    if (printPackLeavesEarNumbersBlank(row)) return '';
     final name = _safe(row, 'animal_name');
     final tattoo = _safe(row, 'tattoo').toUpperCase();
 
@@ -1427,7 +1427,8 @@ class _ControlSheetsGeneratorSheetState
             _safe(a, 'coop_number'),
           ).compareTo(_coopNumberSortValue(_safe(b, 'coop_number')));
           if (coopCompare != 0) return coopCompare;
-          if (printPackLeavesEarNumbersBlank(widget.showId)) {
+          if (printPackLeavesEarNumbersBlank(a) &&
+              printPackLeavesEarNumbersBlank(b)) {
             return _safe(a, 'coop_number').compareTo(_safe(b, 'coop_number'));
           }
           return _animalPrintLabel(a).compareTo(_animalPrintLabel(b));
@@ -2045,7 +2046,8 @@ class _ControlSheetsGeneratorSheetState
             _safe(a, 'coop_number'),
           ).compareTo(_coopNumberSortValue(_safe(b, 'coop_number')));
           if (coop != 0) return coop;
-          if (printPackLeavesEarNumbersBlank(widget.showId)) {
+          if (printPackLeavesEarNumbersBlank(a) &&
+              printPackLeavesEarNumbersBlank(b)) {
             final label = _safe(
               a,
               'coop_number',

@@ -36,6 +36,7 @@ class CoopCardRow {
   final String animalId;
   final String animalName;
   final String tattoo;
+  final bool leaveEarNumberBlank;
 
   final String breed;
   final String variety;
@@ -63,6 +64,7 @@ class CoopCardRow {
     required this.animalId,
     required this.animalName,
     required this.tattoo,
+    this.leaveEarNumberBlank = false,
     required this.breed,
     required this.variety,
     required this.groupName,

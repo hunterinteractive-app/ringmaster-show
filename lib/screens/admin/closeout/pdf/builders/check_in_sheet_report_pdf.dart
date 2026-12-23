@@ -114,11 +114,7 @@ class CheckInSheetReportPdfBuilder {
               pw.Text(sheet.waveNote!, style: pw.TextStyle(fontSize: 9)),
             ],
             _instructions(),
-            ..._entrySections(
-              entries,
-              showId: request.showId,
-              repeatHeaders: sheet.waveNote != null,
-            ),
+            ..._entrySections(entries, repeatHeaders: sheet.waveNote != null),
             pw.SizedBox(height: 12),
             pw.Row(
               children: [
@@ -150,7 +146,6 @@ class CheckInSheetReportPdfBuilder {
 
   List<pw.Widget> _entrySections(
     List<Map<String, dynamic>> entries, {
-    required String showId,
     bool repeatHeaders = false,
   }) {
     final bySection = <String, List<Map<String, dynamic>>>{};
@@ -173,7 +168,7 @@ class CheckInSheetReportPdfBuilder {
           style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold),
         ),
         pw.SizedBox(height: 4),
-        _entriesTable(rows, showId: showId, repeatHeaders: repeatHeaders),
+        _entriesTable(rows, repeatHeaders: repeatHeaders),
       ];
     }).toList();
   }
@@ -308,7 +303,6 @@ class CheckInSheetReportPdfBuilder {
 
   pw.Widget _entriesTable(
     List<Map<String, dynamic>> entries, {
-    required String showId,
     bool repeatHeaders = false,
   }) {
     final header = pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold);
@@ -351,10 +345,7 @@ class CheckInSheetReportPdfBuilder {
 
           return pw.TableRow(
             children: [
-              _tableCell(
-                printPackEarNumber(showId, _safe(entry, 'tattoo')),
-                cell,
-              ),
+              _tableCell(printPackEarNumber(entry), cell),
               _tableCell(_safe(entry, 'coop_number'), cell),
               _tableCell(_safe(entry, 'breed'), cell),
               _tableCell(_groupVarietyLabel(entry), cell),

@@ -7,7 +7,6 @@ import 'package:ringmaster_show/services/ringmaster_backend.dart';
 import 'package:ringmaster_show/theme/app_theme.dart';
 
 import 'closeout/data/report_data_reader.dart';
-import 'print_packs/print_pack_ear_numbers.dart';
 
 class AdminCoopNumbersScreen extends StatefulWidget {
   final String showId;
@@ -73,7 +72,7 @@ class _AdminCoopNumbersScreenState extends State<AdminCoopNumbersScreen> {
     }
 
     try {
-      if (widget.showId == houstonYouthMeatPenShowId) {
+      if (await meatPenCoopPrintingEnabled(_supabase, widget.showId)) {
         final rows = await _loadMeatPenAssignments();
         _setAssignments(rows, mode: 'separate', meatPenNumbering: true);
         return;

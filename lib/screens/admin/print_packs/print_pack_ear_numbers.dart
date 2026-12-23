@@ -1,7 +1,9 @@
-const houstonYouthMeatPenShowId = '373e7ed1-5528-401d-90ed-8d9a12881d78';
+const blankPrintedEarNumber = 'print_ear_number_blank';
 
-bool printPackLeavesEarNumbersBlank(String showId) =>
-    showId == houstonYouthMeatPenShowId;
+bool printPackLeavesEarNumbersBlank(Map<String, dynamic> entry) =>
+    entry[blankPrintedEarNumber] == true;
 
-String printPackEarNumber(String showId, String earNumber) =>
-    printPackLeavesEarNumbersBlank(showId) ? '' : earNumber;
+String printPackEarNumber(Map<String, dynamic> entry) =>
+    printPackLeavesEarNumbersBlank(entry)
+    ? ''
+    : (entry['tattoo'] ?? '').toString().trim();

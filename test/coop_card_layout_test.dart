@@ -5,45 +5,19 @@ import 'package:ringmaster_show/screens/admin/closeout/pdf/builders/coop_cards_r
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('a blank meat pen Ear No. field renders', () async {
+    final builder = await CoopCardsReportPdfBuilder.fromAssets();
+    expect(
+      await builder.build(_fixture(leaveEarNumberBlank: true)),
+      isNotEmpty,
+    );
+  });
+
   test(
     'four complete coop cards fit on a letter page',
     () async {
       final builder = await CoopCardsReportPdfBuilder.fromAssets();
-      final data = CoopCardsReportData(
-        showId: 'test',
-        showName: 'A Long National Convention Name for Layout Verification',
-        showDateLabel: 'September 10, 2026',
-        showLocationLabel: 'Local',
-        coopNumberingMode: 'separate',
-        generatedAt: DateTime(2026),
-        cards: List.generate(
-          4,
-          (i) => CoopCardRow(
-            coopNumber: 'AB${12345 + i}',
-            entryNumber: '${54321 + i}',
-            scope: i.isEven ? 'open' : 'youth',
-            species: i.isEven ? 'rabbit' : 'cavy',
-            animalId: 'animal-$i',
-            animalName: 'Sample Animal With A Long Name',
-            tattoo: 'EAR${111 + i}',
-            breed: 'American',
-            variety: 'Black',
-            groupName: '',
-            className: 'Senior',
-            sex: 'Buck',
-            exhibitorId: 'exh-$i',
-            exhibitorName: 'Sample Exhibitor With A Long Name',
-            exhibitorCity: 'Town',
-            exhibitorState: 'IN',
-            exhibitorNumber: '${9876 + i}',
-            showLetters: ['A'],
-            sectionLabels: ['Open A'],
-            classEntryCount: 1000,
-            classExhibitorCount: 100,
-          ),
-        ),
-      );
-      final bytes = await builder.build(data);
+      final bytes = await builder.build(_fixture());
       final file = File(
         Platform.environment['COOP_LAYOUT_PDF'] ??
             '${Directory.systemTemp.path}/ringmaster-coop-layout-test.pdf',
@@ -78,3 +52,40 @@ void main() {
         : false,
   );
 }
+
+CoopCardsReportData _fixture({bool leaveEarNumberBlank = false}) =>
+    CoopCardsReportData(
+      showId: 'test',
+      showName: 'A Long National Convention Name for Layout Verification',
+      showDateLabel: 'September 10, 2026',
+      showLocationLabel: 'Local',
+      coopNumberingMode: 'separate',
+      generatedAt: DateTime(2026),
+      cards: List.generate(
+        4,
+        (i) => CoopCardRow(
+          coopNumber: 'AB${12345 + i}',
+          entryNumber: '${54321 + i}',
+          scope: i.isEven ? 'open' : 'youth',
+          species: i.isEven ? 'rabbit' : 'cavy',
+          animalId: 'animal-$i',
+          animalName: 'Sample Animal With A Long Name',
+          tattoo: 'EAR${111 + i}',
+          leaveEarNumberBlank: leaveEarNumberBlank,
+          breed: 'American',
+          variety: 'Black',
+          groupName: '',
+          className: 'Senior',
+          sex: 'Buck',
+          exhibitorId: 'exh-$i',
+          exhibitorName: 'Sample Exhibitor With A Long Name',
+          exhibitorCity: 'Town',
+          exhibitorState: 'IN',
+          exhibitorNumber: '${9876 + i}',
+          showLetters: ['A'],
+          sectionLabels: ['Open A'],
+          classEntryCount: 1000,
+          classExhibitorCount: 100,
+        ),
+      ),
+    );
