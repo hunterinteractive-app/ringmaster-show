@@ -8,6 +8,7 @@ import 'package:ringmaster_show/theme/app_theme.dart';
 import 'package:ringmaster_show/services/ringmaster_backend.dart';
 
 import 'print_pack_pdf_helpers.dart';
+import 'print_pack_wave.dart';
 import 'remark_cards_pdf.dart';
 import '../closeout/data/report_data_reader.dart';
 
@@ -18,6 +19,7 @@ class RemarkCardsGeneratorSheet extends StatefulWidget {
   final String showName;
   final List<Map<String, dynamic>> sections;
   final bool includeScratched;
+  final PrintPackWave? printWave;
 
   const RemarkCardsGeneratorSheet({
     super.key,
@@ -25,6 +27,7 @@ class RemarkCardsGeneratorSheet extends StatefulWidget {
     required this.showName,
     required this.sections,
     required this.includeScratched,
+    this.printWave,
   });
 
   @override
@@ -33,6 +36,9 @@ class RemarkCardsGeneratorSheet extends StatefulWidget {
 }
 
 class _RemarkCardsGeneratorSheetState extends State<RemarkCardsGeneratorSheet> {
+  String get _showLabel =>
+      widget.printWave?.labelFor(widget.showName) ?? widget.showName;
+
   bool _building = false;
   String? _msg;
 
@@ -134,6 +140,9 @@ class _RemarkCardsGeneratorSheetState extends State<RemarkCardsGeneratorSheet> {
             .range(from, to),
       ),
     );
+    if (widget.printWave case final wave?) {
+      out.retainWhere(wave.includes);
+    }
 
     await _attachExhibitorNumbers(out);
     await _attachCoopNumbers(out);
@@ -322,8 +331,11 @@ class _RemarkCardsGeneratorSheetState extends State<RemarkCardsGeneratorSheet> {
 
       final showDateLabel = await _loadShowDateLabel();
       final theme = await buildPrintPackPdfTheme();
+      final wave = widget.printWave;
       final doc = RemarkCardsPdfBuilder(
-        showName: widget.showName,
+        showName: wave == null
+            ? widget.showName
+            : '${wave.name} • ${widget.showName}',
         includeRunnerCards: _includeRunnerCards,
         useCoopNumberInsteadOfName: _useCoopNumberInsteadOfName,
       ).build(entries: entries, theme: theme, showDateLabel: showDateLabel);
@@ -336,7 +348,8 @@ class _RemarkCardsGeneratorSheetState extends State<RemarkCardsGeneratorSheet> {
 
       final sectionName = section.isEmpty ? 'SECTION' : _sectionLabel(section);
 
-      final name = 'remark_cards_${widget.showName}_$sectionName.pdf';
+      final name =
+          'remark_cards_${widget.showName}_$sectionName${widget.printWave?.fileSuffix ?? ''}.pdf';
 
       final savedPath = await savePdfToUserChosenLocation(
         bytes: Uint8List.fromList(bytes),
@@ -383,7 +396,7 @@ class _RemarkCardsGeneratorSheetState extends State<RemarkCardsGeneratorSheet> {
             ),
             const SizedBox(height: 10),
             Text(
-              '${widget.showName} • 2 vertical cards per landscape sheet',
+              '$_showLabel • 2 vertical cards per landscape sheet',
               style: Theme.of(context).textTheme.bodyMedium,
             ),
             const SizedBox(height: 12),

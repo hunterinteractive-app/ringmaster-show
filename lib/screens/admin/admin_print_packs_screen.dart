@@ -7,6 +7,7 @@ import 'package:ringmaster_show/services/ringmaster_backend.dart';
 import 'package:ringmaster_show/widgets/ringmaster_page_shell.dart';
 import 'package:ringmaster_show/services/app_session.dart';
 import 'package:ringmaster_show/services/show_role_contact_defaults.dart';
+import 'package:ringmaster_show/services/show_wave_schedule.dart';
 import '../../services/show_email_copy_preference.dart';
 import '../../widgets/show_email_copy_field.dart';
 
@@ -17,6 +18,7 @@ import 'print_packs/coop_cards_generator_sheet.dart';
 import 'print_packs/remark_cards_generator_sheet.dart';
 import 'print_packs/print_reports_menu.dart';
 import 'print_packs/print_reports_service.dart';
+import 'print_packs/print_pack_wave.dart';
 import 'print_packs/print_pack_pdf_helpers.dart';
 import 'closeout/models/base/report_request.dart';
 
@@ -44,6 +46,10 @@ class _AdminPrintPacksScreenState extends State<AdminPrintPacksScreen> {
 
   List<Map<String, dynamic>> _sections = [];
   String? _selectedSectionId;
+  List<PrintPackWave> _printWaves = [];
+  PrintPackWave? _printWave;
+  bool _loadingPrintWaves = false;
+  bool _printWavesFailed = false;
 
   bool _includeScratched = false;
   bool _combineSections = true;
@@ -57,6 +63,8 @@ class _AdminPrintPacksScreenState extends State<AdminPrintPacksScreen> {
   bool _savingSecretaryInfo = false;
   bool _buildingBlankControlSheets = false;
   bool _secretaryInfoExpanded = true;
+  List<ShowSecretaryContact> _assignedSecretaries = [];
+  String? _selectedSecretaryId;
   final TextEditingController _secretaryNameController =
       TextEditingController();
   final TextEditingController _secretaryAddressController =
@@ -87,7 +95,36 @@ class _AdminPrintPacksScreenState extends State<AdminPrintPacksScreen> {
   }
 
   Future<void> _loadInitialData() async {
-    await Future.wait([_loadSuperAdminStatus(), _loadSections()]);
+    await Future.wait([
+      _loadSuperAdminStatus(),
+      _loadSections(),
+      if (widget.showId == houstonYouthBreedingShowId) _loadPrintWaves(),
+    ]);
+  }
+
+  Future<void> _loadPrintWaves() async {
+    setState(() => _loadingPrintWaves = true);
+    try {
+      final schedule = await ShowWaveScheduleService(
+        supabase,
+      ).load(widget.showId);
+      final waves = PrintPackWave.forShow(widget.showId, schedule);
+      if (!mounted) return;
+      setState(() {
+        _printWaves = waves;
+        _printWave = waves
+            .where((wave) => wave.id == _printWave?.id)
+            .firstOrNull;
+        _printWavesFailed = false;
+        _loadingPrintWaves = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _printWavesFailed = true;
+        _loadingPrintWaves = false;
+      });
+    }
   }
 
   Future<void> _loadSuperAdminStatus() async {
@@ -149,11 +186,12 @@ class _AdminPrintPacksScreenState extends State<AdminPrintPacksScreen> {
             .select('id,letter,display_name,kind,is_enabled,sort_order')
             .eq('show_id', widget.showId)
             .eq('is_enabled', true),
-        ShowRoleContactDefaults.load(widget.showId),
+        ShowSecretaryContact.loadAssigned(widget.showId),
       ]);
+      if (!mounted) return;
       final showRow = results[0] as Map<String, dynamic>?;
       final rows = results[1] as List;
-      final roleDefaults = results[2] as ShowRoleContactDefaults?;
+      _assignedSecretaries = results[2] as List<ShowSecretaryContact>;
 
       final show = showRow ?? <String, dynamic>{};
       final rawEntryCloseAt = (show['entry_close_at'] ?? '').toString();
@@ -174,7 +212,7 @@ class _AdminPrintPacksScreenState extends State<AdminPrintPacksScreen> {
         _checkInSheetsAutoEmailError = null;
       }
 
-      _autoFillSecretaryInfoFromShow(show, roleDefaults);
+      _autoFillSecretaryInfoFromShow(show);
 
       _sections = rows.cast<Map<String, dynamic>>();
       _sortSections();
@@ -215,37 +253,59 @@ class _AdminPrintPacksScreenState extends State<AdminPrintPacksScreen> {
     }
   }
 
-  void _autoFillSecretaryInfoFromShow(
-    Map<String, dynamic> show,
-    ShowRoleContactDefaults? roleDefaults,
-  ) {
+  void _autoFillSecretaryInfoFromShow(Map<String, dynamic> show) {
+    String saved(String field) =>
+        (show['secretary_$field'] ?? '').toString().trim();
     String savedOrDefault(String saved, String? fallback) =>
         saved.isNotEmpty ? saved : (fallback ?? '');
 
-    final secretaryName = savedOrDefault(
-      (show['secretary_name'] ?? '').toString().trim(),
-      roleDefaults?.secretaryName,
-    );
-    final secretaryAddress = savedOrDefault(
-      (show['secretary_address'] ?? '').toString().trim(),
-      roleDefaults?.secretaryAddress,
-    );
-    final secretaryPhone = savedOrDefault(
-      (show['secretary_phone'] ?? '').toString().trim(),
-      roleDefaults?.secretaryPhone,
-    );
-    final secretaryEmail = savedOrDefault(
-      (show['secretary_email'] ?? '').toString().trim(),
-      roleDefaults?.secretaryEmail,
-    );
+    final name = saved('name');
+    final address = saved('address');
+    final phone = saved('phone');
+    final email = saved('email');
+    ShowSecretaryContact? contact;
+    if ([name, address, phone, email].every((value) => value.isEmpty)) {
+      contact = _assignedSecretaries.firstOrNull;
+    } else if (name.isNotEmpty || email.isNotEmpty) {
+      final matches = _assignedSecretaries
+          .where((secretary) {
+            return (name.isEmpty ||
+                    name.toLowerCase() == secretary.name.toLowerCase()) &&
+                (email.isEmpty ||
+                    email.toLowerCase() == secretary.email.toLowerCase());
+          })
+          .take(2)
+          .toList();
+      if (matches.length == 1) contact = matches.single;
+    }
 
-    _secretaryNameController.text = secretaryName;
-    _secretaryAddressController.text = secretaryAddress;
-    _secretaryPhoneController.text = secretaryPhone;
-    _secretaryEmailController.text = secretaryEmail;
+    _selectedSecretaryId = contact?.assignmentId;
+    _secretaryNameController.text = savedOrDefault(name, contact?.name);
+    _secretaryAddressController.text = savedOrDefault(
+      address,
+      contact?.address,
+    );
+    _secretaryPhoneController.text = savedOrDefault(phone, contact?.phone);
+    _secretaryEmailController.text = savedOrDefault(email, contact?.email);
 
     // Keep this section open by default only when it still needs attention.
     _secretaryInfoExpanded = !_secretaryInfoComplete;
+  }
+
+  void _selectSecretary(String? assignmentId) {
+    final contact = _assignedSecretaries
+        .where((secretary) => secretary.assignmentId == assignmentId)
+        .firstOrNull;
+    if (contact == null) return;
+
+    setState(() {
+      _selectedSecretaryId = contact.assignmentId;
+      _secretaryNameController.text = contact.name;
+      _secretaryAddressController.text = contact.address;
+      _secretaryPhoneController.text = contact.phone;
+      _secretaryEmailController.text = contact.email;
+      _msg = null;
+    });
   }
 
   void _sortSections() {
@@ -436,6 +496,7 @@ class _AdminPrintPacksScreenState extends State<AdminPrintPacksScreen> {
   }
 
   void _openRemarkCardsGenerator() {
+    final wave = _printWave;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -446,6 +507,7 @@ class _AdminPrintPacksScreenState extends State<AdminPrintPacksScreen> {
         child: RemarkCardsGeneratorSheet(
           showId: widget.showId,
           showName: widget.showName,
+          printWave: wave,
           sections: _sections,
           includeScratched: _includeScratched,
         ),
@@ -454,6 +516,7 @@ class _AdminPrintPacksScreenState extends State<AdminPrintPacksScreen> {
   }
 
   void _openCoopCardsGenerator() {
+    final wave = _printWave;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -464,6 +527,7 @@ class _AdminPrintPacksScreenState extends State<AdminPrintPacksScreen> {
         child: CoopCardsGeneratorSheet(
           showId: widget.showId,
           showName: widget.showName,
+          printWave: wave,
         ),
       ),
     );
@@ -490,6 +554,7 @@ class _AdminPrintPacksScreenState extends State<AdminPrintPacksScreen> {
     final sectionName = _combineSections
         ? 'All Shows (Open/Youth A/B/...)'
         : (section == null ? '' : _sectionLabel(section));
+    final wave = _printWave;
 
     showModalBottomSheet(
       context: context,
@@ -501,6 +566,7 @@ class _AdminPrintPacksScreenState extends State<AdminPrintPacksScreen> {
         child: CheckInGeneratorSheet(
           showId: widget.showId,
           showName: widget.showName,
+          printWave: wave,
           sections: _sections,
           sectionId: _combineSections ? null : _selectedSectionId,
           sectionLabel: sectionName,
@@ -524,6 +590,7 @@ class _AdminPrintPacksScreenState extends State<AdminPrintPacksScreen> {
     required List<Map<String, dynamic>> sections,
     required String sectionLabel,
   }) {
+    final wave = _printWave;
     if (!_secretaryInfoComplete) {
       setState(() {
         _secretaryInfoExpanded = true;
@@ -554,6 +621,7 @@ class _AdminPrintPacksScreenState extends State<AdminPrintPacksScreen> {
         child: ControlSheetsGeneratorSheet(
           showId: widget.showId,
           showName: widget.showName,
+          printWave: wave,
           sections: _sections,
           sectionIds: sectionIds,
           sectionId: sectionIds.first,
@@ -578,8 +646,10 @@ class _AdminPrintPacksScreenState extends State<AdminPrintPacksScreen> {
 
     try {
       final savedPath = await downloadBlankControlSheetsPdf(
+        showId: widget.showId,
         showName: widget.showName,
         sections: _sections,
+        printWave: _printWave,
       );
       if (!mounted) return;
       setState(() {
@@ -640,20 +710,17 @@ class _AdminPrintPacksScreenState extends State<AdminPrintPacksScreen> {
         width: double.infinity,
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: isSuccess
-              ? Colors.green.withValues(alpha: .08)
-              : Colors.red.withValues(alpha: .08),
+          color: isSuccess ? AppColors.successBg : AppColors.dangerBg,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
-            color: isSuccess
-                ? Colors.green.withValues(alpha: .25)
-                : Colors.red.withValues(alpha: .25),
+            color: (isSuccess ? AppColors.success : AppColors.danger)
+                .withValues(alpha: .25),
           ),
         ),
         child: Text(
           _msg!,
           style: TextStyle(
-            color: isSuccess ? Colors.green.shade700 : Colors.red,
+            color: isSuccess ? AppColors.success : AppColors.danger,
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -691,12 +758,45 @@ class _AdminPrintPacksScreenState extends State<AdminPrintPacksScreen> {
           ),
           subtitle: Text(
             complete
-                ? 'Saved to the show record for printed sheets and email reports.'
+                ? 'Contact for printed sheets and email reports.'
                 : 'Required for check-in sheets and emailed reports.',
           ),
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           children: [
             const SizedBox(height: 8),
+            if (_assignedSecretaries.isNotEmpty) ...[
+              DropdownButtonFormField<String>(
+                initialValue: _selectedSecretaryId,
+                isExpanded: true,
+                dropdownColor: AppColors.surface,
+                iconEnabledColor: AppColors.text,
+                decoration: const InputDecoration(
+                  labelText: 'Assigned secretary',
+                  labelStyle: TextStyle(color: AppColors.muted),
+                  floatingLabelStyle: TextStyle(
+                    color: AppColors.secondaryButton,
+                  ),
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  for (final contact in _assignedSecretaries)
+                    DropdownMenuItem(
+                      value: contact.assignmentId,
+                      child: Text(
+                        contact.name.isNotEmpty
+                            ? contact.name
+                            : 'Unnamed secretary',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: AppColors.text),
+                      ),
+                    ),
+                ],
+                onChanged: readOnly || _savingSecretaryInfo
+                    ? null
+                    : _selectSecretary,
+              ),
+              const SizedBox(height: 12),
+            ],
             TextField(
               controller: _secretaryNameController,
               readOnly: readOnly,
@@ -769,6 +869,59 @@ class _AdminPrintPacksScreenState extends State<AdminPrintPacksScreen> {
     );
   }
 
+  Widget _buildPrintWaveCard() => _buildSectionCard(
+    icon: Icons.layers_outlined,
+    title: 'Print by wave',
+    subtitle: 'Use the breeds assigned to a wave for this print pack.',
+    children: [
+      if (_loadingPrintWaves) const LinearProgressIndicator(),
+      if (_printWavesFailed)
+        const Text('Could not refresh waves. Reload the page to try again.'),
+      if (_printWaves.isNotEmpty)
+        DropdownButtonFormField<String>(
+          initialValue: _printWave?.id ?? '',
+          isExpanded: true,
+          dropdownColor: AppColors.surface,
+          iconEnabledColor: AppColors.text,
+          decoration: const InputDecoration(
+            labelText: 'Wave',
+            labelStyle: TextStyle(color: AppColors.muted),
+            floatingLabelStyle: TextStyle(color: AppColors.secondaryButton),
+          ),
+          items: [
+            const DropdownMenuItem(
+              value: '',
+              child: Text(
+                'All breeds',
+                style: TextStyle(color: AppColors.text),
+              ),
+            ),
+            for (final wave in _printWaves)
+              DropdownMenuItem(
+                value: wave.id,
+                child: Text(
+                  wave.optionLabel,
+                  style: const TextStyle(color: AppColors.text),
+                ),
+              ),
+          ],
+          onChanged: _loadingPrintWaves
+              ? null
+              : (id) => setState(() {
+                  _printWave = _printWaves
+                      .where((wave) => wave.id == id)
+                      .firstOrNull;
+                }),
+        )
+      else if (!_loadingPrintWaves && !_printWavesFailed)
+        const Text('No saved wave breed assignments. Printing all breeds.'),
+      if (_printWave case final wave?) ...[
+        const SizedBox(height: 8),
+        Text(wave.breedNames.join(', ')),
+      ],
+    ],
+  );
+
   Widget _buildSectionCard({
     required IconData icon,
     required String title,
@@ -827,6 +980,8 @@ class _AdminPrintPacksScreenState extends State<AdminPrintPacksScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final printWave = _printWave;
+    final printReportRequest = _printReportRequest;
     final canOpenCheckIn =
         !_loading &&
         (_combineSections ||
@@ -845,15 +1000,17 @@ class _AdminPrintPacksScreenState extends State<AdminPrintPacksScreen> {
       actions: [
         if (!_loading)
           PrintReportsMenu(
-            key: ValueKey(widget.showId),
-            load: () =>
-                PrintReportsService(supabase).available(_printReportRequest),
+            key: ValueKey((widget.showId, printWave)),
+            load: () => PrintReportsService(
+              supabase,
+            ).available(printReportRequest, wave: printWave),
             download: (report, mode, sort) async {
               final file = await PrintReportsService(supabase).build(
                 report,
-                _printReportRequest,
+                printReportRequest,
                 labelMode: mode,
                 labelSort: sort,
+                wave: printWave,
               );
               await savePdfToUserChosenLocation(
                 bytes: Uint8List.fromList(file.bytes),
@@ -899,6 +1056,9 @@ class _AdminPrintPacksScreenState extends State<AdminPrintPacksScreen> {
                   ),
 
                 _buildSecretaryInfoCard(),
+
+                if (widget.showId == houstonYouthBreedingShowId)
+                  _buildPrintWaveCard(),
 
                 _buildSectionCard(
                   icon: Icons.sort_outlined,

@@ -3,6 +3,7 @@ import 'package:ringmaster_show/reporting_core/assets/flutter_report_asset_loade
 import 'package:ringmaster_show/services/show_addon_service.dart';
 import 'package:ringmaster_show/services/show_addon_report_service.dart';
 import '../closeout/data/closeout_repository.dart';
+import '../closeout/data/report_data_reader.dart';
 import '../closeout/data/loaders/paid_exhibitor_report_loader.dart';
 import '../closeout/data/loaders/unpaid_balances_report_loader.dart';
 import '../closeout/data/loaders/exhibitor_mailing_labels_loader.dart';
@@ -14,6 +15,7 @@ import '../closeout/pdf/builders/paid_exhibitor_report_pdf.dart';
 import '../closeout/pdf/builders/unpaid_balances_report_pdf.dart';
 import '../closeout/pdf/builders/exhibitor_mailing_labels_pdf.dart';
 import '../closeout/pdf/builders/entered_exhibitors_list_report_pdf.dart';
+import 'print_pack_wave.dart';
 
 enum PrintReport {
   paid('paid_exhibitor_report', 'Paid Exhibitor Report'),
@@ -56,7 +58,43 @@ class PrintReportsService {
   final SupabaseClient client;
   static const _assets = FlutterReportAssetLoader();
 
-  Future<PrintReportAvailability> available(ReportRequest request) async {
+  Future<Set<String>?> _waveExhibitorIds(
+    ReportRequest request,
+    PrintPackWave? wave,
+  ) async {
+    if (wave == null) return null;
+    final rows = await readAllReportPages(
+      (from, to) async => List<Map<String, dynamic>>.from(
+        await client
+            .rpc(
+              'report_checkin_entries',
+              params: {
+                'p_show_id': request.showId,
+                'p_include_scratched': false,
+                'p_section_id': null,
+              },
+            )
+            .order('entry_id')
+            .range(from, to),
+      ),
+    );
+    final sections = request.sectionIds?.toSet();
+    return {
+      for (final row in rows)
+        if ((sections == null || sections.contains(row['section_id'])) &&
+            wave.includes(row))
+          if (row['exhibitor_id'] case final String id when id.isNotEmpty) id,
+    };
+  }
+
+  Future<PrintReportAvailability> available(
+    ReportRequest request, {
+    PrintPackWave? wave,
+  }) async {
+    final exhibitorIds = await _waveExhibitorIds(request, wave);
+    if (exhibitorIds?.isEmpty == true) return const PrintReportAvailability();
+    bool includes(Map<String, dynamic> row) =>
+        exhibitorIds?.contains(row['exhibitor_id']) ?? true;
     final reports = <PrintReport>{};
     final modes = <MailingLabelMode>{};
     final errors = <String>[];
@@ -78,10 +116,11 @@ class PrintReportsService {
               );
           if (balances.any(
             (row) =>
+                includes(row) &&
                 _cents(row['paid_online_cents']) +
-                    _cents(row['paid_manual_cents']) -
-                    _cents(row['refunded_cents']) >
-                0,
+                        _cents(row['paid_manual_cents']) -
+                        _cents(row['refunded_cents']) >
+                    0,
           )) {
             reports.add(PrintReport.paid);
           }
@@ -89,7 +128,7 @@ class PrintReportsService {
         check('Exhibitor reports', () async {
           final labels = await ExhibitorMailingLabelsLoader(
             client,
-          ).load(request);
+          ).load(request, exhibitorIds: exhibitorIds);
           if (labels.isNotEmpty) reports.add(PrintReport.numbers);
           modes.addAll(availablePrintLabelModes(labels));
           if (modes.isNotEmpty) reports.add(PrintReport.labels);
@@ -99,7 +138,9 @@ class PrintReportsService {
         final balances = await CloseoutRepository(
           client,
         ).loadCurrentShowBalances(request.showId);
-        if (balances.any((row) => _cents(row['balance_due_cents']) > 0)) {
+        if (balances.any(
+          (row) => includes(row) && _cents(row['balance_due_cents']) > 0,
+        )) {
           reports.add(PrintReport.unpaid);
         }
       }),
@@ -107,10 +148,10 @@ class PrintReportsService {
         final rows = await ShowAddonService(
           client: client,
         ).registrations(showId: request.showId);
-        if (rows.any((r) => r['kind'] == 'extra')) {
+        if (rows.any((r) => includes(r) && r['kind'] == 'extra')) {
           reports.add(PrintReport.addons);
         }
-        if (rows.any((r) => r['kind'] == 'contest')) {
+        if (rows.any((r) => includes(r) && r['kind'] == 'contest')) {
           reports.add(PrintReport.contests);
         }
       }),
@@ -128,13 +169,27 @@ class PrintReportsService {
     MailingLabelMode labelMode = MailingLabelMode.address,
     MailingLabelSort labelSort = MailingLabelSort.lastName,
     OutstandingBalanceFilter outstandingFilter = OutstandingBalanceFilter.all,
+    PrintPackWave? wave,
   }) async {
-    final req = request.copyWith(reportName: report.reportName);
+    final exhibitorIds = await _waveExhibitorIds(request, wave);
+    if (exhibitorIds?.isEmpty == true) {
+      throw StateError('No exhibitors with active entries in ${wave!.name}.');
+    }
+    final showLabel = wave?.labelFor(request.showName ?? 'Show');
+    final label =
+        wave != null &&
+            (report == PrintReport.paid || report == PrintReport.unpaid)
+        ? '$showLabel (full-show balances)'
+        : showLabel;
+    final req = request.copyWith(
+      reportName: report.reportName,
+      showName: label,
+    );
     switch (report) {
       case PrintReport.paid:
         final data = await PaidExhibitorReportLoader(
           CloseoutRepository(client),
-        ).load(req);
+        ).load(req, exhibitorIds: exhibitorIds);
         if (data.rows.isEmpty) {
           throw StateError('No paid exhibitors to report.');
         }
@@ -144,7 +199,7 @@ class PrintReportsService {
       case PrintReport.unpaid:
         final data = await UnpaidBalancesReportLoader(
           CloseoutRepository(client),
-        ).load(req, filter: outstandingFilter);
+        ).load(req, filter: outstandingFilter, exhibitorIds: exhibitorIds);
         if (data.rows.isEmpty) {
           throw StateError('No unpaid exhibitor balances to report.');
         }
@@ -152,14 +207,28 @@ class PrintReportsService {
           _assets,
         )).buildFile(data, req);
       case PrintReport.labels:
-        return ExhibitorMailingLabelsPdf(assets: _assets).buildFile(
-          await ExhibitorMailingLabelsLoader(client).load(req),
+        final file = await ExhibitorMailingLabelsPdf(assets: _assets).buildFile(
+          await ExhibitorMailingLabelsLoader(
+            client,
+          ).load(req, exhibitorIds: exhibitorIds),
           req,
           mode: labelMode,
           sort: labelSort,
         );
+        if (wave == null) return file;
+        return ReportFileResult(
+          fileName: file.fileName.replaceFirst(
+            '.pdf',
+            '${wave.fileSuffix}.pdf',
+          ),
+          mimeType: file.mimeType,
+          bytes: file.bytes,
+          metadata: file.metadata,
+        );
       case PrintReport.numbers:
-        final data = await EnteredExhibitorsListReportLoader(client).load(req);
+        final data = await EnteredExhibitorsListReportLoader(
+          client,
+        ).load(req, exhibitorIds: exhibitorIds);
         if (data.rows.isEmpty) {
           throw StateError('No entered exhibitors to report.');
         }
@@ -174,7 +243,11 @@ class PrintReportsService {
         final data = ShowAddonReportData(
           showName: req.showName ?? '',
           reportName: report.reportName,
-          entries: rows,
+          entries: exhibitorIds == null
+              ? rows
+              : rows
+                    .where((row) => exhibitorIds.contains(row['exhibitor_id']))
+                    .toList(),
         );
         if (data.entries.isEmpty) {
           throw StateError('No ${report.label.toLowerCase()} to report.');

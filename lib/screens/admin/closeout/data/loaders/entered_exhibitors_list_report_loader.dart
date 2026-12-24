@@ -9,7 +9,10 @@ class EnteredExhibitorsListReportLoader {
 
   EnteredExhibitorsListReportLoader(this.supabase);
 
-  Future<EnteredExhibitorsListReportData> load(ReportRequest req) async {
+  Future<EnteredExhibitorsListReportData> load(
+    ReportRequest req, {
+    Set<String>? exhibitorIds,
+  }) async {
     final sectionIds = req.sectionIds ?? const <String>[];
     if (sectionIds.isEmpty) {
       throw StateError('Entered exhibitors list requires scoped section IDs.');
@@ -39,6 +42,7 @@ class EnteredExhibitorsListReportLoader {
       final exhibitorId = (row['exhibitor_id'] ?? '').toString().trim();
       final exhibitorRaw = row['exhibitors'];
       if (exhibitorId.isEmpty || exhibitorRaw is! Map) continue;
+      if (exhibitorIds?.contains(exhibitorId) == false) continue;
 
       final exhibitor = Map<String, dynamic>.from(exhibitorRaw);
       exhibitors[exhibitorId] = EnteredExhibitorsListRow(

@@ -29,7 +29,10 @@ class ExhibitorMailingLabelsLoader {
   const ExhibitorMailingLabelsLoader(this.supabase);
   final SupabaseClient supabase;
 
-  Future<List<ExhibitorMailingLabel>> load(ReportRequest request) async {
+  Future<List<ExhibitorMailingLabel>> load(
+    ReportRequest request, {
+    Set<String>? exhibitorIds,
+  }) async {
     final sections = request.sectionIds ?? const <String>[];
     if (sections.isEmpty) throw StateError('Select at least one show section.');
     final rows = <Map<String, dynamic>>[];
@@ -50,7 +53,13 @@ class ExhibitorMailingLabelsLoader {
       rows.addAll(page);
       if (page.isEmpty) break;
     }
-    return buildExhibitorMailingLabels(rows);
+    return buildExhibitorMailingLabels(
+      exhibitorIds == null
+          ? rows
+          : rows
+                .where((row) => exhibitorIds.contains(row['exhibitor_id']))
+                .toList(),
+    );
   }
 }
 

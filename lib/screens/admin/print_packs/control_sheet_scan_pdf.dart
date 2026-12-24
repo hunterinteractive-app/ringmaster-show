@@ -59,6 +59,7 @@ void addBubbleControlSheetPage({
   required DateTime printedAt,
   required String pageBreakLabel,
   String? classPageLabel,
+  bool includeSpecialsLegend = true,
 }) {
   final layout = CompactControlSheetScanPage(
     blocks.map((block) => block.layout).toList(),
@@ -537,6 +538,7 @@ void addBubbleControlSheetPage({
             right: 42,
             top: 733,
             child: controlSheetFooter(
+              includeSpecialsLegend: includeSpecialsLegend,
               oppositeBreedCode: blocks.first.layout.headerAwards
                   ? 'BOSB'
                   : 'BOS',

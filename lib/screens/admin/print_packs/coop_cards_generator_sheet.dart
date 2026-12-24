@@ -5,22 +5,27 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:printing/printing.dart';
+import 'package:ringmaster_show/theme/app_theme.dart';
 
 import '../coop_numbers_screen.dart';
 import '../closeout/data/loaders/coop_cards_report_loader.dart';
+import '../closeout/models/coop_cards/coop_cards_report_data.dart';
 import '../closeout/pdf/builders/coop_cards_report_pdf.dart';
 import 'print_pack_pdf_helpers.dart';
+import 'print_pack_wave.dart';
 
 // =======================================================
 
 class CoopCardsGeneratorSheet extends StatefulWidget {
   final String showId;
   final String showName;
+  final PrintPackWave? printWave;
 
   const CoopCardsGeneratorSheet({
     super.key,
     required this.showId,
     required this.showName,
+    this.printWave,
   });
 
   @override
@@ -33,6 +38,7 @@ class _CoopCardsGeneratorSheetState extends State<CoopCardsGeneratorSheet> {
   String? _msg;
   String _buildStatus = '';
   String _scope = 'all';
+  CoopCardOrder _cardOrder = CoopCardOrder.coopNumber;
 
   String _safeFileName(String value) {
     final cleaned = value
@@ -43,6 +49,13 @@ class _CoopCardsGeneratorSheetState extends State<CoopCardsGeneratorSheet> {
   }
 
   String? get _loaderScope => _scope == 'all' ? null : _scope;
+
+  String get _pdfName {
+    final order = _cardOrder == CoopCardOrder.coopNumber
+        ? ''
+        : '_by_${_cardOrder.name}';
+    return '${_safeFileName(widget.showName)}_coop_cards_$_scope$order${widget.printWave?.fileSuffix ?? ''}.pdf';
+  }
 
   String get _scopeLabel {
     switch (_scope) {
@@ -77,7 +90,12 @@ class _CoopCardsGeneratorSheetState extends State<CoopCardsGeneratorSheet> {
 
     final loader = CoopCardsReportLoader();
     final data = await loader
-        .load(showId: widget.showId, scope: _loaderScope)
+        .load(
+          showId: widget.showId,
+          scope: _loaderScope,
+          order: _cardOrder,
+          printWave: widget.printWave,
+        )
         .timeout(
           const Duration(seconds: 90),
           onTimeout: () => throw TimeoutException(
@@ -127,11 +145,7 @@ class _CoopCardsGeneratorSheetState extends State<CoopCardsGeneratorSheet> {
       if (!mounted) return;
       setState(() => _buildStatus = 'Opening print preview...');
 
-      await Printing.layoutPdf(
-        name:
-            '${_safeFileName(widget.showName)}_coop_cards_${_scopeLabel.toLowerCase()}.pdf',
-        onLayout: (_) async => bytes,
-      );
+      await Printing.layoutPdf(name: _pdfName, onLayout: (_) async => bytes);
 
       if (!mounted) return;
       setState(() {
@@ -162,12 +176,9 @@ class _CoopCardsGeneratorSheetState extends State<CoopCardsGeneratorSheet> {
       if (mounted) {
         setState(() => _buildStatus = 'Waiting for save location...');
       }
-      final suggestedName =
-          '${_safeFileName(widget.showName)}_coop_cards_${_scopeLabel.toLowerCase()}.pdf';
-
       final path = await savePdfToUserChosenLocation(
         bytes: bytes,
-        suggestedName: suggestedName,
+        suggestedName: _pdfName,
       );
 
       if (!mounted) return;
@@ -188,6 +199,8 @@ class _CoopCardsGeneratorSheetState extends State<CoopCardsGeneratorSheet> {
 
   @override
   Widget build(BuildContext context) {
+    final failed = _msg?.startsWith('Failed') ?? false;
+
     return Padding(
       padding: EdgeInsets.only(
         left: 20,
@@ -207,7 +220,7 @@ class _CoopCardsGeneratorSheetState extends State<CoopCardsGeneratorSheet> {
             ),
             const SizedBox(height: 6),
             Text(
-              widget.showName,
+              widget.printWave?.labelFor(widget.showName) ?? widget.showName,
               style: Theme.of(context).textTheme.bodyMedium,
             ),
             const SizedBox(height: 16),
@@ -226,22 +239,66 @@ class _CoopCardsGeneratorSheetState extends State<CoopCardsGeneratorSheet> {
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: .03),
+                color: AppColors.surface,
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: const Text(
-                'Cards print four per US Letter page. Each card is 4 in. × 4.5 in. and includes a full cut border.',
+              child: AppTheme.surfaceTextScope(
+                context,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    DropdownButtonFormField<CoopCardOrder>(
+                      initialValue: _cardOrder,
+                      isExpanded: true,
+                      dropdownColor: AppColors.surface,
+                      iconEnabledColor: AppColors.text,
+                      decoration: const InputDecoration(
+                        labelText: 'Arrange cards by',
+                        labelStyle: TextStyle(color: AppColors.muted),
+                        floatingLabelStyle: TextStyle(
+                          color: AppColors.secondaryButton,
+                        ),
+                      ),
+                      items: [
+                        for (final order in CoopCardOrder.values)
+                          DropdownMenuItem(
+                            value: order,
+                            child: Text(
+                              order.label,
+                              style: const TextStyle(color: AppColors.text),
+                            ),
+                          ),
+                      ],
+                      onChanged: _building
+                          ? null
+                          : (order) {
+                              if (order != null) {
+                                setState(() => _cardOrder = order);
+                              }
+                            },
+                    ),
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Cards print four per US Letter page. Each card is 4 in. × 4.5 in. and includes a full cut border.',
+                    ),
+                  ],
+                ),
               ),
             ),
             if (_msg != null) ...[
               const SizedBox(height: 12),
-              Text(
-                _msg!,
-                style: TextStyle(
-                  color: _msg!.toLowerCase().contains('failed')
-                      ? Colors.red
-                      : Colors.green.shade700,
-                  fontWeight: FontWeight.w600,
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: failed ? AppColors.dangerBg : AppColors.successBg,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  _msg!,
+                  style: TextStyle(
+                    color: failed ? AppColors.danger : AppColors.success,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],

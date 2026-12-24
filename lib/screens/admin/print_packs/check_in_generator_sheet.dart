@@ -15,6 +15,7 @@ import 'package:pdf/widgets.dart' as pw;
 
 import 'print_pack_ear_numbers.dart';
 import 'print_pack_pdf_helpers.dart';
+import 'print_pack_wave.dart';
 import '../../../services/show_wave_schedule.dart';
 import 'package:intl/intl.dart';
 import '../closeout/data/report_data_reader.dart';
@@ -31,6 +32,7 @@ class CheckInGeneratorSheet extends StatefulWidget {
   final bool combineSections;
   final bool pairOpenYouthByLetter;
   final bool youthFirst;
+  final PrintPackWave? printWave;
 
   const CheckInGeneratorSheet({
     super.key,
@@ -43,6 +45,7 @@ class CheckInGeneratorSheet extends StatefulWidget {
     required this.combineSections,
     required this.pairOpenYouthByLetter,
     required this.youthFirst,
+    this.printWave,
   });
 
   @override
@@ -59,6 +62,7 @@ class _CheckInGeneratorSheetState extends State<CheckInGeneratorSheet> {
   bool _loadingWaves = true;
   String? _waveError;
   late final Future<void> _wavesReady;
+  bool get _usesPrintPackWave => widget.showId == houstonYouthBreedingShowId;
   ShowWave? get _selectedWave {
     for (final wave in _waveSchedule?.waves ?? <ShowWave>[]) {
       if (wave.id == _waveId) return wave;
@@ -106,22 +110,28 @@ class _CheckInGeneratorSheetState extends State<CheckInGeneratorSheet> {
     _showRow = row ?? <String, dynamic>{};
   }
 
-  Future<List<Map<String, dynamic>>> _fetchEntries() async {
-    await _wavesReady;
-    if (_waveError != null) throw StateError(_waveError!);
-    if (_waveSchedule?.enabled == true && _waveId == null) {
-      throw StateError('Choose a wave to generate check-in sheets.');
+  Future<List<Map<String, dynamic>>> _fetchEntries({
+    bool printing = false,
+  }) async {
+    final usePackWave = printing && _usesPrintPackWave;
+    if (!usePackWave) {
+      await _wavesReady;
+      if (_waveError != null) throw StateError(_waveError!);
+      if (_waveSchedule?.enabled == true && _waveId == null) {
+        throw StateError('Choose a wave to generate check-in sheets.');
+      }
     }
+    final useScheduledWave = !usePackWave && _waveSchedule?.enabled == true;
     final list = await readAllReportPages(
       (from, to) async => List<Map<String, dynamic>>.from(
         await supabase
             .rpc(
-              _waveSchedule?.enabled == true
+              useScheduledWave
                   ? 'report_wave_checkin_entries'
                   : 'report_checkin_entries',
               params: {
                 'p_show_id': widget.showId,
-                if (_waveSchedule?.enabled == true) 'p_wave_id': _waveId,
+                if (useScheduledWave) 'p_wave_id': _waveId,
                 'p_section_id': widget.combineSections
                     ? null
                     : widget.sectionId,
@@ -132,6 +142,9 @@ class _CheckInGeneratorSheetState extends State<CheckInGeneratorSheet> {
             .range(from, to),
       ),
     );
+    if (usePackWave && widget.printWave != null) {
+      list.retainWhere(widget.printWave!.includes);
+    }
 
     final exhibitorIds = list
         .map((e) => (e['exhibitor_id'] ?? '').toString().trim())
@@ -515,7 +528,11 @@ class _CheckInGeneratorSheetState extends State<CheckInGeneratorSheet> {
     await _loadShowContact();
 
     final theme = await buildPrintPackPdfTheme();
-    final doc = _buildPdf(entries: entries, theme: theme);
+    final doc = _buildPdf(
+      entries: entries,
+      theme: theme,
+      scheduledWave: _selectedWave,
+    );
 
     return Uint8List.fromList(await doc.save());
   }
@@ -972,8 +989,14 @@ class _CheckInGeneratorSheetState extends State<CheckInGeneratorSheet> {
   pw.Document _buildPdf({
     required List<Map<String, dynamic>> entries,
     required pw.ThemeData theme,
+    ShowWave? scheduledWave,
+    PrintPackWave? printWave,
   }) {
     final doc = pw.Document(theme: theme);
+    final waveName = printWave?.name ?? scheduledWave?.name;
+    final sectionLabel = waveName == null
+        ? widget.sectionLabel
+        : '${widget.sectionLabel} • $waveName';
 
     final grouped = _groupByExhibitor(entries);
     final exhibitorKeys = grouped.keys.toList()
@@ -1284,7 +1307,7 @@ class _CheckInGeneratorSheetState extends State<CheckInGeneratorSheet> {
                         ),
                         pw.SizedBox(height: 2),
                         pw.Text(
-                          _selectionLabel,
+                          sectionLabel,
                           style: pw.TextStyle(fontSize: 12),
                         ),
                         pw.SizedBox(height: 2),
@@ -1339,8 +1362,7 @@ class _CheckInGeneratorSheetState extends State<CheckInGeneratorSheet> {
               ),
             );
 
-            if (_selectedWave != null) {
-              final wave = _selectedWave!;
+            if (scheduledWave case final wave?) {
               final format = DateFormat('MMM d, yyyy • h:mm a');
               widgets.add(
                 pw.Padding(
@@ -1432,7 +1454,7 @@ class _CheckInGeneratorSheetState extends State<CheckInGeneratorSheet> {
     try {
       await _loadShowContact();
 
-      final entries = await _fetchEntries();
+      final entries = await _fetchEntries(printing: true);
 
       if (entries.isEmpty) {
         if (!mounted) return;
@@ -1444,12 +1466,20 @@ class _CheckInGeneratorSheetState extends State<CheckInGeneratorSheet> {
       }
 
       final theme = await buildPrintPackPdfTheme();
-      final doc = _buildPdf(entries: entries, theme: theme);
+      final scheduledWave = _usesPrintPackWave ? null : _selectedWave;
+      final doc = _buildPdf(
+        entries: entries,
+        theme: theme,
+        scheduledWave: scheduledWave,
+        printWave: widget.printWave,
+      );
       final bytes = await doc.save();
 
-      final suffix = _selectedWave == null
-          ? ''
-          : '_${_safeFileName(_selectedWave!.name)}';
+      final suffix =
+          widget.printWave?.fileSuffix ??
+          (scheduledWave == null
+              ? ''
+              : '_${_safeFileName(scheduledWave.name)}');
       final name = widget.combineSections
           ? 'check_in_${widget.showName}_ALL_SECTIONS$suffix.pdf'
           : 'check_in_${widget.showName}_${widget.sectionLabel}$suffix.pdf';
@@ -1505,7 +1535,7 @@ class _CheckInGeneratorSheetState extends State<CheckInGeneratorSheet> {
             ),
             const SizedBox(height: 10),
             Text(
-              '${widget.showName} • $_selectionLabel',
+              '${widget.showName} • ${_usesPrintPackWave ? (widget.printWave?.labelFor(widget.sectionLabel) ?? widget.sectionLabel) : _selectionLabel}',
               style: Theme.of(context).textTheme.bodyMedium,
             ),
             const SizedBox(height: 6),
@@ -1530,7 +1560,9 @@ class _CheckInGeneratorSheetState extends State<CheckInGeneratorSheet> {
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: DropdownButtonFormField<String>(
                   initialValue: _waveId,
-                  decoration: const InputDecoration(labelText: 'Wave'),
+                  decoration: InputDecoration(
+                    labelText: _usesPrintPackWave ? 'Wave for email' : 'Wave',
+                  ),
                   items: _waveSchedule!.waves
                       .map(
                         (w) =>
@@ -1611,8 +1643,8 @@ class _CheckInGeneratorSheetState extends State<CheckInGeneratorSheet> {
               onPressed:
                   (_building ||
                       _emailing ||
-                      _loadingWaves ||
-                      _waveError != null)
+                      (!_usesPrintPackWave &&
+                          (_loadingWaves || _waveError != null)))
                   ? null
                   : _generatePdf,
               icon: const Icon(Icons.picture_as_pdf),

@@ -17,6 +17,7 @@ import 'package:pdf/widgets.dart' as pw;
 
 import '../closeout/utils/breed_results_detail_order.dart';
 import 'print_pack_pdf_helpers.dart';
+import 'print_pack_wave.dart';
 import 'print_pack_ear_numbers.dart';
 import 'control_sheet_labels.dart';
 import 'control_sheet_footer.dart';
@@ -27,14 +28,17 @@ import '../closeout/data/report_data_reader.dart';
 
 SupabaseClient get supabase => ringMasterClient;
 
+const _houstonYouthMeatPenShowId = '373e7ed1-5528-401d-90ed-8d9a12881d78';
+
 // =======================================================
 
-/// Produces one blank control sheet per enabled show section for day-of-show
-/// entries. It deliberately includes only the printable fields, never entry
-/// data or payment information.
+/// Produces blank control sheets for each section, with one per assigned
+/// breed when printing a wave.
 Future<String?> downloadBlankControlSheetsPdf({
+  required String showId,
   required String showName,
   required List<Map<String, dynamic>> sections,
+  PrintPackWave? printWave,
 }) async {
   final theme = await buildPrintPackPdfTheme();
   final doc = pw.Document(theme: theme);
@@ -54,16 +58,23 @@ Future<String?> downloadBlankControlSheetsPdf({
         .join(' ');
   }
 
-  pw.Widget blankLine() => pw.Expanded(
+  pw.Widget blankLine(String? value) => pw.Expanded(
     child: pw.Container(
       height: 11,
       decoration: const pw.BoxDecoration(
         border: pw.Border(bottom: pw.BorderSide(width: .6)),
       ),
+      child: value == null
+          ? null
+          : pw.FittedBox(
+              fit: pw.BoxFit.scaleDown,
+              alignment: pw.Alignment.centerLeft,
+              child: pw.Text(value, style: const pw.TextStyle(fontSize: 10)),
+            ),
     ),
   );
 
-  pw.Widget field(String label) => pw.Expanded(
+  pw.Widget field(String label, [String? value]) => pw.Expanded(
     child: pw.Row(
       children: [
         pw.Text(
@@ -71,13 +82,18 @@ Future<String?> downloadBlankControlSheetsPdf({
           style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
         ),
         pw.SizedBox(width: 4),
-        blankLine(),
+        blankLine(value),
       ],
     ),
   );
 
-  for (final section in sortedSections) {
-    final sectionTitle = titleFor(section);
+  for (final (section, breed) in [
+    for (final section in sortedSections)
+      for (final String? breed in printWave?.breedNames ?? const [null])
+        (section, breed),
+  ]) {
+    final sectionTitle =
+        printWave?.labelFor(titleFor(section)) ?? titleFor(section);
     doc.addPage(
       pw.Page(
         pageFormat: PdfPageFormat.letter,
@@ -116,7 +132,7 @@ Future<String?> downloadBlankControlSheetsPdf({
             pw.SizedBox(height: 10),
             pw.Row(
               children: [
-                field('Breed:'),
+                field('Breed:', breed),
                 pw.SizedBox(width: 14),
                 field('Variety:'),
               ],
@@ -181,6 +197,7 @@ Future<String?> downloadBlankControlSheetsPdf({
             ),
             pw.Spacer(),
             controlSheetFooter(
+              includeSpecialsLegend: showId != _houstonYouthMeatPenShowId,
               details: pw.Row(
                 children: [
                   pw.Text(
@@ -204,7 +221,8 @@ Future<String?> downloadBlankControlSheetsPdf({
   final bytes = await doc.save();
   return savePdfToUserChosenLocation(
     bytes: Uint8List.fromList(bytes),
-    suggestedName: 'blank_control_sheets_$showName.pdf',
+    suggestedName:
+        'blank_control_sheets_$showName${printWave?.fileSuffix ?? ''}.pdf',
   );
 }
 
@@ -219,6 +237,7 @@ class ControlSheetsGeneratorSheet extends StatefulWidget {
   final bool combineSections;
   final bool youthFirst;
   final bool printJudgingOrder;
+  final PrintPackWave? printWave;
 
   const ControlSheetsGeneratorSheet({
     super.key,
@@ -232,6 +251,7 @@ class ControlSheetsGeneratorSheet extends StatefulWidget {
     required this.combineSections,
     required this.youthFirst,
     this.printJudgingOrder = false,
+    this.printWave,
   });
 
   @override
@@ -252,6 +272,10 @@ enum _ControlSheetPageBreak {
 
 class _ControlSheetsGeneratorSheetState
     extends State<ControlSheetsGeneratorSheet> {
+  bool get _includeSpecials => widget.showId != _houstonYouthMeatPenShowId;
+  String get _showLabel =>
+      widget.printWave?.labelFor(widget.showName) ?? widget.showName;
+
   late final Future<bool> _bubblePilotAccess = RoleService.isSuperAdmin();
   bool _building = false;
   String? _msg;
@@ -510,7 +534,7 @@ class _ControlSheetsGeneratorSheetState
               .range(from, to),
         ),
       );
-      raw.addAll((rows as List).cast<Map<String, dynamic>>());
+      raw.addAll(rows.where((row) => widget.printWave?.includes(row) ?? true));
     }
 
     // The report_control_sheet_entries RPC may not include is_fur/is_wool,
@@ -608,6 +632,7 @@ class _ControlSheetsGeneratorSheetState
       });
 
       for (final row in List<Map<String, dynamic>>.from(missingFurRows)) {
+        if (widget.printWave?.includes(row) == false) continue;
         final entryId = (row['id'] ?? '').toString();
         if (entryId.isEmpty || rpcEntryIds.contains(entryId)) continue;
 
@@ -1096,8 +1121,8 @@ class _ControlSheetsGeneratorSheetState
           'rabbitCount': groupRows.length,
           'exhibitorCount': exhibitorIds.length,
           'rows': groupRows,
-          'specials': _specialsForRow(first),
-          'ageSpecial': _ageSpecialForRow(first),
+          'specials': _includeSpecials ? _specialsForRow(first) : <String>[],
+          'ageSpecial': _includeSpecials ? _ageSpecialForRow(first) : '',
           'isFurOrWool': isFurOrWool,
           'judgeName': judgeName,
           'cavyBreedSortOrder':
@@ -1632,6 +1657,7 @@ class _ControlSheetsGeneratorSheetState
         theme: theme,
         header: header,
         footer: (context) => controlSheetFooter(
+          includeSpecialsLegend: _includeSpecials,
           details: pw.Row(
             children: [
               pw.Text(
@@ -1663,7 +1689,7 @@ class _ControlSheetsGeneratorSheetState
       );
 
       pw.Widget sectionHeader() => topHeader(
-        showHeader: '${widget.showName}   $sectionTitle',
+        showHeader: '$_showLabel   $sectionTitle',
         judgeName: headerJudgeName,
       );
 
@@ -2008,12 +2034,13 @@ class _ControlSheetsGeneratorSheetState
       addBubbleControlSheetPage(
         document: doc,
         blocks: List.of(blocks),
-        showName: widget.showName,
+        showName: _showLabel,
         section: sectionTitle,
         judge: controlSheetJudgeLabel(blocks.map((block) => block.judge)),
         printedAt: printedAt,
         pageBreakLabel: _pageBreak.label,
         classPageLabel: classPageLabel,
+        includeSpecialsLegend: _includeSpecials,
       );
       blocks.clear();
       top = bubbleControlSheetBodyTop;
@@ -2165,7 +2192,7 @@ class _ControlSheetsGeneratorSheetState
       final bytes = await doc.save();
 
       final name =
-          'control_${bubbleSheet ? 'bubbles' : _pageBreak.fileLabel}_${widget.showName}_${widget.sectionLabel}${includeQrCode ? '_QR' : ''}.pdf';
+          'control_${bubbleSheet ? 'bubbles' : _pageBreak.fileLabel}_${widget.showName}_${widget.sectionLabel}${widget.printWave?.fileSuffix ?? ''}${includeQrCode ? '_QR' : ''}.pdf';
 
       final savedPath = await savePdfToUserChosenLocation(
         bytes: Uint8List.fromList(bytes),
@@ -2212,7 +2239,7 @@ class _ControlSheetsGeneratorSheetState
             ),
             const SizedBox(height: 10),
             Text(
-              '${widget.showName} • ${widget.sectionLabel}',
+              '$_showLabel • ${widget.sectionLabel}',
               style: Theme.of(context).textTheme.bodyMedium,
             ),
             const SizedBox(height: 6),

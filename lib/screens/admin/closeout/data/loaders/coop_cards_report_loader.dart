@@ -5,6 +5,7 @@ import 'package:ringmaster_show/utils/species_sex.dart';
 
 import '../../models/coop_cards/coop_cards_report_data.dart';
 import '../../../print_packs/print_pack_ear_numbers.dart';
+import '../../../print_packs/print_pack_wave.dart';
 import '../report_data_reader.dart';
 
 class CoopCardsReportLoader {
@@ -18,6 +19,8 @@ class CoopCardsReportLoader {
   Future<CoopCardsReportData> load({
     required String showId,
     String? scope,
+    CoopCardOrder order = CoopCardOrder.coopNumber,
+    PrintPackWave? printWave,
   }) async {
     final normalizedShowId = showId.trim();
     if (normalizedShowId.isEmpty) {
@@ -51,6 +54,7 @@ class CoopCardsReportLoader {
     };
 
     final reportRows = await _loadCheckInRows(normalizedShowId);
+    if (printWave != null) reportRows.retainWhere(printWave.includes);
     await _attachAnimalIds(reportRows);
     await _attachExhibitorDetails(reportRows);
     final coopByPenEntry = await attachMeatPenCoopNumbers(
@@ -237,18 +241,72 @@ class CoopCardsReportLoader {
       return a.coopNumber.compareTo(b.coopNumber);
     });
 
+    final showName = _safe(show, 'name').isEmpty
+        ? 'RingMaster Show'
+        : _safe(show, 'name');
     return CoopCardsReportData(
       showId: normalizedShowId,
-      showName: _safe(show, 'name').isEmpty
-          ? 'RingMaster Show'
-          : _safe(show, 'name'),
+      showName: printWave?.labelFor(showName) ?? showName,
       showDateLabel: _dateRangeLabel(show['start_date'], show['end_date']),
       showLocationLabel: _safe(show, 'location_name'),
       coopNumberingMode: numberingMode,
       generatedAt: DateTime.now(),
-      cards: cards,
+      cards: switch (order) {
+        CoopCardOrder.coopNumber => cards,
+        CoopCardOrder.breed => _groupCards(
+          cards,
+          keyFor: (card) => '${card.speciesLabel}:${_sortText(card.breed)}',
+          labelFor: (card) => card.breed,
+        ),
+        CoopCardOrder.exhibitor => _groupCards(
+          cards,
+          keyFor: _exhibitorGroupKey,
+          labelFor: (card) => card.exhibitorName,
+        ),
+      },
     );
   }
+
+  static List<CoopCardRow> _groupCards(
+    List<CoopCardRow> cards, {
+    required String Function(CoopCardRow) keyFor,
+    required String Function(CoopCardRow) labelFor,
+  }) {
+    final byKey = <String, List<CoopCardRow>>{};
+    for (final card in cards) {
+      byKey.putIfAbsent(keyFor(card), () => []).add(card);
+    }
+
+    final groups =
+        [
+          for (final entry in byKey.entries)
+            (
+              key: entry.key,
+              label: entry.value
+                  .map(labelFor)
+                  .map(_sortText)
+                  .firstWhere(
+                    (label) => label.isNotEmpty,
+                    orElse: () => '\uffff',
+                  ),
+              cards: entry.value,
+            ),
+        ]..sort((a, b) {
+          final labelOrder = a.label.compareTo(b.label);
+          return labelOrder != 0 ? labelOrder : a.key.compareTo(b.key);
+        });
+    return [for (final group in groups) ...group.cards];
+  }
+
+  static String _exhibitorGroupKey(CoopCardRow card) {
+    if (card.exhibitorId.isNotEmpty) return 'id:${card.exhibitorId}';
+    if (card.exhibitorNumber.isNotEmpty) {
+      return 'number:${card.exhibitorNumber}';
+    }
+    return 'name:${_sortText(card.exhibitorName)}';
+  }
+
+  static String _sortText(String value) => value.trim().toLowerCase();
 
   Future<List<Map<String, dynamic>>> _loadSections(String showId) async {
     final rows = await supabase

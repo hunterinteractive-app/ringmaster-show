@@ -14,6 +14,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 const _showId = '00000000-0000-0000-0000-000000000001';
 const _sectionId = '00000000-0000-0000-0000-000000000002';
+const _houstonMeatPenShowId = '373e7ed1-5528-401d-90ed-8d9a12881d78';
 
 List<Map<String, dynamic>> _entries(int buckCount) => [
   for (final (variety, sex, count, prefix, idOffset) in [
@@ -189,4 +190,93 @@ void main() {
       }
     });
   });
+
+  testWidgets(
+    'only Houston Youth Meat Pen prints empty Specials',
+    (tester) async {
+      final theme = await buildPrintPackPdfTheme();
+      final rows = [
+        {
+          ..._entries(1).first,
+          'breed': 'Himalayan',
+          'uses_variety_awards': true,
+          'uses_group_awards': true,
+        },
+      ];
+      final awards = RegExp(r'\b(BOV|BOSV|BOG|BOSG|BOB|BOSB?)\b');
+
+      for (final showId in [_houstonMeatPenShowId, _showId]) {
+        final isHoustonMeatPen = showId == _houstonMeatPenShowId;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: Scaffold(
+              body: ControlSheetsGeneratorSheet(
+                key: ValueKey(showId),
+                showId: showId,
+                showName:
+                    'Houston Livestock Show and Rodeo - Youth Meat Pen Show',
+                sections: const [],
+                sectionId: _sectionId,
+                sectionIds: const [_sectionId],
+                sectionLabel: 'Open A',
+                includeScratched: false,
+                combineSections: false,
+                youthFirst: false,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final dynamic state = tester.state(
+          find.byType(ControlSheetsGeneratorSheet),
+        );
+        await tester.runAsync(() async {
+          final temp = await Directory.systemTemp.createTemp(
+            'control-specials-',
+          );
+          try {
+            for (final (format, qr, bubble) in [
+              ('plain', false, false),
+              ('qr', true, false),
+              ('bubble', false, true),
+            ]) {
+              final pw.Document document = state.buildPdf(
+                rows,
+                theme,
+                includeQrCode: qr,
+                bubbleSheet: bubble,
+                cavySopSortMap: <String, Map<String, int>>{},
+              );
+              final file = await File(
+                '${temp.path}/$format.pdf',
+              ).writeAsBytes(await document.save());
+              final result = await Process.run('pdftotext', [
+                '-layout',
+                file.path,
+                '-',
+              ]);
+              expect(result.exitCode, 0, reason: '${result.stderr}');
+              final page = result.stdout as String;
+              expect(page, contains('Himalayan'), reason: format);
+              expect(page, contains('Place'), reason: format);
+              if (!bubble || !isHoustonMeatPen) {
+                expect(page, contains('Specials'), reason: format);
+              }
+              expect(awards.hasMatch(page), !isHoustonMeatPen, reason: format);
+              if (isHoustonMeatPen) {
+                expect(page, isNot(contains('Best Sr')), reason: format);
+              } else {
+                expect(page, contains('Best of Breed'), reason: format);
+                if (!bubble) expect(page, contains('Best Sr'), reason: format);
+              }
+            }
+          } finally {
+            await temp.delete(recursive: true);
+          }
+        });
+      }
+    },
+    skip: Process.runSync('which', ['pdftotext']).exitCode != 0,
+  );
 }

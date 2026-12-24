@@ -11,7 +11,10 @@ class PaidExhibitorReportLoader {
 
   PaidExhibitorReportLoader(this.repo);
 
-  Future<PaidExhibitorReportData> load(ReportRequest request) async {
+  Future<PaidExhibitorReportData> load(
+    ReportRequest request, {
+    Set<String>? exhibitorIds,
+  }) async {
     final showId = request.showId;
 
     final show = await repo.loadShowBasics(showId);
@@ -23,6 +26,9 @@ class PaidExhibitorReportLoader {
     final rows = <PaidExhibitorRow>[];
 
     for (final balance in balanceRows) {
+      if (exhibitorIds?.contains(_str(balance['exhibitor_id'])) == false) {
+        continue;
+      }
       final paidOnline = _centsToDollars(balance['paid_online_cents']);
       final paidManual = _centsToDollars(balance['paid_manual_cents']);
       final refunded = _centsToDollars(balance['refunded_cents']);
@@ -121,7 +127,9 @@ class PaidExhibitorReportLoader {
               : _str(balanceRows.first['currency']).toUpperCase());
 
     return PaidExhibitorReportData(
-      showName: _str(show['name']),
+      showName: exhibitorIds == null
+          ? _str(show['name'])
+          : (request.showName ?? _str(show['name'])),
       showDate: _formatShowDateRange(show['start_date'], show['end_date']),
       showLocation: [
         _str(show['location_name']),

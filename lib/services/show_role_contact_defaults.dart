@@ -39,3 +39,38 @@ class ShowRoleContactDefaults {
     );
   }
 }
+
+/// An assigned secretary and the contact details available for that person.
+class ShowSecretaryContact {
+  const ShowSecretaryContact({
+    required this.assignmentId,
+    required this.name,
+    required this.address,
+    required this.email,
+    required this.phone,
+  });
+
+  final String assignmentId;
+  final String name;
+  final String address;
+  final String email;
+  final String phone;
+
+  /// Loads the contacts in the order they were assigned.
+  static Future<List<ShowSecretaryContact>> loadAssigned(String showId) async {
+    final rows = await ringMasterClient.rpc<List<dynamic>>(
+      'show_secretary_contact_options',
+      params: {'p_show_id': showId},
+    );
+    return rows.cast<Map<String, dynamic>>().map((row) {
+      String value(String key) => (row[key] as String?)?.trim() ?? '';
+      return ShowSecretaryContact(
+        assignmentId: value('assignment_id'),
+        name: value('name'),
+        address: value('address'),
+        email: value('email'),
+        phone: value('phone'),
+      );
+    }).toList();
+  }
+}

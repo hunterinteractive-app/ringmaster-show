@@ -1,5 +1,15 @@
 // lib/screens/admin/closeout/models/coop_cards/coop_cards_report_data.dart
 
+enum CoopCardOrder {
+  coopNumber('Coop number'),
+  breed('Breed'),
+  exhibitor('Exhibitor');
+
+  const CoopCardOrder(this.label);
+
+  final String label;
+}
+
 class CoopCardsReportData {
   final String showId;
   final String showName;

@@ -14,6 +14,7 @@ class UnpaidBalancesReportLoader {
   Future<UnpaidBalancesReportData> load(
     ReportRequest request, {
     OutstandingBalanceFilter filter = OutstandingBalanceFilter.all,
+    Set<String>? exhibitorIds,
   }) async {
     final showId = request.showId;
 
@@ -24,6 +25,9 @@ class UnpaidBalancesReportLoader {
     final rows = <UnpaidBalanceRow>[];
 
     for (final balance in balanceRows) {
+      if (exhibitorIds?.contains(_str(balance['exhibitor_id'])) == false) {
+        continue;
+      }
       final totalDue = _centsToDollars(balance['balance_due_cents']);
       final paidOnline = _centsToDollars(balance['paid_online_cents']);
       final paidManual = _centsToDollars(balance['paid_manual_cents']);
@@ -128,7 +132,9 @@ class UnpaidBalancesReportLoader {
               : _str(balanceRows.first['currency']).toUpperCase());
 
     return UnpaidBalancesReportData(
-      showName: _str(show['name']),
+      showName: exhibitorIds == null
+          ? _str(show['name'])
+          : (request.showName ?? _str(show['name'])),
       showDate: _formatShowDateRange(show['start_date'], show['end_date']),
       showLocation: [
         _str(show['location_name']),
