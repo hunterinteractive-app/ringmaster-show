@@ -52,7 +52,7 @@ Deno.test("serialized transport recognition does not turn database rejections in
 });
 
 Deno.test("the Auth SDK's zero-status transport error remains a service outage", async () => {
-  const { createClient } = await import("npm:@supabase/supabase-js@2");
+  const { createClient } = await import("npm:@supabase/supabase-js@2.110.2");
   const client = createClient("http://127.0.0.1:54321", "local-test-key", {
     auth: { persistSession: false, autoRefreshToken: false },
     global: {

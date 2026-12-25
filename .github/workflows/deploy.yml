@@ -12,6 +12,9 @@ on:
       - .github/workflows/deploy.yml
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   check:
     name: Flutter VM regression tests

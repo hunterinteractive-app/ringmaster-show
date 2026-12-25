@@ -1,4 +1,4 @@
-import { SupabaseClient } from "npm:@supabase/supabase-js@2";
+import type { SupabaseClient } from "npm:@supabase/supabase-js@2.95.0";
 
 import { finalizePaidCart, setProviderPaymentState } from "./payment.ts";
 import { squareGet } from "./square.ts";

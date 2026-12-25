@@ -31,3 +31,32 @@ Treat foreground and background as a pair, including nested dialogs.
 
 Reference: `lib/theme/app_theme.dart`,
 `test/accessibility_color_contrast_test.dart`, `test/entry_discount_codes_test.dart`.
+
+## WCAG 2.2 AA checks for changed web flows
+
+Use [WCAG 2.2 Level AA](https://www.w3.org/TR/WCAG22/) as the acceptance target.
+Exercise the changed flow in its production theme and layout.
+
+- Complete the flow with a keyboard. Check focus order and visible focus, make
+  sure sticky headers and dialogs do not obscure the focused control, and verify
+  that focus returns to the opener when a dialog closes.
+- Verify that controls have accessible names and that validation errors and
+  important status messages are understandable with a screen reader. Check at
+  phone width and with text zoomed to 200%.
+- Provide a single-pointer alternative for dragging and a keyboard-accessible
+  way to perform the same action. Verify that pointer targets are at least
+  24 × 24 CSS pixels or meet a WCAG target-size exception.
+- Run `test/accessibility_widget_test.dart` and
+  `test/accessibility_color_contrast_test.dart` for relevant changes. Add a
+  browser or widget regression for changed interactions when the existing
+  suite lacks coverage.
+
+## Supabase Edge Function releases
+
+- Use exact versions for new runtime imports and verify the resolved versions
+  in the Deno lockfile. To pick up a dependency fix, update the import and lock
+  intentionally and test affected handlers before deploying.
+- The [Management API can skip unchanged deployments](https://supabase.com/changelog/edge-functions-skip-unchanged-deploys).
+  Verify that a dependency release actually produced a new deployed bundle.
+  When an identical source bundle must be rebuilt, use `forceBundle=true`
+  on the Management API deploy request.

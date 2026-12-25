@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.110.2";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "https://sweepstakes.ringmasterone.com",

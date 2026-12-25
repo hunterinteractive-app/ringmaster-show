@@ -1,5 +1,5 @@
 import { Webhook } from "npm:svix@1.76.0";
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.110.2";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {

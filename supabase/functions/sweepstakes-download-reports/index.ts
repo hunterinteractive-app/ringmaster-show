@@ -1,5 +1,5 @@
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
-import { createClient } from "npm:@supabase/supabase-js@2";
+import { createClient } from "npm:@supabase/supabase-js@2.110.2";
 import { createReportDownloadHandler } from "./handler.ts";
 import { JWT } from "npm:google-auth-library@11.3.1";
 import { createWorkerTrigger } from "./worker-trigger.ts";
