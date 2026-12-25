@@ -15,7 +15,7 @@
     "node": ">=22.0.0"
   },
   "dependencies": {
-    "@opennextjs/cloudflare": "^1.20.2",
+    "@opennextjs/cloudflare": "1.21.2",
     "@supabase/supabase-js": "^2.111.0",
     "next": "16.5.3",
     "react": "19.2.3",
@@ -30,7 +30,7 @@
     "eslint-config-next": "16.5.3",
     "tailwindcss": "^4",
     "typescript": "^5",
-    "wrangler": "^4.115.0"
+    "wrangler": "4.177.0"
   },
   "optionalDependencies": {
     "@tailwindcss/oxide-darwin-arm64": "^4.2.1"
